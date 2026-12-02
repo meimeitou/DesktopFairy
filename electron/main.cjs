@@ -63,7 +63,7 @@ const settingsSnapshot = require('./settingsSnapshot.cjs');
 registerLive2DSchemes();
 
 // Dev server URL (Vite)
-const DEV_SERVER_URL = 'http://localhost:5173';
+const DEV_SERVER_URL = 'http://localhost:15173';
 // Production: load from built files
 const PROD_INDEX_PATH = path.join(__dirname, '../dist/index.html');
 
@@ -243,6 +243,23 @@ const floatWindowOnAllSpaces = (win) => {
   }
 };
 
+const observeDevRenderer = (win, name) => {
+  const contents = win.webContents;
+  const prefix = `[renderer:${name}:${contents.id}]`;
+  contents.on('render-process-gone', (_event, { reason, exitCode }) => {
+    console.error(prefix, 'process gone', { reason, exitCode });
+  });
+  contents.on('did-fail-load', (_event, code, description, _url, isMainFrame) => {
+    if (isMainFrame && code !== -3) console.error(prefix, 'load failed', { code, description });
+  });
+  win.on('unresponsive', () => console.error(prefix, 'unresponsive'));
+  win.on('responsive', () => console.warn(prefix, 'responsive again'));
+  contents.on('console-message', ({ level, message, sourceId, lineNumber }) => {
+    if (level !== 'error' || (!sourceId?.startsWith(`${DEV_SERVER_URL}/`) && !message.startsWith('[ErrorBoundary]'))) return;
+    console.error(prefix, `${sourceId?.split('?')[0] || 'app'}:${lineNumber}`, message.slice(0, 2000));
+  });
+};
+
 const loadURL = (win, queryString = '') => {
   const query = queryString
     ? queryString.startsWith('?')
@@ -250,6 +267,7 @@ const loadURL = (win, queryString = '') => {
       : `?${queryString}`
     : '';
   if (isDev) {
+    observeDevRenderer(win, new URLSearchParams(query).get('window') || 'pet');
     win.loadURL(`${DEV_SERVER_URL}/index.html${query}`);
   } else {
     win.loadFile(PROD_INDEX_PATH, {
@@ -1138,6 +1156,11 @@ const setupTray = () => {
 // ── Tray ──────────────────────────────────────────────────────────────────────
 
 app.whenReady().then(() => {
+  if (isDev) {
+    app.on('child-process-gone', (_event, { type, reason, exitCode, serviceName }) => {
+      if (reason !== 'clean-exit') console.error('[renderer:child]', { type, reason, exitCode, serviceName });
+    });
+  }
   if (isDev && process.env.ELECTRON_HOT_RELOAD !== '0') {
     let reloadTimer = null;
     fs.watch(__dirname, { recursive: true }, (_evt, file) => {

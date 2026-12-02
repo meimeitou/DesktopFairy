@@ -1,6 +1,6 @@
 // Real Electron/webview/IPC smoke test, isolated from the user's profile.
 // Run after build: node_modules/.bin/electron scripts/smoke-browser-electron.cjs
-// Or against Vite: BROWSER_SMOKE_DEV_URL=http://localhost:5173 node_modules/.bin/electron scripts/smoke-browser-electron.cjs
+// Or against Vite: BROWSER_SMOKE_DEV_URL=http://localhost:15173 node_modules/.bin/electron scripts/smoke-browser-electron.cjs
 const { app, BrowserWindow, ipcMain } = require('electron');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

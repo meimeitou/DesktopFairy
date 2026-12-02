@@ -63,7 +63,7 @@ Electron 原生不支持 window.prompt；通过固定、可暂停的兼容函数
 node_modules/.bin/electron scripts/test-browser-report-electron.cjs
 BROWSER_REPORT_LIVE=1 node_modules/.bin/electron scripts/test-browser-report-electron.cjs
 node_modules/.bin/electron scripts/smoke-browser-electron.cjs
-BROWSER_SMOKE_DEV_URL=http://localhost:5173 node_modules/.bin/electron scripts/smoke-browser-electron.cjs
+BROWSER_SMOKE_DEV_URL=http://localhost:15173 node_modules/.bin/electron scripts/smoke-browser-electron.cjs
 ```
 
 真实站点另外复测了 TodoMVC（Enter + 同 ID 重试只产生一条记录）与 ExpandTesting form-validation（全部字段通过原生校验，未提交外部表单）。其余是可重复的本地机制回归，不等于已重新跑过全部外部网站；网站自身的校验、网络差异和复杂控件仍需业务断言。

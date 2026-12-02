@@ -44,7 +44,7 @@ export default defineConfig({
   },
   clearScreen: false,
   server: {
-    port: 5173,
+    port: 15173,
     strictPort: true,
   },
   build: {
