@@ -39,7 +39,10 @@ build-adhoc: node_modules ## Build ad-hoc signed DMG (no Apple Developer account
 	$(eval VERSION := $(shell node -p "require('./package.json').version"))
 	CSC_IDENTITY_AUTO_DISCOVERY=false npm run build:dir
 	codesign --deep --force --sign - --entitlements build/entitlements.mac.plist release/mac-arm64/DesktopFairy.app
-	hdiutil create -volname DesktopFairy -srcfolder release/mac-arm64/DesktopFairy.app \
+	@set -eu; stage=$$(mktemp -d); trap 'rm -rf "$$stage"' EXIT; \
+		ditto release/mac-arm64/DesktopFairy.app "$$stage/DesktopFairy.app"; \
+		ln -s /Applications "$$stage/Applications"; \
+		hdiutil create -volname DesktopFairy -srcfolder "$$stage" \
 		-ov -format UDZO release/DesktopFairy-$(VERSION)-arm64.dmg
 	@echo "DMG: release/DesktopFairy-$(VERSION)-arm64.dmg"
 
