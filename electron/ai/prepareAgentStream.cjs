@@ -32,7 +32,6 @@ function createAgentTextStream(ctx) {
       maxTurns,
       bridge,
       legacySend,
-      topicAgentState,
       getWindows,
       parentWindow,
       hostConversationService,
@@ -51,7 +50,8 @@ function createAgentTextStream(ctx) {
       selectedHosts: ctx.selectedHosts,
     });
     const { context, hostRuntime } = environment;
-    const mcpServers = ctx.compact ? [] : getServersByIds(agentConfig.mcpServerIds);
+    const readOnly = agentConfig.chatMode === "plan";
+    const mcpServers = ctx.compact || readOnly ? [] : getServersByIds(agentConfig.mcpServerIds);
 
     const terminalState = environment.getTerminalState ? await environment.getTerminalState() : null;
     abortIfNeeded(signal);
@@ -95,7 +95,7 @@ function createAgentTextStream(ctx) {
         if (channel === 'agent:stream:tool') bridge.recordApprovalOutcome(data);
         legacySend(channel, data);
       },
-      getBypassApproval: () => topicAgentState.get(topicId)?.bypassApproval === true,
+      getBypassApproval: () => entry?.taskAuto === true,
       onApprovalWaitStart: () => {
         const live = manager.activeStreams.get(topicId);
         if (live?.idle) manager.extendIdleForApproval(topicId, live.idle);
@@ -120,7 +120,7 @@ function createAgentTextStream(ctx) {
       contextEpoch: ctx.contextEpoch,
       rewindMessageId: ctx.rewindMessageId,
       userMessageId: ctx.userMessageId,
-      extensionSettings: context === 'local' ? settingsSnapshot.getSnapshot()?.piExtensions : undefined,
+      extensionSettings: !readOnly && context === 'local' ? settingsSnapshot.getSnapshot()?.piExtensions : undefined,
       queuedInitialInput: ctx.queuedInitialInput,
       inputs: ctx.inputs,
       systemPrompt,

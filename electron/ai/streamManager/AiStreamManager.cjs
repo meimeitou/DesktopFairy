@@ -104,6 +104,7 @@ class AiStreamManager {
     topicId,
     requestId,
     createStream,
+    chatMode = "normal",
     onChunk,
     onDone,
     onError,
@@ -125,6 +126,8 @@ class AiStreamManager {
       requestId,
       controller,
       status: 'streaming',
+      chatMode,
+      taskAuto: false,
       buffer: [],
       legacyBuffer: [],
       legacyBase: 0,
@@ -266,6 +269,7 @@ class AiStreamManager {
       chunks: [...entry.buffer],
       legacyEvents,
       status: entry.status,
+      ...(entry.status === 'streaming' && entry.taskAuto ? { taskAuto: true } : {}),
       requestId: entry.requestId,
     };
   }

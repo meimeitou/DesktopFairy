@@ -1,10 +1,10 @@
 # 智能体控制内置浏览器
 
-普通聊天中的智能体默认可以操作内置浏览器。在智能体的工具设置中，可以分别关闭 `browser_tabs`、`browser_navigate`、`browser_snapshot` 和 `browser_act`。
+聊天中的智能体默认可以操作内置浏览器。在智能体的工具设置中，可以分别关闭 `browser_tabs`、`browser_navigate`、`browser_snapshot` 和 `browser_act`。
 
 ## 使用
 
-直接在聊天中描述网页任务，例如“打开这篇文章，查看相关链接后整理要点”或“搜索资料，筛选结果并填写这份表单”。智能体可以读取正文、点击、填写、选择、容器/页面滚动、原生按键及组合键、悬停、文件上传下载和提交信息。第一版所有浏览器操作均直接执行，不弹审批。
+直接在聊天中描述网页任务，例如“打开这篇文章，查看相关链接后整理要点”或“搜索资料，筛选结果并填写这份表单”。智能体可以读取正文、点击、填写、选择、容器/页面滚动、原生按键及组合键、悬停、文件上传下载和提交信息。审批模式下，页面读取和导航可直接进行，点击、填写和提交等网页交互需要确认。
 
 所有标签页和登录状态共享。同一标签页一次只允许一个会话控制；控制期间状态栏显示会话名称和当前动作，网页暂时不能手动操作。
 
@@ -20,7 +20,7 @@
 
 快照每页最多 8,000 字符、100 个元素，并受完整响应 48 KiB 的上限约束；超出大小预算时提前分页，继续位置由 nextTextOffset / nextElementOffset 返回。选项字段最多 240 字符，截断值带有 valueTruncated 标记，不能直接用于选择。页面捕获最多保留 200,000 字符、5,000 个交互元素和 32 个文档，达到上限时返回 captureTruncated。元素编号属于对应快照，操作时逐元素验证连接、文档及签名。未变化元素可以继续使用，失败前置校验不会无条件废弃整张快照；MutationObserver 记录 DOM 变化，新快照返回有上限的 added/changed/removed 摘要；密码框不返回值；复选框、单选框和 ARIA 控件返回勾选状态。控件和选项的禁用检查包含 fieldset / optgroup 继承的状态。每次调用最多等待 15 秒。超时后的提交结果可能未知，必须先检查页面，不能自动重试。
 
-计划模式仅允许列出标签页和读取现有页面；终端、SSH 和主机对话不提供浏览器工具。
+只读模式可列出标签页并读取现有页面，禁止保存截图和操作网页。本地聊天、终端抽屉与主机面板共用这套规则。
 
 ```bash
 npx vitest run electron/browserAutomation.test.cjs src/shared/agentEnvironment.test.ts
@@ -42,7 +42,7 @@ Electron smoke test 使用临时配置和本地 HTTP 页面，验证真实 prelo
 
 ## 新动作
 
-`browser_act` 的 click/fill/select/press/hover/upload 接受 `snapshotId` 和 `elementId`，或 `locator`：`css`、`xpath`、`role`+`name`、`text`，还可指定 `framePath`、`shadowPath`、零基 `index`。匹配多个时返回 `ambiguous_locator`，不默认点击第一个。XPath 不穿透 Shadow DOM，shadow 内可用 css/role+name 和 shadowPath。定位只在快照已捕获的元素中进行。
+`browser_act` 的 click/fill/select/press/hover/upload 接受 `snapshotId` 和 `elementId`，或 `locator`：`css`、`xpath`、`role`+`name`、`text`，还可指定 `framePath`、`shadowPath`、零基 `index`。匹配多个时返回 `ambiguous_locator`，不默认点击第一个。XPath 不穿透 Shadow DOM，shadow 内可用 css/role+name 和 shadowPath。定位只在快照已捕获的元素中进行。填写内容使用 `value`，`fill` 也接受 `text` 作为备用字段。按键使用 `key`，并明确给出快照和目标元素。
 
 - `scroll`：direction 为 up/down/left/right；传 elementId/locator 滚动指定容器，否则滚动页面。
 - `wait_for`：不要求 snapshotId，传 locator 或 text，以及 visible/hidden/attached/detached 条件，timeoutMs 最大 30,000。按条件轮询，不依赖猜测 sleep。不是 network-idle 保证。

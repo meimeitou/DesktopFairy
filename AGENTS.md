@@ -49,7 +49,7 @@ For push events (main → renderer), also add `ipcRenderer.on` listener helpers 
 | `ai:stream_open` | `chat:stream:chunk/done/error`, `agent:stream:tool`, `ai:stream:chunk/done/error` |
 | `ai:stream_attach` / `ai:stream_detach` | — |
 | `ai:stream_abort` | — |
-| `ai:tool:bypass_approval` | — |
+| `ai:tool:allow_for_task` | `agent:stream:task_auto` |
 
 Window geometry APIs (`windowGetSize`, `windowSetSize`, etc.) are dedicated methods on `electronAPI`, not in the whitelist — they go through their own `ipcRenderer.invoke` calls.
 

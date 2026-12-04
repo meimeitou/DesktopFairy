@@ -154,7 +154,7 @@ async function toolSshHosts(args, deps = {}) {
   }
   // 计划模式防御纵深：目录层不禁用本工具，由这里拦写操作。
   if (deps?.agentConfig?.chatMode === 'plan' && action !== 'list') {
-    return fail('计划模式下仅支持 list 操作');
+    return fail('只读模式下仅支持 list 操作');
   }
 
   if (action === 'list') {
@@ -481,8 +481,8 @@ function resolveHostTarget(args, deps) {
  * 复用 confirmSavedSshHost 同款 askUserInStream 交互通道。
  */
 async function askForMissingCredential({ settings, hostId, deps }) {
-  if (deps.agentConfig?.chatMode === 'full-auto') {
-    return { error: 'full-auto 模式无法弹窗补全凭据，请先在终端设置中为主机配置凭据' };
+  if (deps.agentConfig?.chatMode === 'full-auto' || deps.getBypassApproval?.()) {
+    return { error: '自动模式无法弹窗补全凭据，请先在终端设置中为主机配置凭据' };
   }
   const { askUserInStream } = require('./agentToolApproval.cjs');
   const rt = deps.hostRuntime;

@@ -1,4 +1,4 @@
-const { getEnabledOpenAiToolDefinitions, resolveToolApprovalMode } = require('../agentBuiltinCatalog.cjs');
+const { getEnabledOpenAiToolDefinitions } = require('../agentBuiltinCatalog.cjs');
 const { getSkillsDir } = require('../agentSkillService.cjs');
 
 function getBuiltinTools(agentConfig, context, knowledgeBaseIds = []) {
@@ -65,10 +65,7 @@ function buildAgentToolDeps({
     agentConfig,
     knowledgeBaseIds,
     topicId,
-    toolApprovalMode: resolveToolApprovalMode(agentConfig),
-    get bypassApproval() {
-      return getBypassApproval?.() === true;
-    },
+    getBypassApproval,
     onApprovalWaitStart,
     envVars: buildSkillEnvVars(agentConfig),
     enabledSkillIds: agentConfig.enabledSkillIds || [],

@@ -6,7 +6,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@cherrystudio/ui";
-import { Book, Pencil, Play, Thermometer, type LucideIcon } from "lucide-react";
+import { Book, Play, Thermometer, type LucideIcon } from "lucide-react";
 
 import type { ChatMode } from "../../shared/chatMode";
 import { CHAT_MODE_CARDS, getChatModeCard } from "../../shared/chatMode";
@@ -16,24 +16,24 @@ interface Props {
   mode: ChatMode;
   onChange: (mode: ChatMode) => void;
   disabled?: boolean;
+  taskAuto?: boolean;
 }
 
 const MODE_ICON: Record<ChatMode, LucideIcon> = {
   normal: Thermometer,
   plan: Book,
-  "auto-edit": Pencil,
   "full-auto": Play,
 };
 
 /** 对话模式选择：Cherry 同款 DropdownMenu 单选列表（图标 + 名称 + 一行说明）。 */
-export default function ChatModeSelector({ mode, onChange, disabled = false }: Props) {
-  const current = getChatModeCard(mode);
+export default function ChatModeSelector({ mode, onChange, disabled = false, taskAuto = false }: Props) {
+  const current = getChatModeCard(taskAuto ? "full-auto" : mode);
 
   const handleSelect = (next: string) => {
     if (next === mode) return;
     if (next === "full-auto" && mode !== "full-auto") {
       const ok = window.confirm(
-        "全自动模式将跳过所有工具审批（文件编辑、命令执行、网络请求均不再确认）。\n继续开启？"
+        "自动模式会跳过常规工具审批。跨主机授权、提权等强制审批仍需确认。\n继续开启？"
       );
       if (!ok) return;
     }
@@ -50,7 +50,8 @@ export default function ChatModeSelector({ mode, onChange, disabled = false }: P
             variant="ghost"
             className="chat-tool-btn"
             disabled={disabled}
-            title={`当前模式：${current.title}`}
+            title={taskAuto ? "自动模式（仅本次任务）" : `当前模式：${current.title}`}
+            aria-label={taskAuto ? "自动模式（仅本次任务）" : `当前模式：${current.title}`}
           >
             <TriggerIcon size={16} className="chat-mode-icon" />
           </Button>

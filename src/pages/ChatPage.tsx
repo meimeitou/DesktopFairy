@@ -31,16 +31,10 @@ import MaxTurnsCard from "../components/chat/MaxTurnsCard";
 import {
   type ChatMsg,
   buildAgentApiMessages,
-  buildAgentHistoryMessages,
-  classifyStreamError,
   filterForAgentHistory,
   findLastAssistantReplyIndex,
 } from "../shared/chatMessages";
 import {
-  applySendFail,
-  beginContinue,
-  beginSend,
-  acceptSendDraft,
   clearMessages as clearSessionMessages,
   emptyAgentSessionState,
   genSessionId,
@@ -67,7 +61,6 @@ import {
   updateAgentInSettings,
   appendAgentToSettings,
   removeAgentFromSettings,
-  AGENT_BACKEND_KEY,
   type AppSettings,
 } from "../shared/settings";
 import { findAgentById, type AgentConfig } from "../shared/agent";
@@ -93,8 +86,6 @@ import {
 import {
   detachTopicStream,
   abortTopicStream,
-  openAgentStream,
-  agentStreamRejection,
 } from "../services/aiTransport/IpcChatTransport";
 import { mergeRefTopicStates } from "../shared/topicStateSync";
 
@@ -109,7 +100,6 @@ const SESSION_SAVE_DEBOUNCE_MS = 400;
 
 type TopicPageState = AgentSessionState & {
   attachments: ChatAttachment[];
-  requestBackend: string | null;
   invalidAttachmentPaths: Set<string>;
 };
 
@@ -117,7 +107,6 @@ function emptyTopicState(): TopicPageState {
   return {
     ...emptyAgentSessionState(),
     attachments: [],
-    requestBackend: null,
     invalidAttachmentPaths: new Set(),
   };
 }
@@ -189,11 +178,8 @@ export default function ChatPage({
   const scrollToBottom = useCallback(() => {
     messageListRef.current?.scrollToBottom();
   }, []);
-  const chatMessagesRef = useRef<ChatMsg[]>([]);
-  const requestIdRef = useRef<string>("");
   const activeTopicIdRef = useRef<string | null>(null);
   const topicStatesRef = useRef(topicStates);
-  const requestIdToTopicIdRef = useRef<Map<string, string>>(new Map());
   const saveTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
     new Map(),
   );
@@ -201,7 +187,6 @@ export default function ChatPage({
     (text?: string, options?: SendResendOptions) => void
   >(() => {});
   const handleClearContextRef = useRef<() => void>(() => {});
-  const compactRequestIdRef = useRef<string | null>(null);
   const agentSendLockRef = useRef(new Set<string>());
   /**
    * Frozen snapshots of contextMessages / contextUsage while streaming.
@@ -232,11 +217,9 @@ export default function ChatPage({
   }, [activeTopicId]);
 
   useEffect(() => {
-    chatMessagesRef.current = messages;
   }, [messages]);
 
   useEffect(() => {
-    requestIdRef.current = activeState.requestId ?? "";
   }, [activeState.requestId]);
 
   const [streamingTopicIds, setStreamingTopicIds] = useState<Set<string>>(
@@ -436,7 +419,6 @@ export default function ChatPage({
           attachments: session.draftAttachments ?? [],
           streaming: false,
           requestId: null,
-          requestBackend: null,
           sessionReady: true,
           invalidAttachmentPaths: invalid,
           lastPromptTokens: session.lastServerUsage?.promptTokens,
@@ -744,23 +726,8 @@ export default function ChatPage({
   }, []);
 
   // 智能体会话：流事件路由 / chunk 合帧 / 工具行 upsert / citations 全部走共享 hook。
-  // ChatPage 特有的 requestBackend 字段在 patchTopicState 的 updater 里补写。
-  const { attachManually } = useAgentChatSession({
-    resolveKey: (requestId) =>
-      requestIdToTopicIdRef.current.get(requestId) ?? null,
-    patchState: (topicId, updater) =>
-      patchTopicState(topicId, (state): TopicPageState => ({
-        ...state,
-        ...updater(state),
-        requestBackend: null,
-      })),
-    isCompactRequest: (requestId) => compactRequestIdRef.current === requestId,
-    settleCompactRequest: () => {
-      compactRequestIdRef.current = null;
-    },
-    forgetRequest: (requestId) => {
-      requestIdToTopicIdRef.current.delete(requestId);
-    },
+  const { attachManually, submitRequest } = useAgentChatSession({
+    patchState: (topicId, updater) => patchTopicState(topicId, (state) => ({ ...state, ...updater(state) })),
     events: {
       onPersist: (topicId) => flushSessionSave(topicId),
       onToolEvent: (topicId) => scheduleTopicSave(topicId),
@@ -799,14 +766,12 @@ export default function ChatPage({
     if (!activeTopicId || !activeSessionReady) return;
 
     void (async () => {
-      const result = await attachManually(activeTopicId, (attached) => {
-        if (attached.requestId) requestIdToTopicIdRef.current.set(attached.requestId, activeTopicId);
+      const result = await attachManually(activeTopicId, activeTopicId, (attached) => {
         if (attached.attached && attached.status === "streaming" && attached.requestId) {
           patchTopicState(activeTopicId, (state) => ({
             ...state,
             streaming: true,
             requestId: attached.requestId!,
-            requestBackend: AGENT_BACKEND_KEY,
           }), { forceReact: true });
         }
       });
@@ -899,14 +864,9 @@ export default function ChatPage({
     submittingApprovalId,
     handleApproveTool,
     handleDenyTool,
-    handleAlwaysAllowTool,
+    handleAllowForTask,
     submitToolAnswer,
-  } = useToolApproval(
-    chatMessagesRef,
-    () => handleChatModeChange("full-auto"),
-    requestIdRef,
-    activeTopicIdRef,
-  );
+  } = useToolApproval(activeTopicId, activeState.requestId);
 
   const slashCommands = useMemo(
     () => [...getBuiltinCommands(), ...buildSkillCommands(skills, topicAgent?.enabledSkillIds)],
@@ -939,28 +899,6 @@ export default function ChatPage({
     [],
   );
 
-  const failAgentOpen = useCallback(
-    (topicId: string, requestId: string, message: string) => {
-      if (requestIdToTopicIdRef.current.get(requestId) !== topicId) return;
-      requestIdToTopicIdRef.current.delete(requestId);
-      const s = topicStatesRef.current[topicId];
-      if (!s) return;
-      const next: TopicPageState = {
-        ...s,
-        ...applySendFail(s, requestId, message, classifyStreamError(message) ?? undefined),
-        requestBackend: s.requestId === requestId ? null : s.requestBackend,
-      };
-      topicStatesRef.current = { ...topicStatesRef.current, [topicId]: next };
-      setTopicStates((prev) => ({ ...prev, [topicId]: next }));
-      if (s.requestId === requestId) {
-        syncStreamingFlag(topicId, false);
-        notifyLive2DScene("replyError");
-        flushSessionSave(topicId);
-      }
-    },
-    [syncStreamingFlag, flushSessionSave],
-  );
-
   const handleContinue = useCallback(
     async (topicId: string) => {
       setMaxTurnsPendingTopics((prev) => {
@@ -985,61 +923,32 @@ export default function ChatPage({
         const apiConfig = getChatApiConfig(settings, agent);
         if (!apiConfig?.apiHost || !apiConfig.modelName) return;
 
-        const agentHistory = filterForAgentHistory(state.messages);
-        const payloadMessages = buildAgentHistoryMessages(agentHistory);
-
-        const requestId = genSessionId();
-        requestIdToTopicIdRef.current.set(requestId, topicId);
-
-        const s = topicStatesRef.current[topicId] ?? emptyTopicState();
-        const nextTopic: TopicPageState = {
-          ...s,
-          ...beginContinue(s, requestId),
-          requestBackend: AGENT_BACKEND_KEY,
-        };
-        topicStatesRef.current = {
-          ...topicStatesRef.current,
-          [topicId]: nextTopic,
-        };
-        setTopicStates((prev) => ({ ...prev, [topicId]: nextTopic }));
-        syncStreamingFlag(topicId, true);
-        scrollToBottom();
-        notifyLive2DScene("thinking");
-        openAgentStream({
-          continue: true,
-          contextEpoch: state.messages.findLast((message) => message.type === 'clear')?.id,
-          topicId,
-          requestId,
-          messages: payloadMessages,
-          apiConfig: {
-            apiHost: apiConfig.apiHost,
-            apiKey: apiConfig.apiKey,
-            providerType: apiConfig.providerType,
-            modelName: apiConfig.modelName,
+        const result = await submitRequest({
+          request: {
+            topicId,
+            apiConfig,
+            agentConfig: { ...agent, chatMode: topic?.chatMode ?? agent.chatMode },
+            knowledgeBaseIds: resolveKnowledgeBaseIds(topic?.knowledgeBaseIds, agent.knowledgeBaseIds),
           },
-          agentConfig: {
-            ...agent,
-            chatMode: topic?.chatMode ?? agent.chatMode,
+          input: { kind: "continue" },
+          submitted: state,
+          read: () => topicStatesRef.current[topicId],
+          patch: (update) => patchTopicState(topicId, update, { forceReact: true }),
+          failure: "record",
+          onStart: () => {
+            scrollToBottom();
+            notifyLive2DScene("thinking");
           },
-          knowledgeBaseIds: resolveKnowledgeBaseIds(topic?.knowledgeBaseIds, agent.knowledgeBaseIds),
-        })
-          .then((result) => {
-            if (!result || typeof result !== "object") return;
-            if ((result as { mode?: string }).mode !== "blocked") return;
-            failAgentOpen(
-              topicId,
-              requestId,
-              "该话题已有进行中的会话，请等待完成或先停止。",
-            );
-          })
-          .catch((e: Error) => {
-            failAgentOpen(topicId, requestId, `请求失败：${e.message || e}`);
-          });
+        });
+        if (result.status === "rejected") {
+          notifyLive2DScene("replyError");
+          flushSessionSave(topicId);
+        }
       } finally {
         agentSendLockRef.current.delete(topicId);
       }
     },
-    [failAgentOpen, scrollToBottom, syncStreamingFlag],
+    [flushSessionSave, patchTopicState, scrollToBottom, submitRequest],
   );
 
   const handleSend = useCallback(
@@ -1089,9 +998,6 @@ export default function ChatPage({
         return;
       }
       const finalText = invocation.text;
-      const sendMessages = options?.resendMessageId
-        ? state.messages.slice(0, state.messages.findIndex((m) => m.id === options.resendMessageId))
-        : state.messages;
       if (!isCompactRequest && !overrideText) {
         const parsed = parseSlashCommand(text);
         if (parsed?.command === "clear") {
@@ -1154,129 +1060,54 @@ export default function ChatPage({
           return;
         }
 
-        const sendAgent = agent;
-
-        let attachmentPayloads = {
-          textFiles: [] as { name: string; text: string }[],
-          images: [] as { name: string; dataUrl: string }[],
-        };
+        let files: Parameters<typeof buildAgentApiMessages>[2] | undefined;
         try {
-          if (sendAttachments.length > 0) {
-            attachmentPayloads = await loadAttachmentPayloads(sendAttachments);
-          }
+          if (sendAttachments.length > 0) files = await loadAttachmentPayloads(sendAttachments);
         } catch (e) {
           error(e instanceof Error ? e.message : "读取附件失败");
           return;
         }
 
-        const agentHistory = filterForAgentHistory(sendMessages);
-        const payloadMessages = buildAgentApiMessages(
-          agentHistory,
-          finalText,
-          attachmentPayloads,
-          sendAgent.soul,
-        );
-
-        if (isCompactRequest) payloadMessages.pop();
-
-        const requestId = genSessionId();
-        requestIdToTopicIdRef.current.set(requestId, topicId);
-        if (isCompactRequest) {
-          compactRequestIdRef.current = requestId;
-        }
-
-        const shouldAutoTitle = state.messages.length === 0;
-
-        const live = topicStatesRef.current[topicId] ?? emptyTopicState();
-        const nextTopic: TopicPageState = {
-          ...live,
-          ...beginSend({ ...live, messages: sendMessages }, {
-            requestId,
-            userText: finalText,
-            selectedSkillIds: invocation.selectedSkillIds,
-            rawText: invocation.rawText,
-            isCompact: isCompactRequest,
-            keepInput: true,
-            attachments:
-              sendAttachments.length > 0 ? [...sendAttachments] : undefined,
-          }),
-          attachments: live.attachments,
-          requestBackend: AGENT_BACKEND_KEY,
-        };
-        topicStatesRef.current = {
-          ...topicStatesRef.current,
-          [topicId]: nextTopic,
-        };
-        setTopicStates((prev) => ({ ...prev, [topicId]: nextTopic }));
-        syncStreamingFlag(topicId, true);
-        scrollToBottom();
-
-        notifyLive2DScene("userSend");
-        const restoreDraft = (message: string, skillErrors?: Record<string, string>) => {
-          requestIdToTopicIdRef.current.delete(requestId);
-          compactRequestIdRef.current = null;
-          const restored = { ...live, skillErrors };
-          topicStatesRef.current = { ...topicStatesRef.current, [topicId]: restored };
-          setTopicStates((prev) => ({ ...prev, [topicId]: restored }));
-          syncStreamingFlag(topicId, false);
-          warning(message);
-          scheduleTopicSave(topicId);
-        };
-        try {
-          const result = await openAgentStream({
-            contextEpoch: sendMessages.findLast((message) => message.type === 'clear')?.id,
-            rewindMessageId: options?.resendMessageId,
-            compact: isCompactRequest,
-            userMessage: isCompactRequest ? undefined : nextTopic.messages.slice().reverse().find((m) => m.role === 'user'),
-            selectedSkillIds: invocation.selectedSkillIds,
+        const result = await submitRequest({
+          request: {
             topicId,
-            requestId,
-            messages: payloadMessages,
-            apiConfig: {
-              apiHost: apiConfig.apiHost,
-              apiKey: apiConfig.apiKey,
-              providerType: apiConfig.providerType,
-              modelName: apiConfig.modelName,
-            },
-            agentConfig: {
-              ...sendAgent,
-              chatMode: topic?.chatMode ?? sendAgent.chatMode,
-            },
-            knowledgeBaseIds: resolveKnowledgeBaseIds(topic?.knowledgeBaseIds, sendAgent.knowledgeBaseIds),
-          });
-          const rejection = agentStreamRejection(result);
-          if (rejection) {
-            restoreDraft(rejection, result.skillErrors);
-            return;
-          }
-          const accepted = topicStatesRef.current[topicId] ?? nextTopic;
-          const draft = acceptSendDraft(accepted, isResend || accepted.attachments !== state.attachments, state);
-          const cleared = { ...draft, attachments: draft === accepted ? accepted.attachments : [] };
-          topicStatesRef.current = { ...topicStatesRef.current, [topicId]: cleared };
-          setTopicStates((prev) => ({ ...prev, [topicId]: cleared }));
-          if (shouldAutoTitle) {
-            const autoTitle = generateTopicTitle(text);
-            void api
-              .invoke("chat:topics:rename", {
-                topicId,
-                name: autoTitle,
-              })
-              .then(() => {
-                setTopics((prev) =>
-                  prev.map((t) =>
-                    t.id === topicId
-                      ? { ...t, name: autoTitle, updatedAt: Date.now() }
-                      : t,
-                  ),
-                );
-              });
-          }
-
-          scheduleTopicSave(topicId);
-          setSidebarCollapsed(false);
-        } catch (e) {
-          restoreDraft(`请求失败：${e instanceof Error ? e.message : String(e)}`);
+            apiConfig,
+            agentConfig: { ...agent, chatMode: topic?.chatMode ?? agent.chatMode },
+            selectedSkillIds: invocation.selectedSkillIds,
+            knowledgeBaseIds: resolveKnowledgeBaseIds(topic?.knowledgeBaseIds, agent.knowledgeBaseIds),
+          },
+          input: isCompactRequest ? { kind: "compact" } : {
+            kind: "message",
+            text: finalText,
+            rawText: invocation.rawText,
+            attachments: sendAttachments,
+            files,
+            rewindMessageId: options?.resendMessageId,
+            resend: isResend,
+          },
+          submitted: state,
+          read: () => topicStatesRef.current[topicId],
+          patch: (update) => patchTopicState(topicId, update, { forceReact: true }),
+          onStart: () => {
+            scrollToBottom();
+            notifyLive2DScene("userSend");
+          },
+        });
+        if (result.status === "stale") return;
+        scheduleTopicSave(topicId);
+        if (result.status === "rejected") {
+          warning(result.error);
+          return;
         }
+        if (state.messages.length === 0) {
+          const autoTitle = generateTopicTitle(text);
+          void api.invoke("chat:topics:rename", { topicId, name: autoTitle }).then(() => {
+            setTopics((prev) => prev.map((t) => t.id === topicId
+              ? { ...t, name: autoTitle, updatedAt: Date.now() }
+              : t));
+          });
+        }
+        setSidebarCollapsed(false);
       } finally {
         agentSendLockRef.current.delete(topicId);
       }
@@ -1288,7 +1119,7 @@ export default function ChatPage({
       loadAttachmentPayloads,
       scheduleTopicSave,
       scrollToBottom,
-      syncStreamingFlag,
+      submitRequest,
     ],
   );
 
@@ -1618,7 +1449,7 @@ export default function ChatPage({
           awaitingInteraction={getPendingInteractions(messages).length > 0}
           interactionPanel={<AgentInteractionPanel sessionId={`chat:${activeTopicId}`} messages={messages} active={isActive}
             submittingApprovalId={submittingApprovalId} onApprove={handleApproveTool}
-            onDeny={handleDenyTool} onAlwaysAllow={handleAlwaysAllowTool} onAnswer={submitToolAnswer} />}
+            onDeny={handleDenyTool} onAllowForTask={activeChatMode === "normal" && !activeState.taskAuto ? handleAllowForTask : undefined} onAnswer={submitToolAnswer} />}
           selectedSkillIds={activeState.selectedSkillIds} skillErrors={activeState.skillErrors}
           onSelectedSkillIdsChange={(ids) => {
             if (!activeTopicId) return;
@@ -1634,6 +1465,7 @@ export default function ChatPage({
           hasMessages={messages.length > 0}
           focusSignal={inputFocusSignal}
           chatMode={activeChatMode}
+          taskAuto={activeState.taskAuto}
           onChatModeChange={handleChatModeChange}
           showModeSelector={true}
           reasoningEffort={topicAgent?.reasoningEffort ?? "default"}

@@ -2,6 +2,7 @@ const { randomUUID } = require('node:crypto');
 const { pageScript, MAX_SNAPSHOT_BYTES } = require('./browserPage.cjs');
 const TOOL_NAMES = ['browser_tabs', 'browser_navigate', 'browser_snapshot', 'browser_act'];
 const ACTION_LABELS = { browser_tabs: { open: '打开标签页', activate: '切换标签页', close: '关闭标签页' }, browser_navigate: { open: '打开网页', back: '返回上一页', forward: '前往下一页', reload: '刷新页面' }, browser_snapshot: { read: '读取页面' }, browser_act: { click: '点击元素', fill: '填写信息', select: '选择选项', scroll: '滚动页面', press: '按键操作', hover: '悬停元素', upload: '上传文件', wait_for: '等待页面条件', dialog: '处理对话框' } };
+const { normalizeBrowserActArgs, browserActArgumentError } = require('./browserToolDefinitions.cjs');
 const { BrowserCdp } = require('./browserCdp.cjs');
 
 function httpUrl(raw) {
@@ -241,7 +242,8 @@ class BrowserAutomation {
     if (result?.browserError) throw Object.assign(new Error(result.browserError), { outcome: result.outcome || 'unknown' });
     return result;
   }
-  async execute(name, args, deps) {
+  async execute(name, input, deps) {
+    const args = name === 'browser_act' ? normalizeBrowserActArgs(input) : input;
     const mutation = name !== 'browser_snapshot' && !(name === 'browser_tabs' && args.action === 'list') && !(name === 'browser_act' && args.action === 'wait_for');
     const actionId = mutation ? args.action_id ?? deps.toolCallId ?? randomUUID() : undefined;
     const resultMeta = (result) => ({ ...result, ...(result.error ? { error_code: result.error.split(':')[0] } : {}), instanceId: this.instanceId, revision: this.revision, ...(actionId ? { action_id: actionId, outcome: result.outcome || (result.ok ? 'applied' : 'not_applied'), verified: false } : {}) });
@@ -255,6 +257,10 @@ class BrowserAutomation {
       const previous = this.actions.get(key);
       if (previous.fingerprint !== fingerprint) return resultMeta({ ok: false, error: 'action_id_conflict' });
       return { ...await previous.result, replayed: true };
+    }
+    if (name === 'browser_act') {
+      const error = browserActArgumentError(args);
+      if (error) return resultMeta({ ok: false, error });
     }
     // Never evict an id and silently execute it again. Start a fresh app session if full.
     if (key && this.actions.size >= 10000) return resultMeta({ ok: false, error: 'action_history_full' });
@@ -365,8 +371,6 @@ class BrowserAutomation {
           }
           if (!args.snapshotId || tab.snapshotId !== args.snapshotId) throw new Error('snapshot_expired: 请重新读取页面');
           if (!['click', 'fill', 'select', 'scroll', 'press', 'hover', 'upload'].includes(args.action)) throw new Error('invalid_action');
-          if (args.action !== 'scroll' && typeof args.elementId !== 'string' && !args.locator) throw new Error('elementId_or_locator_required');
-          if (['fill', 'select'].includes(args.action) && (typeof args.value !== 'string' || args.value.length > 20000)) throw new Error('invalid_value');
           if (args.action === 'press') BrowserCdp.key(args.key);
           if (args.action === 'upload') {
             if (!Array.isArray(args.files) || args.files.length > 20) throw new Error('invalid_files');

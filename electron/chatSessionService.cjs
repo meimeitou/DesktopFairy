@@ -210,7 +210,7 @@ function registerChatSessionHandlers({
 }) {
   const PERSONAL_ASSISTANT_ID = 'personal-assistant';
   const HOST_ASSISTANT_ID = 'host-assistant';
-  const CHAT_MODES = new Set(['normal', 'plan', 'auto-edit', 'full-auto']);
+  const CHAT_MODES = new Set(['normal', 'plan', 'full-auto']);
 
   /** Backfill agentId/chatMode on disk; returns store (mutated in place when changed). */
   function normalizeTopicsStore(store) {

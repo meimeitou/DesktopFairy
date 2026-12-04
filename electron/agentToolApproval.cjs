@@ -32,25 +32,18 @@ function waitForToolApproval({ approvalId, signal, force = false }) {
       return;
     }
 
+    const onAbort = () => entry.resolve('aborted');
     const entry = {
       force: force === true,
       resolve: (result) => {
         pending.delete(approvalId);
+        signal?.removeEventListener('abort', onAbort);
         resolve(result);
       },
     };
 
     pending.set(approvalId, entry);
-
-    if (signal) {
-      const onAbort = () => {
-        if (pending.has(approvalId)) {
-          pending.delete(approvalId);
-          resolve('aborted');
-        }
-      };
-      signal.addEventListener('abort', onAbort, { once: true });
-    }
+    signal?.addEventListener('abort', onAbort, { once: true });
   });
 }
 
@@ -94,9 +87,14 @@ function dispatchUserAnswer(answerId, answers) {
   return true;
 }
 
+function isPendingRequestApproval(requestId, approvalId) {
+  return typeof approvalId === 'string' && approvalId.startsWith(`${requestId}::`) &&
+    pending.get(approvalId)?.force === false;
+}
+
 /**
  * Approve every tool still waiting on this request.
- * Used by "始终允许"/bypass so parallel tools that already entered
+ * Used by task-scoped approval so parallel tools that already entered
  * waitForToolApproval (UI may still show 准备中) are not left hanging.
  * Force entries (cross-host grants, ssh_hosts writes) are skipped — only an
  * explicit per-card decision (or abort) can resolve them.
@@ -185,6 +183,7 @@ module.exports = {
   dispatchToolApproval,
   dispatchUserAnswer,
   approveRequestApprovals,
+  isPendingRequestApproval,
   abortRequestApprovals,
   clearAllToolApprovals,
 };

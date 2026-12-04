@@ -76,12 +76,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
       'ai:stream_attach',
       'ai:stream_detach',
       'ai:stream_abort',
-      'ai:tool:bypass_approval',
+      'ai:tool:allow_for_task',
       'ai:terminal:clear_sudo',
       'agent:tool:cancel',
       'agent:tool:approve',
       'agent:tool:answer',
-      'agent:tool:bypass_approval',
       'agent:skills:scan',
       'agent:skills:open_dir',
       'agent:skills:remove',
@@ -262,6 +261,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('agent:input:updated', listener);
     return () => ipcRenderer.removeListener('agent:input:updated', listener);
+  },
+  onAgentTaskAuto: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('agent:stream:task_auto', listener);
+    return () => ipcRenderer.removeListener('agent:stream:task_auto', listener);
   },
   onAgentStreamInput: (callback) => {
     const listener = (_event, payload) => callback(payload);

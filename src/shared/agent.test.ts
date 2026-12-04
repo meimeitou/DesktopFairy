@@ -49,11 +49,6 @@ describe('agent', () => {
       expect(getEffectiveToolApprovalMode(agent)).toBe('auto')
     })
 
-    it('should return "auto" for auto-edit mode', () => {
-      const agent = makeAgent({ chatMode: 'auto-edit' })
-      expect(getEffectiveToolApprovalMode(agent)).toBe('auto')
-    })
-
     it('should return "confirm" for plan mode', () => {
       const agent = makeAgent({ chatMode: 'plan' })
       expect(getEffectiveToolApprovalMode(agent)).toBe('confirm')
@@ -110,8 +105,8 @@ describe('agent', () => {
       expect(ids).not.toContain('AskUserQuestion')
     })
 
-    it('should include AskUserQuestion in normal / plan / auto-edit modes', () => {
-      for (const chatMode of ['normal', 'plan', 'auto-edit'] as const) {
+    it('should include AskUserQuestion in normal and plan modes', () => {
+      for (const chatMode of ['normal', 'plan'] as const) {
         const agent = makeAgent({ chatMode })
         const ids = getEnabledAgentBuiltinTools(agent).map((t) => t.id)
         expect(ids).toContain('AskUserQuestion')

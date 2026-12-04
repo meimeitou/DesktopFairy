@@ -1,15 +1,9 @@
 import { error } from "@cherrystudio/ui";
-import { useCallback, useState, type MutableRefObject } from "react";
-import type { ChatMsg } from "../shared/chatMessages";
+import { useCallback, useState } from "react";
 
 const api = window.electronAPI;
 
-export function useToolApproval(
-  chatMessagesRef: MutableRefObject<ChatMsg[]>,
-  onSwitchToFullAuto: () => void,
-  requestIdRef: MutableRefObject<string>,
-  topicIdRef?: MutableRefObject<string | null>,
-) {
+export function useToolApproval(topicId: string | null, requestId: string | null) {
   const [submittingApprovalId, setSubmittingApprovalId] = useState<string | null>(
     null,
   );
@@ -73,56 +67,17 @@ export function useToolApproval(
     [respondToolApproval],
   );
 
-  // "始终允许"语义：批准当前所有 awaiting_approval 的工具 + 本次请求后续自动通过
-  // + 切换全局 full-auto 模式（onSwitchToFullAuto 回调）。
-  // _originApprovalId 是触发此操作的卡片 id，但批量批准所有待审工具是"始终允许"
-  // 的预期行为（而非仅批准单个），因此该参数被有意忽略。
-  // 不处理 awaiting_input：问答卡必须由用户明确作答。
-  //
-  // 先走 bypass（主进程会按 requestId/topicId 放行所有已挂起的审批），
-  // 再补发 UI 已知的 approve — 避免并行工具仍停在「准备中」却已在等审批的竞态。
-  const handleAlwaysAllowTool = useCallback(
-    async (_originApprovalId: string) => {
-      const calls: Promise<unknown>[] = [];
-      const requestId = requestIdRef.current;
-      if (requestId) {
-        calls.push(api.invoke("agent:tool:bypass_approval", { requestId }));
+  const handleAllowForTask = useCallback(
+    async (approvalId: string) => {
+      if (!topicId || !requestId) return false;
+      setSubmittingApprovalId(approvalId);
+      try {
+        return (await api.invoke("ai:tool:allow_for_task", { topicId, requestId, approvalId })) === true;
+      } finally {
+        setSubmittingApprovalId(null);
       }
-      const topicId = topicIdRef?.current;
-      if (topicId) {
-        calls.push(api.invoke("ai:tool:bypass_approval", { topicId }));
-      }
-
-      const pendingIds = chatMessagesRef.current
-        .filter(
-          (m) =>
-            m.type === "tool" &&
-            m.toolStatus === "awaiting_approval" &&
-            m.toolApprovalId &&
-            // Force cards (cross-host grants, ssh_hosts writes) demand an
-            // explicit per-card decision — never bulk-approved.
-            !m.toolForce,
-        )
-        .map((m) => m.toolApprovalId!)
-        .filter(Boolean);
-
-      for (const id of pendingIds) {
-        calls.push(api.invoke("agent:tool:approve", {
-          approvalId: id,
-          approved: true,
-        }));
-      }
-
-      // Keep the mode change bound to the session that initiated the action.
-      onSwitchToFullAuto();
-      const results = await Promise.allSettled(calls);
-      if (results.some((result) => result.status === "rejected")) {
-        // Let AgentInteractionPanel show the inline error; no toast.
-        return false;
-      }
-      return true;
     },
-    [chatMessagesRef, requestIdRef, topicIdRef, onSwitchToFullAuto],
+    [topicId, requestId],
   );
 
   return {
@@ -131,6 +86,6 @@ export function useToolApproval(
     submitToolAnswer,
     handleApproveTool,
     handleDenyTool,
-    handleAlwaysAllowTool,
+    handleAllowForTask,
   };
 }

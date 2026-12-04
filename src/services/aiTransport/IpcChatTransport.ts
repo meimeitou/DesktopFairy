@@ -17,6 +17,7 @@ export interface LegacyStreamEvent {
 export interface StreamAttachResult {
   inputs?: import("../../shared/agentInputs").AgentInputItem[];
   attached: boolean;
+  taskAuto?: boolean;
   chunks: Array<Record<string, unknown>>;
   legacyEvents?: LegacyStreamEvent[];
   status?: string;

@@ -24,7 +24,6 @@ import { useComposerOverlay } from "../../hooks/useComposerOverlay";
 import { useConfirm } from "../../hooks/useConfirm";
 import { useAgentChatSession } from "../../hooks/useAgentChatSession";
 import {
-  type AgentConfig,
   type AgentSkillDescriptor,
 } from "../../shared/agent";
 import type { ChatMode } from "../../shared/chatMode";
@@ -36,12 +35,9 @@ import ComposerBusyHalo from "../chat/ComposerBusyHalo";
 import ComposerQuickMenu from "../chat/ComposerQuickMenu";
 import ReasoningEffortSelector from "../chat/ReasoningEffortSelector";
 import {
-  buildAgentApiMessages,
   filterForAgentHistory,
 } from "../../shared/chatMessages";
 import {
-  beginSend,
-  acceptSendDraft,
   clearMessages as clearSessionMessages,
   emptyAgentSessionState,
   genSessionId,
@@ -78,8 +74,6 @@ import {
 import {
   detachTopicStream,
   abortTopicStream,
-  openAgentStream,
-  agentStreamRejection,
 } from "../../services/aiTransport/IpcChatTransport";
 import "../../pages/ChatPage.css";
 import "./TerminalAgentDrawer.css";
@@ -163,9 +157,6 @@ export default function TerminalAgentDrawer({
   const knowledgeIdsByTabRef = useRef(knowledgeIdsByTab);
 
   const tabStatesRef = useRef(tabStates);
-  const requestIdToTabIdRef = useRef<Map<string, string>>(new Map());
-  // 多标签可同时流式，压缩请求必须按 requestId 记，不能用单值（会被别的标签的 done 清掉）。
-  const compactRequestIdsRef = useRef<Set<string>>(new Set());
   const handleClearContextRef = useRef<() => void>(() => {});
   const agentSendLockRef = useRef(new Set<string>());
   const resizeStartRef = useRef<{ startX: number; startWidth: number } | null>(
@@ -179,10 +170,6 @@ export default function TerminalAgentDrawer({
   const dockRef = useRef<HTMLDivElement>(null);
 
   useComposerOverlay(dockRef);
-
-  useEffect(() => {
-    tabStatesRef.current = tabStates;
-  }, [tabStates]);
 
   useEffect(() => {
     knowledgeIdsByTabRef.current = knowledgeIdsByTab;
@@ -252,13 +239,17 @@ export default function TerminalAgentDrawer({
     return () => clearTimeout(timer);
   }, [tabStates, terminalTabs]);
 
+  const updateTabStates = useCallback((update: (states: Record<string, DrawerTabState>) => Record<string, DrawerTabState>) => {
+    const next = update(tabStatesRef.current);
+    if (next === tabStatesRef.current) return;
+    tabStatesRef.current = next;
+    setTabStates(next);
+  }, []);
+
   // Ensure a session exists for the active tab.
   useEffect(() => {
-    setTabStates((prev) => {
-      if (prev[activeTabId]) return prev;
-      return { ...prev, [activeTabId]: restoreTerminalAgent(activeTabId) };
-    });
-  }, [activeTabId]);
+    updateTabStates((prev) => prev[activeTabId] ? prev : { ...prev, [activeTabId]: restoreTerminalAgent(activeTabId) });
+  }, [activeTabId, updateTabStates]);
 
   const activeState = tabStates[activeTabId] ?? emptyTabState();
   const awaitingInteraction = getPendingInteractions(activeState.messages).length > 0;
@@ -298,50 +289,28 @@ export default function TerminalAgentDrawer({
     adjustHeight();
   }, [activeState.input, adjustHeight]);
 
-  const messagesRef = useRef(activeState.messages);
-  const requestIdRef = useRef(activeState.requestId ?? "");
-  const topicIdRef = useRef<string | null>(`terminal:${activeTabId}`);
-
-  useEffect(() => {
-    messagesRef.current = activeState.messages;
-  }, [activeState.messages]);
-
-  useEffect(() => {
-    requestIdRef.current = activeState.requestId ?? "";
-  }, [activeState.requestId]);
-
-  useEffect(() => {
-    topicIdRef.current = `terminal:${activeTabId}`;
-  }, [activeTabId]);
-
   const {
     submittingApprovalId,
     handleApproveTool,
     handleDenyTool,
-    handleAlwaysAllowTool,
+    handleAllowForTask,
     submitToolAnswer,
-  } = useToolApproval(messagesRef, () => {}, requestIdRef, topicIdRef);
-
-  const setActiveInput = useCallback(
-    (value: string) => {
-      setTabStates((prev) => {
-        const current = prev[activeTabId] ?? emptyTabState();
-        return { ...prev, [activeTabId]: { ...current, input: value } };
-      });
-    },
-    [activeTabId],
-  );
+  } = useToolApproval(`terminal:${activeTabId}`, activeState.requestId);
 
   const updateTabState = useCallback(
     (tabId: string, updater: (state: DrawerTabState) => DrawerTabState) => {
-      setTabStates((prev) => {
-        const current = prev[tabId] ?? emptyTabState();
+      updateTabStates((prev) => {
+        const current = prev[tabId];
+        if (!current) return prev;
         const next = updater(current);
-        tabStatesRef.current = { ...tabStatesRef.current, [tabId]: next };
-        return { ...prev, [tabId]: next };
+        return next === current ? prev : { ...prev, [tabId]: next };
       });
     },
-    [],
+    [updateTabStates],
+  );
+  const setActiveInput = useCallback(
+    (value: string) => updateTabState(activeTabId, (state) => ({ ...state, input: value })),
+    [activeTabId, updateTabState],
   );
 
   const contextUsage = useMemo(() => {
@@ -369,16 +338,8 @@ export default function TerminalAgentDrawer({
     activeState.lastUsageMessageCount,
   ]);
   // 智能体会话：流事件路由 / chunk 合帧 / 工具行 upsert 全部走共享 hook。
-  const { attachManually } = useAgentChatSession({
-    resolveKey: (requestId) => requestIdToTabIdRef.current.get(requestId) ?? null,
+  const { attachManually, forgetRequestsForKey, submitRequest } = useAgentChatSession({
     patchState: (tabId, updater) => updateTabState(tabId, updater),
-    isCompactRequest: (requestId) => compactRequestIdsRef.current.has(requestId),
-    settleCompactRequest: (requestId) => {
-      compactRequestIdsRef.current.delete(requestId);
-    },
-    forgetRequest: (requestId) => {
-      requestIdToTabIdRef.current.delete(requestId);
-    },
   });
 
   // Re-attach when switching tabs so in-flight streams replay missed chunks.
@@ -387,8 +348,7 @@ export default function TerminalAgentDrawer({
     const topicId = `terminal:${activeTabId}`;
 
     void (async () => {
-      await attachManually(topicId, (attached) => {
-        if (attached.requestId) requestIdToTabIdRef.current.set(attached.requestId, activeTabId);
+      await attachManually(topicId, activeTabId, (attached) => {
         if (attached.attached && attached.status === "streaming" && attached.requestId) {
           updateTabState(activeTabId, (state) => ({
             ...state,
@@ -407,7 +367,7 @@ export default function TerminalAgentDrawer({
   }, [activeTabId]);
 
   // 清理已关闭 tab 的孤立状态：abort inflight 请求、删除 tabStates/知识库勾选、
-  // 反向清理 requestIdToTabIdRef 映射。防止关闭标签页后 Agent 仍在后台跑 + 内存泄漏。
+  // 清理请求路由，避免已关闭的标签被迟到事件重新创建。
   useEffect(() => {
     const liveSet = new Set(tabIds);
     const currentIds = Object.keys(tabStatesRef.current);
@@ -425,12 +385,7 @@ export default function TerminalAgentDrawer({
         void api.invoke("agent:abort", { requestId: st.requestId });
       }
     }
-    // 反向清理 requestIdToTabIdRef 中指向 orphan tab 的映射。
-    for (const [reqId, tabId] of requestIdToTabIdRef.current) {
-      if (orphans.includes(tabId)) {
-        requestIdToTabIdRef.current.delete(reqId);
-      }
-    }
+    for (const orphanId of orphans) forgetRequestsForKey(orphanId);
     if (orphanKnowledge.length > 0) {
       setKnowledgeIdsByTab((prev) => {
         const next = { ...prev };
@@ -438,12 +393,12 @@ export default function TerminalAgentDrawer({
         return next;
       });
     }
-    setTabStates((prev) => {
+    updateTabStates((prev) => {
       const next = { ...prev };
       for (const orphanId of orphans) delete next[orphanId];
       return next;
     });
-  }, [tabIds]);
+  }, [forgetRequestsForKey, tabIds, updateTabStates]);
 
   const messageListRef = useRef<MessageListHandle>(null);
   const scrollToBottom = useCallback(() => {
@@ -507,9 +462,6 @@ export default function TerminalAgentDrawer({
           return;
         }
         const finalText = overrideText === '' ? '' : invocation.text;
-        const sendMessages = options?.resendMessageId
-          ? state.messages.slice(0, state.messages.findIndex((m) => m.id === options.resendMessageId)) : state.messages;
-
         await flushSettingsSave();
         const currentSettings = getSettingsSnapshot();
         const agent =
@@ -542,78 +494,31 @@ export default function TerminalAgentDrawer({
         }
         if (!apiConfig?.apiHost || !apiConfig.modelName) return;
 
-        const history = filterForAgentHistory(sendMessages);
-        const payloadMessages = buildAgentApiMessages(
-          history,
-          finalText,
-          { textFiles: [], images: [] },
-          undefined,
-        );
-
-        if (overrideText === '' || isCompactRequest) payloadMessages.pop();
-        const requestId = genSessionId();
         const topicId = `terminal:${activeTabId}`;
-        topicIdRef.current = topicId;
-        requestIdToTabIdRef.current.set(requestId, activeTabId);
-        if (isCompactRequest) {
-          compactRequestIdsRef.current.add(requestId);
-        }
-        const agentConfig: AgentConfig = {
-          ...agent,
-          chatMode,
-
-        };
-
-        updateTabState(activeTabId, (s) =>
-          beginSend({ ...s, messages: sendMessages }, {
-            requestId,
-            userText: finalText,
-            selectedSkillIds: invocation.selectedSkillIds,
-            selectedHosts,
-            rawText: invocation.rawText,
-            isCompact: isCompactRequest,
-            keepInput: true,
-          }),
-        );
-        scrollToBottom();
-
-        try {
-          const result = await openAgentStream({
-            contextEpoch: sendMessages.findLast((message) => message.type === 'clear')?.id,
-            rewindMessageId: options?.resendMessageId,
-            compact: isCompactRequest,
-            userMessage: text && !isCompactRequest ? tabStatesRef.current[activeTabId]?.messages.slice().reverse().find((m) => m.role === 'user') : undefined,
-            selectedSkillIds: invocation.selectedSkillIds,
-            selectedHosts,
+        const result = await submitRequest({
+          key: activeTabId,
+          request: {
             topicId,
-            requestId,
-            messages: payloadMessages,
-            apiConfig: {
-              apiHost: apiConfig.apiHost,
-              apiKey: apiConfig.apiKey,
-              providerType: apiConfig.providerType,
-              modelName: apiConfig.modelName,
-            },
-            agentConfig,
+            selectedSkillIds: invocation.selectedSkillIds,
+            selectedHosts,
+            apiConfig,
+            agentConfig: { ...agent, chatMode },
             terminalSessionId: selectedHosts.length ? undefined : sessionId,
-            // 抽屉按标签维护知识库勾选；没勾就回落到智能体自身的配置。
             knowledgeBaseIds: resolveKnowledgeBaseIds(knowledgeIdsByTabRef.current[activeTabId], agent.knowledgeBaseIds),
-          });
-          const rejection = agentStreamRejection(result);
-          if (rejection) {
-            requestIdToTabIdRef.current.delete(requestId);
-            compactRequestIdsRef.current.delete(requestId);
-            updateTabState(activeTabId, () => ({ ...state, skillErrors: result.skillErrors, hostErrors: result.hostErrors }));
-            warning(rejection);
-          } else {
-            updateTabState(activeTabId, (s) => acceptSendDraft(s, isResend, state));
-          }
-        } catch (e) {
-          requestIdToTabIdRef.current.delete(requestId);
-          compactRequestIdsRef.current.delete(requestId);
-          updateTabState(activeTabId, () => state);
-          warning(`请求失败：${e instanceof Error ? e.message : String(e)}`);
-        }
+          },
+          input: isCompactRequest ? { kind: "compact" } : overrideText === "" ? { kind: "pending" } : {
+            kind: "message",
+            text: finalText,
+            rawText: invocation.rawText,
+            rewindMessageId: options?.resendMessageId,
+            resend: isResend,
+          },
+          submitted: state,
+          read: () => tabStatesRef.current[activeTabId],
+          patch: (update) => updateTabState(activeTabId, update),
+          onStart: scrollToBottom,
+        });
+        if (result.status === "rejected") warning(result.error);
       } finally {
         agentSendLockRef.current.delete(activeTabId);
       }
@@ -628,6 +533,7 @@ export default function TerminalAgentDrawer({
       skills,
       terminalAgent?.id,
       terminalTabs,
+      submitRequest,
     ],
   );
 
@@ -898,9 +804,9 @@ export default function TerminalAgentDrawer({
         >
           <ComposerBusyHalo />
           <AgentInteractionPanel sessionId={`terminal:${activeTabId}`} messages={activeState.messages} active={isOpen && isActive}
-            submittingApprovalId={submittingApprovalId} alwaysAllowLabel="本次全部允许"
+            submittingApprovalId={submittingApprovalId}
             onApprove={handleApproveTool} onDeny={handleDenyTool}
-            onAlwaysAllow={handleAlwaysAllowTool} onAnswer={submitToolAnswer} />
+            onAllowForTask={chatMode === "normal" && !activeState.taskAuto ? handleAllowForTask : undefined} onAnswer={submitToolAnswer} />
           <div className="terminal-agent-editor">
             <SkillComposerEditor key={activeTabId}
               textareaRef={textareaRef} rows={1}
@@ -923,6 +829,7 @@ export default function TerminalAgentDrawer({
               </NormalTooltip>
               <ChatModeSelector
                 mode={chatMode}
+                taskAuto={activeState.taskAuto}
                 onChange={setChatMode}
                 disabled={composerDisabled}
               />

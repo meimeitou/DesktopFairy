@@ -18,16 +18,15 @@ interface Props {
   messages: ChatMsg[];
   active?: boolean;
   submittingApprovalId?: string | null;
-  alwaysAllowLabel?: string;
   onApprove: ApprovalAction;
   onDeny: ApprovalAction;
-  onAlwaysAllow: ApprovalAction;
+  onAllowForTask?: ApprovalAction;
   onAnswer: (answerId: string, answers: AskUserAnswers) => boolean | void | Promise<boolean | void>;
 }
 
 export default function AgentInteractionPanel({
-  sessionId, messages, active = true, submittingApprovalId, alwaysAllowLabel,
-  onApprove, onDeny, onAlwaysAllow, onAnswer,
+  sessionId, messages, active = true, submittingApprovalId,
+  onApprove, onDeny, onAllowForTask, onAnswer,
 }: Props) {
   // Use a render-trigger counter instead of React state for the completed Set so
   // that completed items survive component remounts (the Set lives in the module).
@@ -103,10 +102,9 @@ export default function AgentInteractionPanel({
             onAnswer={(id, answers) => respond(() => onAnswer(id, answers))} />
         ) : (
           <ToolPermissionCard key={currentKey} msg={current} submitting={submitting}
-            alwaysAllowLabel={alwaysAllowLabel}
             onApprove={(id) => { void respond(() => onApprove(id)); }}
             onDeny={(id) => { void respond(() => onDeny(id)); }}
-            onAlwaysAllow={(id) => { void respond(() => onAlwaysAllow(id)); }} />
+            onAllowForTask={onAllowForTask && ((id) => { void respond(() => onAllowForTask(id)); })} />
         )}
       </div>
     </section>

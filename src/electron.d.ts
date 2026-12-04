@@ -121,6 +121,7 @@ declare global {
       ) => () => void;
       onMcpToolsChanged: (callback: (payload: { serverId: string }) => void) => () => void;
       onAgentInputUpdated?: (callback: (payload: import("./shared/agentInputs").AgentInputSnapshot) => void) => () => void;
+      onAgentTaskAuto?: (callback: (payload: { requestId: string }) => void) => () => void;
       onAgentStreamInput?: (callback: (payload: import("./shared/agentInputs").AgentInputEvent) => void) => () => void;
       onAiStreamChunk?: (
         callback: (payload: {

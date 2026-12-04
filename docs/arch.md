@@ -236,19 +236,18 @@ interface LlmProvider {
 
 - **`soul`**（SOUL.md）：智能体人格、用途、执行规则。设置页可编辑，有恢复默认按钮
 - **`user`**（USER.md）：用户偏好与习惯。留空则不注入
-- **`UpdateProfile` 工具**：智能体在对话中可自动调用，将学到的用户偏好追加到 USER.md，或替换 SOUL.md
+- **`UpdateProfile` 工具**：将学到的用户偏好追加到 USER.md，或替换 SOUL.md。审批模式下需确认
 - **`mergeSystemMessage`**：主进程剥离渲染端传入的 system 消息，替换为主进程构建的完整提示词
 
 **对话模式**（会话级，`ChatTopic.chatMode`，agent 默认值作初值）：
 
 | 模式 | 工具审批 | 说明 |
 |------|---------|------|
-| `normal` | confirm | 默认，写操作需确认 |
-| `plan` | confirm | 只读工具，输出执行方案 |
-| `auto-edit` | auto | 文件编辑免确认，bash/网络仍需确认 |
-| `full-auto` | bypass | 全部工具免确认 |
+| 审批模式 `normal` | 默认 | 读操作可直接执行，文件修改、命令执行及网页交互需确认 |
+| 只读模式 `plan` | 只读工具 | 按工具和动作白名单读取，跳过 MCP 和 Pi 扩展加载 |
+| 自动模式 `full-auto` | 常规工具自动执行 | 强制审批逐项确认 |
 
-模式切换通过聊天输入栏的模式选择器按钮（`ChatModeSelector`）写回 topic（`chat:topics:updateMeta`），不支持快捷指令切换。
+本地聊天和主机面板通过输入栏选择器（`ChatModeSelector`）设置 topic 模式。终端抽屉的选择保存在当前抽屉中。「本次任务内允许」只切换当前 requestId 的模式，流重连时可恢复。
 
 **快捷指令**（`src/shared/slashCommands.ts` + `SlashCommandMenu`）：
 
@@ -301,7 +300,7 @@ interface LlmProvider {
 | Skills | 上下文 | load 自动；install/remove 确认 | 技能加载与管理 |
 | ssh_exec / ssh_hosts | Shell | 确认 / list 只读 | 在已保存 SSH 主机上执行一次性命令 / 管理已保存主机（凭据只引用 credentialId）；主机对话中缺省 hostId=对话所属主机 |
 | ssh_read / ssh_glob / ssh_grep / ssh_write / ssh_edit / ssh_cwd | 文件（主机对话） | 读取/搜索自动，写入/编辑/切目录确认 | SFTP 远程文件六件套；相对路径基于对话 cwd；跨主机首次需用户确认 |
-| browser_tabs / browser_navigate / browser_snapshot / browser_act | 浏览器 | 自动，计划模式仅开放读取 | Chromium CDP 和 Puppeteer 操作 Electron 内嵌标签页；应用维护标签页、快照引用和人工接管 |
+| browser_tabs / browser_navigate / browser_snapshot / browser_act | 浏览器 | 审批模式下网页交互须确认，只读模式仅开放读取 | Chromium CDP 和 Puppeteer 操作 Electron 内嵌标签页；应用维护标签页、快照引用和人工接管 |
 | read_tool_result / search_tool_result | 工具结果 | 自动 | 依据当前话题的结果 ID 补读或用 SQLite FTS5 检索，返回原文字符位置 |
 | AskUserQuestion / UpdateProfile / McpManager | 应用交互与设置 | 按操作 | 聊天询问卡、智能体档案和 DesktopFairy MCP 配置 |
 
@@ -411,16 +410,15 @@ macOS 自动模式需辅助功能权限（`selection:check_accessibility`）。
 | `chat:check` | 连通性检测 |
 | **智能体** | |
 | `ai:stream_open` | `{ topicId, requestId, messages, agentConfig, apiConfig, terminalSessionId? }` → `{ mode, requestId }` |
-| `ai:stream_attach` | `{ topicId }` → `{ attached, legacyEvents, inputs, status?, requestId? }` |
+| `ai:stream_attach` | `{ topicId }` → `{ attached, legacyEvents, inputs, status?, requestId?, taskAuto? }` |
 | `ai:stream_enqueue` | `{ topicId, requestId, input: { message, apiMessage } }` → `{ mode: 'queued' \| 'inactive', items? }` |
 | `ai:stream_withdraw` | `{ topicId, messageId }` → `{ message }`；仅待处理项可撤回 |
 | `ai:stream_inputs` / `ai:stream_inputs_clear` | `{ topicId }` — 查询 / 清空补充存档 |
 | `ai:stream_detach` | `{ topicId }` |
 | `ai:stream_abort` | `{ topicId?, requestId? }` |
-| `ai:tool:bypass_approval` | `{ topicId }` — 本次 topic 后续工具免审批 |
 | `agent:abort` | `{ requestId }` — 同时尝试 abort 对应 ai stream |
 | `agent:tool:approve` | `{ approvalId, approved }` |
-| `agent:tool:bypass_approval` | `{ requestId?, topicId? }` |
+| `ai:tool:allow_for_task` | `{ requestId, topicId, approvalId }` → `boolean`，成功时推送 `agent:stream:task_auto` |
 | `agent:skills:scan` / `agent:skills:open_dir` / `agent:skills:import_directory` | 技能扫描 / 打开根目录 / 选目录导入（须含 SKILL.md） |
 | `agent:avatar:select` / `agent:avatar:resolve` | 智能体头像；select 接收 `agentId`，存 `agent-avatar/<safeId><ext>` |
 | **设置** | |
@@ -578,9 +576,11 @@ public/
 
 终端页面的本机对话、主机对话和终端抽屉共用 `terminal-assistant`（或 `terminalAgentId` 指定的配置）。主进程的 `agentEnvironment.cjs` 从 topic 主机绑定或属于请求窗口的有效 session 解析环境；`ai:stream_open` 使用该逻辑，不再根据助手角色判断远程环境。
 
-`agentEnvironmentPolicy.json` 是 renderer 与 main 共用的工具能力表：本机对话开放本地文件工具、默认关闭 `bash`；终端通过 `Terminal` 操作交互会话；明确绑定已保存 SSH 主机的终端额外开放远程文件工具；主机对话仅提供远程命令与文件工具。`toolOverrides` 的缺省/true/false 表示环境默认/启用/禁用，不能突破环境或计划模式的限制。MCP、技能和知识库配置在各入口共用。
+`agentEnvironmentPolicy.json` 是 renderer 与 main 共用的工具能力表：本机对话开放本地文件工具、默认关闭 `bash`；终端通过 `Terminal` 操作交互会话；明确绑定已保存 SSH 主机的终端额外开放远程文件工具；主机对话仅提供远程命令与文件工具。`toolOverrides` 的缺省/true/false 表示环境默认/启用/禁用，不能突破环境或只读模式的限制。MCP、技能和知识库配置在各入口共用。
 
-`Terminal` 只在已绑定的交互终端运行，终端关闭时返回错误。一次性本地命令由 Pi `bash` 执行。独立 SSH 工具使用绑定主机、配置账号和独立的 cwd。调用卡片记录解析后的目标与账号。跨主机首次调用强制逐卡授权，全自动模式不可绕过；主机指纹变化使旧授权与 cwd 失效。终端的 SSH 授权/cwd 保存在 session 内，主机对话的状态继续随 topic 持久化。
+执行模式包括审批模式、只读模式和自动模式。只读模式按工具及操作白名单执行，跳过 MCP 和 Pi 扩展加载。审批卡上的「本次任务内允许」只把当前运行中的 requestId 切到自动模式，可随流重连恢复，任务结束后回到会话原模式。Pi 扩展、sudo 和首次跨主机等强制审批仍须逐项处理。
+
+`Terminal` 只在已绑定的交互终端运行，终端关闭时返回错误。一次性本地命令由 Pi `bash` 执行。独立 SSH 工具使用绑定主机、配置账号和独立的 cwd。调用卡片记录解析后的目标与账号。跨主机首次调用强制逐卡授权，自动模式也需确认；主机指纹变化使旧授权与 cwd 失效。终端的 SSH 授权/cwd 保存在 session 内，主机对话的状态继续随 topic 持久化。
 
 用户指定机器并要求连接或操作时，助手先调用 `ssh_hosts(action="list")` 获取实时列表，核对名称、地址、端口及账号；列表优先读取主进程设置快照。用户提供的“机器 id”视为线索，可指简称、别名、部分 IP、分组或用途；模型结合列表及对话上下文筛选候选，展示主机身份与推荐理由，通过 `AskUserQuestion` 确认后才使用列表中的真实 `hostId` 调用工具。推断得到的候选即使只有一台也需确认；不能直接透传模糊 id，或仅凭字面不匹配判断目标不存在。目标缺失、重名或名称与 id 不一致时，也需先澄清。运行时也会读取已保存列表校验目标：未匹配时提供现有主机供选择，无已保存主机时询问配置并阻止执行。已授权主机也不能凭模糊匹配跳过确认；未保存目标必须经用户批准保存后才能连接。
 

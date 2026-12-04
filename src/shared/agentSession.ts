@@ -37,6 +37,7 @@ export interface AgentSessionState {
   hostErrors?: Record<string, string>;
   skillErrors?: Record<string, string>;
   streaming: boolean;
+  taskAuto?: boolean;
   requestId: string | null;
   sessionReady: boolean;
   lastPromptTokens?: number;
@@ -49,6 +50,7 @@ export function emptyAgentSessionState(): AgentSessionState {
     messages: [],
     input: "",
     streaming: false,
+    taskAuto: false,
     requestId: null,
     sessionReady: false,
   };
@@ -182,6 +184,7 @@ export function beginSend(
     hostErrors: undefined,
     skillErrors: undefined,
     streaming: true,
+    taskAuto: false,
     requestId: opts.requestId,
   };
 }
@@ -215,6 +218,7 @@ export function beginContinue(
       } satisfies ChatMsg,
     ],
     streaming: true,
+    taskAuto: false,
     requestId,
   };
 }
@@ -262,6 +266,7 @@ export function applyDone(
     ...state,
     messages,
     streaming: false,
+    taskAuto: false,
     requestId: null,
     ...(event.usage?.promptTokens != null && event.usage.promptTokens > 0
       ? {
@@ -327,7 +332,7 @@ export function applyError(
     messages = next;
   }
   return {
-    state: { ...state, messages, streaming: false, requestId: null },
+    state: { ...state, messages, streaming: false, taskAuto: false, requestId: null },
     meta: { persist: true },
   };
 }
@@ -412,6 +417,7 @@ export function applySendFail(
     ...state,
     messages: nextMsgs,
     streaming: owns ? false : state.streaming,
+    taskAuto: owns ? false : state.taskAuto,
     requestId: owns ? null : state.requestId,
   };
 }
@@ -468,6 +474,7 @@ export function appendGuidance(
       } satisfies ChatMsg,
     ],
     streaming: false,
+    taskAuto: false,
     requestId: null,
   };
 }

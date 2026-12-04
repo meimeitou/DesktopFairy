@@ -154,9 +154,12 @@ app.whenReady().then(async () => {
   server = http.createServer((_request, response) => {
     response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     response.end(`<!doctype html><meta charset="utf-8"><title>Pi 本地浏览器验收</title>
-      <button id="finish">完成验收</button><p id="result">等待操作</p>
+      <button id="finish">完成验收</button><button id="verify">复核验收</button><p id="result">等待操作</p><p id="verification">等待复核</p>
       <script>document.querySelector('#finish').onclick = (event) => {
         document.querySelector('#result').textContent = event.isTrusted ? 'BROWSER_CLICK_OK' : 'synthetic';
+      };
+      document.querySelector('#verify').onclick = (event) => {
+        document.querySelector('#verification').textContent = event.isTrusted ? 'SECOND_CLICK_OK' : 'synthetic';
       };</script>`);
   });
   await new Promise((resolve, reject) => { server.once('error', reject).listen(0, '127.0.0.1', resolve); });
@@ -164,10 +167,31 @@ app.whenReady().then(async () => {
   const url = `http://127.0.0.1:${server.address().port}/`;
   await invoke('browser:ui', { action: 'open', url });
   const tab = await until(() => [...service.browser.tabs.values()].find((item) => item.wc?.getURL() === url), 'browser fixture');
-  await send('使用内嵌浏览器工具执行此任务。先 browser_tabs list 找到标题为“Pi 本地浏览器验收”的已打开标签，再 browser_snapshot 读取按钮，最后用 browser_act click 点击“完成验收”，然后停止调用工具。');
-  await until(() => tab.wc.executeJavaScript('document.querySelector("#result")?.textContent === "BROWSER_CLICK_OK"'), 'trusted click from live model', 60000);
-  await completed((messages) => messages.some((message) => message.toolName === 'browser_act' && message.toolStatus === 'done'), 'browser tool in history');
-  console.log('PASS real-model browser: React composer, Pi tools, trusted click, saved tool result');
+  const approvalMode = () => onPage(`!!document.querySelector('.chat-mode-selector button[aria-label="当前模式：审批模式"]')`);
+  await until(approvalMode, 'approval mode');
+  await send('使用内嵌浏览器完成两步任务。先 browser_tabs list 找到标题为“Pi 本地浏览器验收”的标签并用 browser_snapshot 读取按钮。必须用两次独立的 browser_act click，依次点击“完成验收”和“复核验收”，点击后直接结束。');
+  const taskApproval = await pendingApproval('');
+  await onPage(`{
+    window.sawTaskApprovalError = false;
+    const observer = new MutationObserver(() => {
+      if (document.querySelector('.agent-interaction-error')) window.sawTaskApprovalError = true;
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    window.stopTaskApprovalObservation = () => observer.disconnect();
+    true;
+  }`);
+  await decide(taskApproval, '本次任务内允许');
+  await until(() => onPage(`!!document.querySelector('.chat-mode-selector button[aria-label="自动模式（仅本次任务）"]')`), 'task-scoped auto mode');
+  await until(() => tab.wc.executeJavaScript('document.querySelector("#result")?.textContent === "BROWSER_CLICK_OK" && document.querySelector("#verification")?.textContent === "SECOND_CLICK_OK"'), 'both trusted clicks from live model', 60000);
+  await completed((messages) => messages.filter((message) => message.toolName === 'browser_act' && message.toolStatus === 'done').length === 2, 'both actions saved');
+  await until(approvalMode, 'approval mode restored');
+  assert.equal(await onPage('{ window.stopTaskApprovalObservation(); window.sawTaskApprovalError; }'), false);
+
+  assert.equal((await invoke('chat:topics:list')).topics.find((topic) => topic.id === topicId).chatMode, 'normal');
+  await send('使用 browser_tabs list 和 browser_snapshot 找到标题为“Pi 本地浏览器验收”的标签，用 browser_act click 再点击一次“完成验收”，然后结束。');
+  await decide(await pendingApproval(''), '允许');
+  await completed((messages) => messages.filter((message) => message.toolName === 'browser_act' && message.toolStatus === 'done').length === 3, 'next request requires approval again');
+  console.log('PASS task auto: two trusted clicks, mode restored, next request requires approval');
 
   const hello = (name) => `只调用一次 pi_hello 工具，参数 name 必须是 ${name}。如果工具未执行就停止。工具执行后回复工具的原文。`;
   await send(hello('ApproveMarker'));

@@ -23,12 +23,10 @@
     "ssh_glob",
     "ssh_grep",
     "TodoWrite",
-    "UpdateProfile",
     "AskUserQuestion",
     "browser_tabs",
     "browser_navigate",
-    "browser_snapshot",
-    "browser_act"
+    "browser_snapshot"
   ],
   "tools": [
     {
@@ -99,9 +97,9 @@
     },
     {
       "id": "UpdateProfile",
-      "description": "Updates the agent's SOUL.md or USER.md profile content (auto-approved)",
+      "description": "Updates the agent's SOUL.md or USER.md profile content",
       "category": "context",
-      "defaultPrompt": false
+      "defaultPrompt": true
     },
     {
       "id": "McpManager",
@@ -189,9 +187,9 @@
     },
     {
       "id": "browser_act",
-      "description": "操作 click/fill/select/scroll/press/hover/upload；按 snapshotId+elementId 或 css/xpath/role+name 定位，重复元素指定 framePath/shadowPath/index。press 支持组合键。wait_for 等待条件，dialog 明确 accept 或拒绝。写操作复用稳定 action_id 防重；outcome 仅表示派发状态，unknown 时核对页面，禁止盲目重试。无需审批。",
+      "description": "操作 click/fill/select/scroll/press/hover/upload；按 snapshotId+elementId 或 css/xpath/role+name 定位，重复元素指定 framePath/shadowPath/index。fill 使用 value。press 支持组合键，必须给出 snapshotId 和 elementId 或 locator。wait_for 等待条件，dialog 明确 accept 或拒绝。写操作复用稳定 action_id 防重；outcome 仅表示派发状态，unknown 时核对页面，禁止盲目重试。",
       "category": "context",
-      "defaultPrompt": false
+      "defaultPrompt": true
     }
   ]
 }

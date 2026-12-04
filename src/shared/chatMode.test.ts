@@ -10,13 +10,13 @@ import {
 
 describe('chatMode', () => {
   describe('CHAT_MODE_CARDS', () => {
-    it('should have 4 modes', () => {
-      expect(CHAT_MODE_CARDS).toHaveLength(4)
+    it('should have 3 modes', () => {
+      expect(CHAT_MODE_CARDS).toHaveLength(3)
     })
 
     it('should include all expected modes', () => {
       const modes = CHAT_MODE_CARDS.map((c) => c.mode)
-      expect(modes).toEqual(['normal', 'plan', 'auto-edit', 'full-auto'])
+      expect(modes).toEqual(['normal', 'plan', 'full-auto'])
     })
 
     it('plan mode should be readOnly', () => {
@@ -34,9 +34,8 @@ describe('chatMode', () => {
       expect(plan?.toolApprovalOverride).toBe('confirm')
     })
 
-    it('auto-edit mode should have toolApprovalOverride "auto"', () => {
-      const autoEdit = CHAT_MODE_CARDS.find((c) => c.mode === 'auto-edit')
-      expect(autoEdit?.toolApprovalOverride).toBe('auto')
+    it('uses the three user-facing mode names', () => {
+      expect(CHAT_MODE_CARDS.map((card) => card.title)).toEqual(['审批模式', '只读模式', '自动模式'])
     })
 
     it('normal mode should not have toolApprovalOverride', () => {
@@ -60,8 +59,8 @@ describe('chatMode', () => {
       expect(normalizeChatMode('plan')).toBe('plan')
     })
 
-    it('should return "auto-edit" for "auto-edit"', () => {
-      expect(normalizeChatMode('auto-edit')).toBe('auto-edit')
+    it('maps the removed auto-edit mode to normal', () => {
+      expect(normalizeChatMode('auto-edit')).toBe('normal')
     })
 
     it('should return "full-auto" for "full-auto"', () => {
@@ -107,7 +106,7 @@ describe('chatMode', () => {
     it('should return base + suffix when both are non-empty', () => {
       const result = buildModePrompt('You are helpful.', 'plan')
       expect(result).toContain('You are helpful.')
-      expect(result).toContain('计划模式')
+      expect(result).toContain('只读模式')
     })
 
     it('should return only suffix when base is empty (plan mode has suffix)', () => {

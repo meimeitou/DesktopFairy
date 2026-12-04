@@ -51,6 +51,7 @@ interface Props {
   interactionPanel?: ReactNode;
   hasMessages: boolean;
   chatMode: ChatMode;
+  taskAuto?: boolean;
   onChatModeChange: (mode: ChatMode) => void;
   showModeSelector?: boolean;
   reasoningEffort: ReasoningEffort;
@@ -92,6 +93,7 @@ function ChatInputBar({
   interactionPanel,
   hasMessages,
   chatMode,
+  taskAuto,
   onChatModeChange,
   showModeSelector = true,
   reasoningEffort,
@@ -380,6 +382,7 @@ function ChatInputBar({
           {showModeSelector && (
             <ChatModeSelector
               mode={chatMode}
+              taskAuto={taskAuto}
               onChange={onChatModeChange}
               disabled={composerDisabled}
             />

@@ -10,7 +10,7 @@ beforeEach(() => {
   received.length = 0;
   handlers = {};
   registerAiStreamHandlers({ handle: (channel, fn) => { handlers[channel] = fn; } }, { getWindows: () => [] });
-  manager.activeStreams.set('input-test', { requestId: 'r', status: 'streaming', controller: new AbortController(), listeners: new Set(), buffer: [], legacyBuffer: [], legacyBase: 0, legacyCursors: new WeakMap() });
+  manager.activeStreams.set('input-test', { requestId: 'r', status: 'streaming', chatMode: 'normal', controller: new AbortController(), listeners: new Set(), buffer: [], legacyBuffer: [], legacyBase: 0, legacyCursors: new WeakMap() });
 });
 afterEach(() => { manager.activeStreams.delete('input-test'); manager.pendingListeners.delete('input-test'); });
 it('accepts matching active inputs idempotently and broadcasts to attached windows', async () => {
@@ -63,4 +63,35 @@ it('updates a sender that has read the queue but has not attached to the live st
   manager.activeStreams.get('input-test').listeners.add(window());
   handlers['ai:stream_withdraw']({ sender: window() }, { topicId: 'input-test', messageId: 'm' });
   expect(received).toHaveLength(2);
+});
+
+it('temporarily enables auto for the live request and leaves force approvals pending', async () => {
+  const { waitForToolApproval, dispatchToolApproval } = require('../agentToolApproval.cjs');
+  const sender = window();
+  const entry = manager.activeStreams.get('input-test');
+  entry.listeners.add(sender);
+  const allowForTask = (approvalId, requestId = 'r') =>
+    handlers['ai:tool:allow_for_task']({ sender }, { topicId: 'input-test', requestId, approvalId });
+  const origin = waitForToolApproval({ approvalId: 'r::origin', signal: entry.controller.signal });
+  const parallel = waitForToolApproval({ approvalId: 'r::parallel', signal: entry.controller.signal });
+  const forced = waitForToolApproval({ approvalId: 'r::forced', signal: entry.controller.signal, force: true });
+  const foreign = waitForToolApproval({ approvalId: 'other::tool', signal: entry.controller.signal });
+  expect(allowForTask('r::origin', 'stale')).toBe(false);
+  expect(allowForTask('r::forced')).toBe(false);
+  expect(allowForTask('other::tool')).toBe(false);
+  entry.chatMode = 'plan';
+  expect(allowForTask('r::origin')).toBe(false);
+  entry.chatMode = 'normal';
+  expect(allowForTask('r::origin')).toBe(true);
+  expect(entry).toMatchObject({ chatMode: 'normal', taskAuto: true });
+  expect(received).toContainEqual({ channel: 'agent:stream:task_auto', payload: { requestId: 'r' } });
+  await expect(origin).resolves.toBe('approved');
+  await expect(parallel).resolves.toBe('approved');
+  for (const id of ['r::forced', 'other::tool']) expect(dispatchToolApproval(id, false)).toBe(true);
+  await expect(forced).resolves.toBe('denied');
+  await expect(foreign).resolves.toBe('denied');
+  await expect(handlers['ai:stream_attach']({ sender: window() }, { topicId: 'input-test' })).resolves.toMatchObject({ taskAuto: true });
+  entry.status = 'done';
+  expect(allowForTask('r::origin')).toBe(false);
+  expect(await handlers['ai:stream_attach']({ sender: window() }, { topicId: 'input-test' })).not.toHaveProperty('taskAuto');
 });

@@ -1,16 +1,17 @@
 /**
  * useAgentChatSession — 智能体会话的 React 薄封装。
  *
- * 职责（且仅此而已）：
+ * 职责：
+ *  - 提交请求并登记事件路由
  *  - 订阅 chat:stream:* / agent:stream:tool / citations / knowledge_error
  *  - chunkBuffer 合帧后调 agentSession 状态机
  *  - attach / detach / legacy 回放
  *
  * 状态转移本体在 src/shared/agentSession.ts（纯函数、可测）。
  * 宿主通过 patchState(key, updater) 写状态（同 React setState 的 updater
- * 语义——hook 内部用最新状态跑状态机）；requestId → key 路由由宿主提供。
+ * 语义——hook 内部用最新状态跑状态机），hook 按 requestId 路由。
  */
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import {
   attachTopicStream,
   replayLegacyStreamEvents,
@@ -35,6 +36,7 @@ import {
   type CitationsEvent,
   type KnowledgeErrorEvent,
 } from "../shared/agentSession";
+import { submitAgentRequest, type AgentRequestOptions } from "../services/aiTransport/submitAgentRequest";
 import { createStreamChunkBuffer } from "./createStreamChunkBuffer";
 
 const api = window.electronAPI;
@@ -59,19 +61,10 @@ export interface AgentSessionEvents {
 }
 
 export interface UseAgentChatSessionOptions {
-  /** requestId → 会话 key；null = 丢弃事件。 */
-  resolveKey: (requestId: string) => string | null;
-  /** 状态写入：updater 拿到当前状态，返回状态机的下一份状态。 */
   patchState: (
     key: string,
     updater: (prev: AgentSessionState) => AgentSessionState,
   ) => void;
-  /** compact requestId 判定。 */
-  isCompactRequest: (requestId: string) => boolean;
-  /** done/error 后清宿主的 compact 记录。 */
-  settleCompactRequest?: (requestId: string) => void;
-  /** done/error 路由成功后清宿主的 requestId→key 映射（防泄漏 + 迟到事件重放）。 */
-  forgetRequest?: (requestId: string) => void;
   events?: AgentSessionEvents;
 }
 
@@ -82,20 +75,33 @@ export function useAgentChatSession(options: UseAgentChatSessionOptions) {
     optionsRef.current = options;
   });
 
+  const requests = useRef(new Map<string, { key: string; compact: boolean }>());
+  const registerRequest = useCallback((key: string, requestId: string, compact: boolean) => {
+    requests.current.set(requestId, { key, compact });
+    return () => { requests.current.delete(requestId); };
+  }, []);
+  const forgetRequestsForKey = useCallback((key: string) => {
+    for (const [requestId, request] of requests.current) {
+      if (request.key === key) requests.current.delete(requestId);
+    }
+  }, []);
+  const submitRequest = useCallback(<State extends AgentSessionState>(request: AgentRequestOptions<State>) =>
+    submitAgentRequest(request, registerRequest), [registerRequest]);
+
   const handlersRef = useRef<LegacyStreamHandlers>({});
 
   useEffect(() => {
     const chunkBuffer = createStreamChunkBuffer(
       (requestId, parts, reasoning) => {
-        const { resolveKey, patchState } = optionsRef.current;
-        const key = resolveKey(requestId);
+        const { patchState } = optionsRef.current;
+        const key = requests.current.get(requestId)?.key;
         if (!key) return;
         patchState(key, (prev) => applyChunks(prev, parts, reasoning));
       },
     );
 
     const handleChunk = (event: ChatChunkEvent) => {
-      const key = optionsRef.current.resolveKey(event.requestId);
+      const key = requests.current.get(event.requestId)?.key;
       if (!key) return;
       if (event.snapshot && event.delta) {
         chunkBuffer.flushRequest(event.requestId);
@@ -119,18 +125,12 @@ export function useAgentChatSession(options: UseAgentChatSessionOptions) {
 
     const handleDone = (event: ChatDoneEvent) => {
       chunkBuffer.flushRequest(event.requestId);
-      const {
-        resolveKey,
-        patchState,
-        isCompactRequest,
-        settleCompactRequest,
-        forgetRequest,
-      } = optionsRef.current;
-      const key = resolveKey(event.requestId);
-      if (!key) return;
-      const isCompact = event.isCompact || isCompactRequest(event.requestId);
-      settleCompactRequest?.(event.requestId);
-      forgetRequest?.(event.requestId);
+      const { patchState } = optionsRef.current;
+      const request = requests.current.get(event.requestId);
+      if (!request) return;
+      const { key } = request;
+      const isCompact = event.isCompact || request.compact;
+      requests.current.delete(event.requestId);
       const applyTo = (prev: AgentSessionState) =>
         applyDone(prev, event, { isCompact });
       patchState(key, (prev) => applyTo(prev).state);
@@ -151,12 +151,10 @@ export function useAgentChatSession(options: UseAgentChatSessionOptions) {
 
     const handleError = (event: ChatErrorEvent) => {
       chunkBuffer.flushRequest(event.requestId);
-      const { resolveKey, patchState, settleCompactRequest, forgetRequest } = optionsRef.current;
-      const key = resolveKey(event.requestId);
+      const { patchState } = optionsRef.current;
+      const key = requests.current.get(event.requestId)?.key;
       if (!key) return;
-      // compact 失败也走这里：settle/forget 对称于 done。
-      settleCompactRequest?.(event.requestId);
-      forgetRequest?.(event.requestId);
+      requests.current.delete(event.requestId);
       patchState(key, (prev) => applyError(prev, event).state);
       const ev = optionsRef.current.events;
       ev?.onPersist?.(key);
@@ -166,8 +164,8 @@ export function useAgentChatSession(options: UseAgentChatSessionOptions) {
     const handleTool = (raw: Record<string, unknown>) => {
       const event = raw as unknown as AgentToolEvent;
       chunkBuffer.flushRequest(event.requestId);
-      const { resolveKey, patchState } = optionsRef.current;
-      const key = resolveKey(event.requestId);
+      const { patchState } = optionsRef.current;
+      const key = requests.current.get(event.requestId)?.key;
       if (!key) return;
       patchState(key, (prev) => applyToolEvent(prev, event));
       const ev = optionsRef.current.events;
@@ -176,23 +174,23 @@ export function useAgentChatSession(options: UseAgentChatSessionOptions) {
     };
 
     const handleCitations = (event: CitationsEvent) => {
-      const { resolveKey, patchState } = optionsRef.current;
-      const key = resolveKey(event.requestId);
+      const { patchState } = optionsRef.current;
+      const key = requests.current.get(event.requestId)?.key;
       if (!key) return;
       patchState(key, (prev) => applyCitations(prev, event));
     };
 
     const handleKnowledgeError = (event: KnowledgeErrorEvent) => {
-      const { resolveKey, patchState } = optionsRef.current;
-      const key = resolveKey(event.requestId);
+      const { patchState } = optionsRef.current;
+      const key = requests.current.get(event.requestId)?.key;
       if (!key) return;
       patchState(key, (prev) => applyKnowledgeError(prev, event));
     };
 
     const handleInput = (event: import('../shared/agentInputs').AgentInputEvent) => {
       chunkBuffer.flushRequest(event.requestId);
-      const { resolveKey, patchState, events } = optionsRef.current;
-      const key = resolveKey(event.requestId);
+      const { patchState, events } = optionsRef.current;
+      const key = requests.current.get(event.requestId)?.key;
       if (!key) return;
       patchState(key, (prev) => applyInputMessages(prev, event.items));
       events?.onPersist?.(key);
@@ -206,6 +204,12 @@ export function useAgentChatSession(options: UseAgentChatSessionOptions) {
       onAgentTool: handleTool,
     };
 
+    const offTaskAuto = api.onAgentTaskAuto?.(({ requestId }) => {
+      const key = requests.current.get(requestId)?.key;
+      if (!key) return;
+      optionsRef.current.patchState(key, (state) =>
+        state.requestId === requestId && state.streaming ? { ...state, taskAuto: true } : state);
+    });
     const offInput = api.onAgentStreamInput?.(handleInput);
     const offChunk = api.onChatStreamChunk(handleChunk);
     const offDone = api.onChatStreamDone(handleDone);
@@ -216,6 +220,7 @@ export function useAgentChatSession(options: UseAgentChatSessionOptions) {
 
     return () => {
       chunkBuffer.dispose();
+      offTaskAuto?.();
       offInput?.();
       offChunk?.();
       offDone?.();
@@ -227,12 +232,19 @@ export function useAgentChatSession(options: UseAgentChatSessionOptions) {
   }, []);
 
   /** 手动 attach（宿主需要控制 hydrate→attach 顺序时用）。 */
-  const attachManually = useRef(async (topicId: string, beforeReplay?: (result: StreamAttachResult) => void) => {
+  const attachManually = useCallback(async (topicId: string, key: string, beforeReplay?: (result: StreamAttachResult) => void) => {
     const result = await attachTopicStream(topicId);
+    if (result.requestId && !requests.current.has(result.requestId)) {
+      registerRequest(key, result.requestId, false);
+    }
     beforeReplay?.(result);
+    if (result.taskAuto) {
+      optionsRef.current.patchState(key, (state) =>
+        state.requestId === result.requestId && state.streaming ? { ...state, taskAuto: true } : state);
+    }
     replayLegacyStreamEvents(result.legacyEvents, handlersRef.current);
     return result;
-  });
+  }, [registerRequest]);
 
-  return { handlersRef, attachManually: attachManually.current };
+  return { submitRequest, forgetRequestsForKey, attachManually };
 }

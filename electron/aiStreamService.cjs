@@ -8,9 +8,6 @@ const {
 } = require('./ai/prepareAgentStream.cjs');
 const settingsSnapshot = require('./settingsSnapshot.cjs');
 
-/** @type {Map<string, { bypassApproval: boolean }>} */
-const topicAgentState = new Map();
-
 function registerAiStreamHandlers(ipcMain, deps) {
   const { getWindows, getParentWindow } = deps;
 
@@ -119,6 +116,7 @@ function registerAiStreamHandlers(ipcMain, deps) {
 
     const agentConfig = {
       ...resolved.agentConfig,
+      chatMode: ['plan', 'full-auto'].includes(resolved.agentConfig.chatMode) ? resolved.agentConfig.chatMode : 'normal',
       mcpServerIds: [...(deps.getTopicMcpServerIds?.(topicId)
         ?? deps.hostConversationService?.getTopic(topicId)?.mcpServerIds
         ?? resolved.agentConfig.mcpServerIds ?? [])],
@@ -180,7 +178,6 @@ function registerAiStreamHandlers(ipcMain, deps) {
       maxTurns,
       bridge,
       legacySend,
-      topicAgentState,
       getWindows,
       parentWindow,
       hostConversationService: deps.hostConversationService,
@@ -201,10 +198,10 @@ function registerAiStreamHandlers(ipcMain, deps) {
         if (entry?.requestId === requestId) entry.acceptingInput = false;
       },
     };
-    topicAgentState.set(topicId, { bypassApproval: false });
     const startResult = manager.startStream({
       topicId,
       requestId,
+      chatMode: agentConfig.chatMode,
       createStream: createAgentTextStream(streamCtx),
       onChunk: (chunk) => {
         if (chunk.type === 'agent-input') {
@@ -220,7 +217,6 @@ function registerAiStreamHandlers(ipcMain, deps) {
           tools: bridge.getToolSnapshot(),
           usage: donePayload.usage || undefined,
         });
-        topicAgentState.delete(topicId);
       },
       onError: (errPayload) => {
         if (errPayload.aborted) {
@@ -233,12 +229,10 @@ function registerAiStreamHandlers(ipcMain, deps) {
         } else {
           legacySend('chat:stream:error', { requestId, message: errPayload.message });
         }
-        topicAgentState.delete(topicId);
       },
     });
 
     if (startResult.mode === 'blocked') {
-      topicAgentState.delete(topicId);
       return startResult;
     }
 
@@ -269,59 +263,30 @@ function registerAiStreamHandlers(ipcMain, deps) {
     return false;
   });
 
-  ipcMain.handle('ai:tool:bypass_approval', async (_event, payload) => {
-    const { topicId } = payload || {};
-    if (!topicId) return false;
-    // Only bypass when this topic already has agent state (active/recent stream).
-    if (!topicAgentState.has(topicId)) return false;
-    return setTopicBypassApproval(topicId);
+  ipcMain.handle('ai:tool:allow_for_task', (event, { topicId, requestId, approvalId } = {}) => {
+    if (typeof topicId !== 'string' || typeof requestId !== 'string' || !requestId) return false;
+    const entry = manager.activeStreams.get(topicId);
+    if (entry?.requestId !== requestId || entry.status !== 'streaming' ||
+        !entry.listeners.has(event.sender) || entry.controller.signal.aborted || entry.chatMode !== 'normal') return false;
+
+    const { isPendingRequestApproval, approveRequestApprovals } = require('./agentToolApproval.cjs');
+    if (!isPendingRequestApproval(requestId, approvalId)) return false;
+
+    entry.taskAuto = true;
+    broadcastToTopic(manager, topicId, event.sender, 'agent:stream:task_auto', { requestId });
+    approveRequestApprovals(requestId);
+    return true;
   });
 }
 
-function setTopicBypassApproval(topicId) {
-  if (!topicId) return false;
-  const state = topicAgentState.get(topicId) || { bypassApproval: false };
-  state.bypassApproval = true;
-  topicAgentState.set(topicId, state);
-  const entry = manager.activeStreams.get(topicId);
-  if (entry?.requestId) {
-    try {
-      const { approveRequestApprovals } = require('./agentToolApproval.cjs');
-      approveRequestApprovals(entry.requestId);
-    } catch {
-      /* optional */
-    }
-  }
-  return true;
-}
-
-function setBypassApprovalByRequestId(requestId) {
-  if (!requestId) return false;
-  for (const [topicId, entry] of manager.activeStreams.entries()) {
-    if (entry.requestId === requestId) {
-      return setTopicBypassApproval(topicId);
-    }
-  }
-  // No active stream row — still flush any hung approvals for this request.
-  try {
-    const { approveRequestApprovals } = require('./agentToolApproval.cjs');
-    if (approveRequestApprovals(requestId) > 0) return true;
-  } catch {
-    /* optional */
-  }
-  return false;
-}
 function abortAllAiStreams() {
   for (const topicId of manager.activeStreams.keys()) {
     manager.abort(topicId);
   }
-  topicAgentState.clear();
 }
 
 module.exports = {
   registerAiStreamHandlers,
   manager,
   abortAllAiStreams,
-  setTopicBypassApproval,
-  setBypassApprovalByRequestId,
 };

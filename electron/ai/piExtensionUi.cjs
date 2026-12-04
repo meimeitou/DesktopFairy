@@ -3,6 +3,7 @@ const { askUserInStream } = require('../agentToolApproval.cjs');
 
 function bindPiExtensionUi(baseUi, deps, runSignal) {
   async function ask(title, { options = [], placeholder } = {}, dialog = {}) {
+    if (deps.getBypassApproval?.()) return undefined;
     const question = title.trim() || 'Pi 扩展需要你的输入';
     const choiceValues = new Map(options.map((option) => [option.trim(), option]).filter(([label]) => label));
     const signals = [runSignal];

@@ -41,6 +41,41 @@ describe('browser control lifecycle', () => {
     expect((await browser.execute('browser_act', { ...args, elementId: '2' }, a)).error).toBe('action_id_conflict');
     browser.release(a.topicId, a.requestId);
   });
+  it('fills from text and replays the same action when retried with value', async () => {
+    const { browser, id, wc } = setup();
+    const a = session();
+    const snap = await browser.execute('browser_snapshot', { tabId: id }, a);
+    const capture = vi.fn(async (_world, scripts) => {
+      const command = JSON.parse(scripts[0].code.match(/\)\((\{.*\})\); \} catch/s)[1]);
+      return { performed: command.action, value: command.value };
+    });
+    wc.executeJavaScriptInIsolatedWorld = capture;
+    const args = { tabId: id, snapshotId: snap.snapshotId, elementId: '1', action: 'fill', action_id: 'fill-1' };
+
+    expect(await browser.execute('browser_act', { ...args, text: '测试' }, a))
+      .toMatchObject({ ok: true, outcome: 'applied', value: '测试' });
+    expect(await browser.execute('browser_act', { ...args, value: '测试' }, a))
+      .toMatchObject({ ok: true, replayed: true });
+    expect(capture).toHaveBeenCalledOnce();
+    browser.release(a.topicId, a.requestId);
+  });
+
+  it('returns actionable guidance for untargeted press without requesting approval', async () => {
+    const { executeAgentTool } = require('./agentTools.cjs');
+    const safeSend = vi.fn();
+    const signal = AbortSignal.timeout(80);
+    const args = { tabId: 'tab', action: 'press', key: 'Enter', action_id: 'press-1' };
+    const result = await executeAgentTool({ id: 'tool-1', function: { name: 'browser_act', arguments: JSON.stringify(args) } }, {
+      requestId: 'request-1', agentConfig: { chatMode: 'normal' }, signal, safeSend,
+    });
+    expect(JSON.parse(result.resultText)).toMatchObject({
+      error_code: 'elementId_or_locator_required',
+      outcome: 'not_applied',
+      error: expect.stringContaining('browser_snapshot'),
+    });
+    expect(safeSend.mock.calls.some(([, event]) => event.status === 'awaiting_approval')).toBe(false);
+  });
+
   it('reports pre-dispatch failures separately from uncertain dispatched calls', async () => {
     const { browser, id, wc } = setup({ timeoutMs: 20 });
     const a = session();
@@ -243,9 +278,12 @@ describe('browser control lifecycle', () => {
 
 describe('browser tools policy', () => {
   const names = ['browser_tabs', 'browser_navigate', 'browser_snapshot', 'browser_act'];
-  it('enables browser tools by default and executes them without approval in every execution mode', () => {
+  it('enables browser tools by default and requires approval for browser interaction in approval mode', () => {
     expect(getEnabledOpenAiToolDefinitions({}, 'local').map((t) => t.function.name)).toEqual(expect.arrayContaining(names));
-    for (const name of names) for (const mode of ['confirm', 'acceptEdits', 'bypass']) expect(shouldPromptForTool(name, mode)).toBe(false);
+    for (const name of names.filter((name) => name !== 'browser_act')) expect(shouldPromptForTool(name, 'confirm')).toBe(false);
+    expect(shouldPromptForTool('browser_act', 'confirm', { action: 'click' })).toBe(true);
+    expect(shouldPromptForTool('browser_act', 'confirm', { action: 'wait_for' })).toBe(false);
+    expect(shouldPromptForTool('browser_act', 'bypass', { action: 'click' })).toBe(false);
     expect(getEnabledOpenAiToolDefinitions({ toolOverrides: { browser_act: false } }, 'local').map((t) => t.function.name)).not.toContain('browser_act');
   });
   it('allows the chat-owned browser in terminal and host conversation surfaces', async () => {

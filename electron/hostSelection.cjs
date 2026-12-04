@@ -55,6 +55,6 @@ function buildSelectedHostsPrompt(hosts) {
     '下列机器由主进程核验，是真实 hostId 与目标身份；已完成本轮目标确认，无需为这些明确选择重复查询 ssh_hosts 或询问目标。该规则仅针对本名单，未选机器仍须按原有目标确认流程处理。\n' +
     hosts.map((h) => JSON.stringify({ hostId: h.id, name: h.name, host: h.host, port: h.port, user: h.user, group: h.group })).join('\n') + '\n\n' +
     (hosts.length === 1 ? '本轮唯一默认目标为上述机器。' : '本轮有多台目标，所有 ssh_* 操作必须明确传 hostId；不得默认选第一台。') +
-    '按用户正文分配任务；不清楚每台机器应做什么时再澄清，不自动对全部机器执行相同操作。所有命令和文件操作通过 ssh_* 执行，结果显示在工具卡片中，不使用 Terminal 或本机工具，不改变当前终端连接。此选择不表示长期授权，命令审批和计划模式限制仍然生效。';
+    '按用户正文分配任务；不清楚每台机器应做什么时再澄清，不自动对全部机器执行相同操作。所有命令和文件操作通过 ssh_* 执行，结果显示在工具卡片中，不使用 Terminal 或本机工具，不改变当前终端连接。此选择不表示长期授权，命令审批和只读模式限制仍然生效。';
 }
 module.exports = { projectHostSelection, normalizeSelectedHosts, validateSelectedHosts, buildSelectedHostsPrompt, targetIdentity };

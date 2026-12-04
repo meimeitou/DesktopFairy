@@ -25,7 +25,7 @@ describe("compact agent display", () => {
       toolArgs, toolStatus: "awaiting_approval", toolApprovalId: "approval-empty",
     };
     const html = renderToStaticMarkup(<AgentInteractionPanel sessionId="empty-args" messages={[msg]}
-      onApprove={() => {}} onDeny={() => {}} onAlwaysAllow={() => {}} onAnswer={() => {}} />);
+      onApprove={() => {}} onDeny={() => {}} onAllowForTask={() => {}} onAnswer={() => {}} />);
     const approveButton = html.match(/<button\b[^>]*>允许<\/button>/)?.[0];
     expect(approveButton).toBeDefined();
     expect(approveButton).not.toMatch(/\sdisabled(?:=|\s|>)/);
@@ -36,7 +36,7 @@ describe("compact agent display", () => {
   it("keeps approval disabled until the executor requests it", () => {
     const msg: ChatMsg = { ...tool, toolStatus: "streaming", toolApprovalId: "not-ready" };
     const html = renderToStaticMarkup(<AgentInteractionPanel sessionId="not-ready" messages={[msg]}
-      onApprove={() => {}} onDeny={() => {}} onAlwaysAllow={() => {}} onAnswer={() => {}} />);
+      onApprove={() => {}} onDeny={() => {}} onAllowForTask={() => {}} onAnswer={() => {}} />);
     // Ordinary streaming tools are not queued for approval at all.
     expect(html).not.toContain("agent-tool-permission-actions");
   });
@@ -76,7 +76,7 @@ describe("compact agent display", () => {
     expect(html).toContain("等待审批");
     expect(html).toContain('aria-expanded="false"');
     expect(html).not.toContain("agent-tool-permission-actions");
-    const panel = renderToStaticMarkup(<AgentInteractionPanel sessionId="test" messages={[msg]} onApprove={() => {}} onDeny={() => {}} onAlwaysAllow={() => {}} onAnswer={() => {}} />);
+    const panel = renderToStaticMarkup(<AgentInteractionPanel sessionId="test" messages={[msg]} onApprove={() => {}} onDeny={() => {}} onAllowForTask={() => {}} onAnswer={() => {}} />);
     expect(panel).toContain("允许");
     expect(panel).toContain("拒绝");
     expect(panel).toContain("npm test");
@@ -84,10 +84,10 @@ describe("compact agent display", () => {
 
   it("keeps forced approvals explicit and inactive surfaces quiet", () => {
     const msg: ChatMsg = { ...tool, toolStatus: "awaiting_approval", toolApprovalId: "forced", toolForce: true };
-    const props = { sessionId: "forced", messages: [msg], onApprove: () => {}, onDeny: () => {}, onAlwaysAllow: () => {}, onAnswer: () => {} };
+    const props = { sessionId: "forced", messages: [msg], onApprove: () => {}, onDeny: () => {}, onAllowForTask: () => {}, onAnswer: () => {} };
     const html = renderToStaticMarkup(<AgentInteractionPanel {...props} />);
     expect(html).toContain("拒绝");
-    expect(html).not.toContain("始终允许");
+    expect(html).not.toContain("本次任务内允许");
     expect(renderToStaticMarkup(<AgentInteractionPanel {...props} active={false} />)).toBe("");
   });
 
@@ -96,7 +96,7 @@ describe("compact agent display", () => {
       ...tool, toolName: "AskUserQuestion", toolStatus: "awaiting_input", toolApprovalId: "answer-1",
       toolArgs: JSON.stringify({ questions: [{ question: "选择目标环境？", options: [{ label: "本地" }, { label: "远程" }] }] }),
     };
-    const html = renderToStaticMarkup(<AgentInteractionPanel sessionId="test" messages={[msg]} onApprove={() => {}} onDeny={() => {}} onAlwaysAllow={() => {}} onAnswer={() => {}} />);
+    const html = renderToStaticMarkup(<AgentInteractionPanel sessionId="test" messages={[msg]} onApprove={() => {}} onDeny={() => {}} onAllowForTask={() => {}} onAnswer={() => {}} />);
     expect(html).toContain("选择目标环境？");
     expect(html).toContain("本地");
     expect(html).toContain("远程");
@@ -108,7 +108,7 @@ describe("compact agent display", () => {
       ...tool, toolName: "AskUserQuestion", toolStatus: "awaiting_input", toolApprovalId: "sudo-answer",
       toolArgs: JSON.stringify({ questions: [{ question: "sudo 密码", secret: true, secretDefaultLabel: "使用当前连接用户 user 的已保存密码", options: [] }] }),
     };
-    const html = renderToStaticMarkup(<AgentInteractionPanel sessionId="test" messages={[msg]} onApprove={() => {}} onDeny={() => {}} onAlwaysAllow={() => {}} onAnswer={() => {}} />);
+    const html = renderToStaticMarkup(<AgentInteractionPanel sessionId="test" messages={[msg]} onApprove={() => {}} onDeny={() => {}} onAllowForTask={() => {}} onAnswer={() => {}} />);
     expect(html).toContain("手动输入密码");
     expect(html).toContain("使用当前连接用户 user 的已保存密码");
     expect(html).toContain('type="password"');

@@ -1,6 +1,6 @@
 import environmentPolicy from "../../electron/agentEnvironmentPolicy.json";
 
-export type ChatMode = "normal" | "plan" | "auto-edit" | "full-auto";
+export type ChatMode = "normal" | "plan" | "full-auto";
 
 export interface ChatModeCard {
   mode: ChatMode;
@@ -20,8 +20,8 @@ export interface ChatModeCard {
 export const CHAT_MODE_CARDS: ChatModeCard[] = [
   {
     mode: "normal",
-    title: "普通模式",
-    description: "可随意阅读；编辑文件或执行命令前会征求你的同意。",
+    title: "审批模式",
+    description: "读取可直接进行，修改文件、执行命令和操作网页前需要审批。",
     icon: "chat-mode-normal",
     promptSuffix: "",
     readOnly: false,
@@ -30,8 +30,8 @@ export const CHAT_MODE_CARDS: ChatModeCard[] = [
   },
   {
     mode: "plan",
-    title: "计划模式",
-    description: "只读不写。助手只分析现状并输出执行计划，不会改文件或跑命令。",
+    title: "只读模式",
+    description: "可读取文件、知识库和已打开网页，分析现状并提出方案。",
     icon: "chat-mode-plan",
     promptSuffix: environmentPolicy.chatModeSuffixes.plan,
     readOnly: true,
@@ -39,19 +39,9 @@ export const CHAT_MODE_CARDS: ChatModeCard[] = [
     accent: "var(--amber)",
   },
   {
-    mode: "auto-edit",
-    title: "自动编辑模式",
-    description: "读写文件无需确认；执行命令前仍会征求同意。",
-    icon: "chat-mode-auto-edit",
-    promptSuffix: environmentPolicy.chatModeSuffixes["auto-edit"],
-    readOnly: false,
-    toolApprovalOverride: "auto",
-    accent: "var(--animal-success-color)",
-  },
-  {
     mode: "full-auto",
-    title: "全自动模式",
-    description: "无需任何确认。谨慎使用，建议只在沙盒或信任场景下开启。",
+    title: "自动模式",
+    description: "常规工具自动执行，强制审批仍需逐项确认。",
     icon: "chat-mode-full-auto",
     promptSuffix: environmentPolicy.chatModeSuffixes["full-auto"],
     readOnly: false,
@@ -63,7 +53,7 @@ export const CHAT_MODE_CARDS: ChatModeCard[] = [
 export const DEFAULT_CHAT_MODE: ChatMode = "normal";
 
 export function normalizeChatMode(value: unknown): ChatMode {
-  if (value === "plan" || value === "auto-edit" || value === "full-auto") {
+  if (value === "plan" || value === "full-auto") {
     return value;
   }
   return DEFAULT_CHAT_MODE;

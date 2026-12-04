@@ -101,7 +101,7 @@ ${Array.from({ length: 140 }, (_, i) => `<button>分页按钮 ${i}</button>`).jo
     const controller = new AbortController();
     let requestId = 'browser-smoke-1';
     const topicId = 'browser-smoke';
-    const deps = { context: 'local', sender: win.webContents, topicId, requestId, signal: controller.signal, agentConfig: { chatMode: 'normal', enabledSkillIds: [] }, safeSend: () => {}, allowedToolNames: new Set(require(path.join(root, 'electron/browserAutomation.cjs')).TOOL_NAMES) };
+    const deps = { context: 'local', sender: win.webContents, topicId, requestId, signal: controller.signal, agentConfig: { chatMode: 'full-auto', enabledSkillIds: [] }, safeSend: () => {}, allowedToolNames: new Set(require(path.join(root, 'electron/browserAutomation.cjs')).TOOL_NAMES) };
     manager.activeStreams.set(topicId, { requestId, controller, status: 'streaming' });
     let callNumber = 0;
     async function tool(name, args, sessionDeps = deps) {
@@ -117,11 +117,11 @@ ${Array.from({ length: 140 }, (_, i) => `<button>分页按钮 ${i}</button>`).jo
     const wc = service.browser.tabs.get(tabId).wc;
     await until(() => !wc.isLoadingMainFrame(), 'fixture load');
     const snapshot = async () => { const result = await tool('browser_snapshot', { tabId }); assert.equal(result.ok, true, JSON.stringify(result)); return result; };
-    async function act(label, action, value) {
+    async function act(label, action, value, valueField = 'value') {
       const snap = await snapshot();
       const el = snap.elements.find((e) => e.label === label);
       assert(el, 'Missing element: ' + label);
-      const result = await tool('browser_act', { tabId, snapshotId: snap.snapshotId, elementId: el.id, action, ...(value === undefined ? {} : { value }) });
+      const result = await tool('browser_act', { tabId, snapshotId: snap.snapshotId, elementId: el.id, action, ...(value === undefined ? {} : { [valueField]: value }) });
       assert.equal(result.ok, true, JSON.stringify(result));
     }
     let snap = await snapshot();
@@ -132,10 +132,17 @@ ${Array.from({ length: 140 }, (_, i) => `<button>分页按钮 ${i}</button>`).jo
     await act('搜索', 'fill', '内置浏览器');
     await act('搜索资料', 'click');
     assert((await snapshot()).text.includes('找到资料：内置浏览器'));
-    await act('搜索', 'fill', '后台按键');
+    await act('搜索', 'fill', '后台按键', 'text');
     snap = await snapshot();
     const query = snap.elements.find((el) => el.label === '搜索');
-    assert.equal((await tool('browser_act', { tabId, snapshotId: snap.snapshotId, elementId: query.id, action: 'press', key: 'Enter' })).ok, true);
+    const press = { tabId, snapshotId: snap.snapshotId, action: 'press', key: 'Enter', action_id: 'targeted-press' };
+    const missingTarget = await tool('browser_act', press);
+    assert.equal(missingTarget.error_code, 'elementId_or_locator_required');
+    assert.equal(missingTarget.outcome, 'not_applied');
+    assert.equal((await snapshot()).text.includes('找到资料：后台按键'), false);
+    snap = await snapshot();
+    const targetedPress = { ...press, snapshotId: snap.snapshotId, elementId: snap.elements.find((el) => el.label === query.label).id };
+    assert.equal((await tool('browser_act', targetedPress)).ok, true);
     assert((await snapshot()).text.includes('找到资料：后台按键'));
     await act('搜索', 'fill', '');
     assert.equal(await wc.executeJavaScript('document.querySelector("#query").value'), '');

@@ -42,7 +42,7 @@ describe('environment capabilities', () => {
 
   const contexts: AgentEnvironment[] = ['local', 'terminal', 'terminal-local', 'host'];
   for (const context of contexts) {
-    for (const chatMode of ['normal', 'plan', 'auto-edit', 'full-auto'] as const) {
+    for (const chatMode of ['normal', 'plan', 'full-auto'] as const) {
       it(`${context}/${chatMode}: UI and main expose the same tools including preference overrides`, () => {
         const agent = createTerminalAssistantDefaults({ chatMode, toolOverrides: { bash: true, Terminal: true, ssh_read: true, WebSearch: false, AskUserQuestion: false } });
         const ui = getEnabledAgentBuiltinTools(agent, context).map((t) => t.id).sort();
@@ -96,6 +96,20 @@ describe('runtime bindings and execution boundary', () => {
     alive = false;
     const result = await executeAgentTool({ id: 'blocked', function: { name: 'Terminal', arguments: '{"command":"touch /tmp/should-never-run"}' } }, { assertEnvironment: env.assertValid, allowedToolNames: new Set(['Terminal']) });
     expect(JSON.parse(result.resultText)).toMatchObject({ ok: false, error: '会话不可用' });
+  });
+
+  it.each([
+    ['write', {}], ['UpdateProfile', {}], ['McpManager', { action: 'tools' }],
+    ['Skills', { action: 'init' }], ['ssh_hosts', { action: 'edit' }],
+    ['browser_tabs', { action: 'open' }], ['browser_snapshot', { screenshot: true }],
+  ])('rejects %s mutation in read-only mode before approval or execution', async (name, args) => {
+    const result = await executeAgentTool({ id: 'tool', function: { name, arguments: JSON.stringify(args) } }, {
+      agentConfig: { chatMode: 'plan' },
+      allowedToolNames: new Set([name]),
+      getBypassApproval: () => true,
+    });
+    expect(result.denied).toBe(true);
+    expect(JSON.parse(result.resultText).error).toContain('只读模式');
   });
 
   it('rejects a disabled tool at execution even in full-auto', async () => {

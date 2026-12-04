@@ -22,21 +22,12 @@ import { useAgentChatSession } from "../../hooks/useAgentChatSession";
 import {
   abortTopicStream,
   detachTopicStream,
-  openAgentStream,
-  agentStreamRejection,
 } from "../../services/aiTransport/IpcChatTransport";
 import {
-  type ChatMsg,
-  classifyStreamError,
   filterForAgentHistory,
   buildAgentApiMessages,
-  buildAgentHistoryMessages,
 } from "../../shared/chatMessages";
 import {
-  applySendFail,
-  beginContinue,
-  beginSend,
-  acceptSendDraft,
   clearMessages as clearSessionMessages,
   emptyAgentSessionState,
   genSessionId,
@@ -83,6 +74,8 @@ import { prepareSkillInvocation, type SkillResendOptions } from "../../shared/sk
 
 const api = window.electronAPI;
 
+type HostSessionState = AgentSessionState & { attachments: ChatAttachment[] };
+
 export default function HostChatPanel({
   topicId,
   topic,
@@ -107,14 +100,12 @@ export default function HostChatPanel({
 }) {
   const settings = useSettings();
   const agentInputs = useAgentInputs(topicId);
-  const stateRef = useRef<AgentSessionState>(emptyAgentSessionState());
-  const [state, setState] = useState<AgentSessionState>(stateRef.current);
+  const [state, setState] = useState<HostSessionState>(() => ({ ...emptyAgentSessionState(), attachments: [] }));
+  const stateRef = useRef(state);
   const [chatMode, setChatMode] = useState<ChatMode>(topic.chatMode);
   // 记住上次从 prop 采纳的值：本地切换后 prop 还是旧的，不能直接回灌。
   const propChatModeRef = useRef<ChatMode>(topic.chatMode);
-  const requestIdRef = useRef<string>("");
   const messageListRef = useRef<MessageListHandle>(null);
-  const chatMessagesRef = useRef<ChatMsg[]>([]);
   const sendLockRef = useRef(false);
   const browserResumeRef = useRef<{ topicId: string; tabId: string } | null>(null);
   const handleSendRef = useRef<(text?: string) => Promise<void>>(async () => {});
@@ -124,9 +115,7 @@ export default function HostChatPanel({
   // topic prop 由 TerminalPage 持有，updateMeta 只落盘不回灌；
   // 本地 override 保证选择器与发送用同一份最新值。
   const [kbIdsOverride, setKbIdsOverride] = useState<string[] | null>(null);
-  const [attachments, setAttachments] = useState<ChatAttachment[]>([]);
   const [invalidAttachmentPaths, setInvalidAttachmentPaths] = useState<Set<string>>(new Set());
-  const compactRequestIdRef = useRef<string | null>(null);
   const { confirm, dialog: confirmDialog } = useConfirm();
 
   // 与 ChatPage 一致：技能列表供斜杠命令菜单使用。
@@ -151,8 +140,7 @@ export default function HostChatPanel({
     () => [...getBuiltinCommands(), ...buildHostCommands(settings.sshHosts), ...buildSkillCommands(skills, findAgentById(settings.agents, topic.agentId)?.enabledSkillIds)],
     [skills, settings.agents, settings.sshHosts, topic.agentId],
   );
-  const { messages, input, streaming, sessionReady } = state;
-  chatMessagesRef.current = messages;
+  const { messages, input, streaming, sessionReady, attachments } = state;
 
   // 终端页的本机与主机对话统一使用终端助手，以迁移后的 topic 为准。
   const agent = findAgentById(settings.agents, topic.agentId) ?? null;
@@ -186,13 +174,18 @@ export default function HostChatPanel({
     messageListRef.current?.scrollToBottom();
   }, []);
 
-  const patchState = useCallback((updater: (prev: AgentSessionState) => AgentSessionState) => {
+  const patchState = useCallback((updater: (prev: HostSessionState) => AgentSessionState & Partial<Pick<HostSessionState, "attachments">>) => {
     const prev = stateRef.current;
     const next = updater(prev);
     if (next === prev) return;
-    stateRef.current = next;
-    setState(next);
+    const state = { ...prev, ...next };
+    stateRef.current = state;
+    setState(state);
   }, []);
+
+  const setAttachments = useCallback((update: ChatAttachment[] | ((prev: ChatAttachment[]) => ChatAttachment[])) => {
+    patchState((prev) => ({ ...prev, attachments: typeof update === "function" ? update(prev.attachments) : update }));
+  }, [patchState]);
 
   const persistSession = useCallback(async () => {
     const s = stateRef.current;
@@ -203,18 +196,8 @@ export default function HostChatPanel({
     await api.invoke("chat:session:save", { topicId, session });
   }, [topicId]);
 
-  const { attachManually } = useAgentChatSession({
-    // Multiple panels stay mounted in one renderer; only route this panel's request.
-    resolveKey: (requestId) => requestIdRef.current === requestId ? topicId : null,
+  const { attachManually, submitRequest } = useAgentChatSession({
     patchState: (_key, updater) => patchState(updater),
-    isCompactRequest: (requestId) => compactRequestIdRef.current === requestId,
-    settleCompactRequest: () => {
-      compactRequestIdRef.current = null;
-    },
-    // 单 topic 面：路由不经 map，但 requestIdRef 仍要清（stale 引用会误导 useToolApproval）。
-    forgetRequest: (requestId) => {
-      if (requestIdRef.current === requestId) requestIdRef.current = "";
-    },
     events: {
       onPersist: () => void persistSession(),
       onMaxTurnsReached: () => setMaxTurnsPending(true),
@@ -232,7 +215,8 @@ export default function HostChatPanel({
         const raw = (await api.invoke("chat:session:load", topicId)) as unknown;
         if (cancelled) return;
         const session = normalizeChatSession(raw);
-        const hydrated: AgentSessionState = {
+        const hydrated: HostSessionState = {
+          attachments: [],
           ...emptyAgentSessionState(),
           messages: session.messages ?? [],
           input: session.draftInput ?? "",
@@ -258,6 +242,7 @@ export default function HostChatPanel({
           current.streaming ||
           current.sessionReady ||
           current.input ||
+          current.attachments.length > 0 ||
           current.messages.length > 0
         ) {
           patchState((s) => (s.sessionReady ? s : { ...s, sessionReady: true }));
@@ -272,8 +257,7 @@ export default function HostChatPanel({
       }
 
       if (cancelled) return;
-      await attachManually(topicId, (attached) => {
-        if (attached.requestId) requestIdRef.current = attached.requestId;
+      await attachManually(topicId, topicId, (attached) => {
         if (!cancelled && attached.attached && attached.status === "streaming" && attached.requestId) {
           patchState((s) => ({ ...s, streaming: true, requestId: attached.requestId! }));
         }
@@ -319,21 +303,14 @@ export default function HostChatPanel({
     [topicId],
   );
 
-  const topicIdRef = useRef<string | null>(topicId);
-  topicIdRef.current = topicId;
 
   const {
     submittingApprovalId,
     handleApproveTool,
     handleDenyTool,
-    handleAlwaysAllowTool,
+    handleAllowForTask,
     submitToolAnswer,
-  } = useToolApproval(
-    chatMessagesRef,
-    () => handleChatModeChange("full-auto"),
-    requestIdRef,
-    topicIdRef,
-  );
+  } = useToolApproval(topicId, state.requestId);
 
   const handleCancelTool = useCallback((toolCallId: string) => {
     void api.invoke("agent:tool:cancel", { toolCallId });
@@ -359,16 +336,6 @@ export default function HostChatPanel({
     scrollToBottom();
   }, [patchState, persistSession, scrollToBottom]);
 
-  const failAgentOpen = useCallback(
-    (requestId: string, message: string) => {
-      if (requestId !== requestIdRef.current) return;
-      patchState((prev) => applySendFail(prev, requestId, message, classifyStreamError(message) ?? undefined));
-      // 用户消息 + 错误气泡也要落盘，否则硬退出会丢这一轮。
-      void persistSession();
-    },
-    [patchState, persistSession],
-  );
-
   const loadAttachmentPayloads = useCallback(
     async (files: ChatAttachment[]) => {
       const textFiles: { name: string; text: string }[] = [];
@@ -392,6 +359,7 @@ export default function HostChatPanel({
 
   const handleSend = useCallback(async (overrideText?: string, options?: SkillResendOptions) => {
     const s = stateRef.current;
+    const { attachments } = s;
     if (sendLockRef.current) return;
     if (s.streaming) {
       if (overrideText !== undefined || !s.requestId || (!s.input.trim() && !attachments.length)) return;
@@ -403,8 +371,11 @@ export default function HostChatPanel({
           id: genSessionId(), role: 'user', content: s.input.trim(), attachments, timestamp: Date.now(),
         }, apiMessage: buildAgentApiMessages([], s.input.trim(), payloads).at(-1)! });
         if (!queued) { setTimeout(() => void handleSendRef.current(undefined), 0); return; }
-        patchState((live) => ({ ...live, input: live.input === s.input ? '' : live.input }));
-        setAttachments((live) => live === attachments ? [] : live);
+        patchState((live) => ({
+          ...live,
+          input: live.input === s.input ? "" : live.input,
+          attachments: live.attachments === attachments ? [] : live.attachments,
+        }));
         void persistSession();
         scrollToBottom();
       } catch (e) { warning(`补充发送失败：${String(e)}`); }
@@ -442,9 +413,6 @@ export default function HostChatPanel({
         return;
       }
       const finalText = invocation.text;
-      const sendMessages = options?.resendMessageId
-        ? s.messages.slice(0, s.messages.findIndex((m) => m.id === options.resendMessageId)) : s.messages;
-
       // 与 ChatPage 一致：后端未配置时在对话里内联提示，而不是 toast。
       const guidance = getAgentBackendGuidance(currentSettings, agent);
       const apiConfig = getChatApiConfig(currentSettings, agent);
@@ -470,100 +438,48 @@ export default function HostChatPanel({
       }
       if (!apiConfig?.apiHost || !apiConfig.modelName) return;
 
-      const sendAgent = agent;
-
-      const history = filterForAgentHistory(sendMessages);
-
-      const sendAttachments = isResend
-        ? (options?.resendAttachments ?? [])
-        : attachments;
-      let attachmentPayloads = { textFiles: [] as { name: string; text: string }[], images: [] as { name: string; dataUrl: string }[] };
+      const sendAttachments = isResend ? (options?.resendAttachments ?? []) : attachments;
+      let files: Parameters<typeof buildAgentApiMessages>[2] | undefined;
       try {
-        if (sendAttachments.length > 0) {
-          attachmentPayloads = await loadAttachmentPayloads(sendAttachments);
-        }
+        if (sendAttachments.length > 0) files = await loadAttachmentPayloads(sendAttachments);
       } catch (e) {
         error(e instanceof Error ? e.message : "读取附件失败");
         return;
       }
 
-      const payloadMessages = buildAgentApiMessages(
-        history,
-        finalText,
-        attachmentPayloads,
-        sendAgent.soul,
-      );
-
-      if (isCompactRequest) payloadMessages.pop();
-
-      const requestId = genSessionId();
-      requestIdRef.current = requestId;
-      if (isCompactRequest) compactRequestIdRef.current = requestId;
-
-      patchState((prev) =>
-        beginSend({ ...prev, messages: sendMessages }, {
-          requestId,
-          userText: finalText,
-          selectedSkillIds: invocation.selectedSkillIds,
-          selectedHosts,
-          rawText: invocation.rawText,
-          isCompact: isCompactRequest,
-          keepInput: true,
-          attachments: sendAttachments.length > 0 ? sendAttachments : undefined,
-        }),
-      );
-      if (!isResend) setAttachments([]);
-      scrollToBottom();
-
-      const restoreDraft = (message: string, skillErrors?: Record<string, string>, hostErrors?: Record<string, string>) => {
-        compactRequestIdRef.current = null;
-        requestIdRef.current = "";
-        const errorKind = classifyStreamError(message) ?? undefined;
-        patchState((prev) => ({
-          ...applySendFail(prev, requestId, message, errorKind),
-          skillErrors,
-          hostErrors,
-        }));
-        void persistSession();
-      };
-      try {
-        const result = await openAgentStream({
-          contextEpoch: sendMessages.findLast((message) => message.type === 'clear')?.id,
-          rewindMessageId: options?.resendMessageId,
-          compact: isCompactRequest,
-          userMessage: isCompactRequest ? undefined : stateRef.current.messages.slice().reverse().find((m) => m.role === 'user'),
-          selectedSkillIds: invocation.selectedSkillIds,
-          selectedHosts,
+      const result = await submitRequest({
+        request: {
           topicId,
-          requestId,
-          messages: payloadMessages,
-          apiConfig: {
-            apiHost: apiConfig.apiHost,
-            apiKey: apiConfig.apiKey,
-            providerType: apiConfig.providerType,
-            modelName: apiConfig.modelName,
-          },
-          agentConfig: {
-            ...sendAgent,
-            chatMode: chatMode ?? sendAgent.chatMode,
-          },
+          selectedSkillIds: invocation.selectedSkillIds,
+          selectedHosts,
+          apiConfig,
+          agentConfig: { ...agent, chatMode: chatMode ?? agent.chatMode },
           knowledgeBaseIds: effectiveKbIds,
-        });
-        const rejection = agentStreamRejection(result);
-        if (rejection) { restoreDraft(rejection, result.skillErrors, result.hostErrors); return; }
-        patchState((prev) => acceptSendDraft(prev, isResend, s));
-        void persistSession();
-        // First user message → derive topic title.
-        if (!topic.name) {
-          onTopicRenamed(topicId, generateTopicTitle(finalText));
-        }
-      } catch (e) {
-        restoreDraft(`请求失败：${e instanceof Error ? e.message : String(e)}`);
+        },
+        input: isCompactRequest ? { kind: "compact" } : {
+          kind: "message",
+          text: finalText,
+          rawText: invocation.rawText,
+          attachments: sendAttachments,
+          files,
+          rewindMessageId: options?.resendMessageId,
+          resend: isResend,
+        },
+        submitted: s,
+        read: () => stateRef.current,
+        patch: patchState,
+        failure: "record",
+        onStart: scrollToBottom,
+      });
+      if (result.status === "stale") return;
+      void persistSession();
+      if (result.status === "accepted" && !topic.name) {
+        onTopicRenamed(topicId, generateTopicTitle(finalText));
       }
     } finally {
       sendLockRef.current = false;
     }
-  }, [agentInputs, attachments, chatMode, effectiveKbIds, handleClearContext, loadAttachmentPayloads, onTopicRenamed, patchState, persistSession, scrollToBottom, skills, topic.agentId, topic.name, topicId]);
+  }, [agentInputs, chatMode, effectiveKbIds, handleClearContext, loadAttachmentPayloads, onTopicRenamed, patchState, persistSession, scrollToBottom, skills, submitRequest, topic.agentId, topic.name, topicId]);
 
   useEffect(() => { handleSendRef.current = handleSend; }, [handleSend]);
 
@@ -740,50 +656,33 @@ export default function HostChatPanel({
         const apiConfig = getChatApiConfig(currentSettings, agent);
         if (!apiConfig?.apiHost || !apiConfig.modelName) return;
 
-        const history = filterForAgentHistory(s.messages);
-        const payloadMessages = buildAgentHistoryMessages(history);
-
-        const requestId = genSessionId();
-        requestIdRef.current = requestId;
-
-        patchState((prev) => beginContinue(prev, requestId));
-        scrollToBottom();
-
-        openAgentStream({
-          continue: true,
-          contextEpoch: s.messages.findLast((message) => message.type === 'clear')?.id,
-          selectedHosts: hostsForContinuation(s.messages),
-          topicId,
-          requestId,
-          messages: payloadMessages,
-          apiConfig: {
-            apiHost: apiConfig.apiHost,
-            apiKey: apiConfig.apiKey,
-            providerType: apiConfig.providerType,
-            modelName: apiConfig.modelName,
+        const result = await submitRequest({
+          request: {
+            topicId,
+            selectedHosts: hostsForContinuation(s.messages),
+            apiConfig,
+            agentConfig: { ...agent, chatMode: chatMode ?? agent.chatMode },
+            knowledgeBaseIds: effectiveKbIds,
           },
-          agentConfig: {
-            ...agent,
-            chatMode: chatMode ?? agent.chatMode,
-          },
-          knowledgeBaseIds: effectiveKbIds,
-        })
-          .then((result) => {
-            if (!result) return;
-            const rejection = agentStreamRejection(result);
-            if (!rejection) return;
-            patchState(() => ({ ...s, hostErrors: result.hostErrors }));
+          input: { kind: "continue" },
+          submitted: s,
+          read: () => stateRef.current,
+          patch: patchState,
+          failure: "record-transport-error",
+          onStart: scrollToBottom,
+        });
+        if (result.status === "rejected") {
+          if (result.recorded) void persistSession();
+          else {
             setMaxTurnsPending(true);
-            warning(rejection);
-          })
-          .catch((e: Error) => {
-            failAgentOpen(requestId, `请求失败：${e.message || e}`);
-          });
+            warning(result.error);
+          }
+        }
       } finally {
         sendLockRef.current = false;
       }
     })();
-  }, [chatMode, effectiveKbIds, failAgentOpen, patchState, scrollToBottom, topic.agentId, topicId]);
+  }, [chatMode, effectiveKbIds, patchState, persistSession, scrollToBottom, submitRequest, topic.agentId, topicId]);
 
   const setInput = useCallback(
     (value: string) => {
@@ -871,7 +770,7 @@ export default function HostChatPanel({
           awaitingInteraction={getPendingInteractions(messages).length > 0}
           interactionPanel={<AgentInteractionPanel sessionId={`host:${topicId}`} messages={messages} active={isActive}
             submittingApprovalId={submittingApprovalId} onApprove={handleApproveTool}
-            onDeny={handleDenyTool} onAlwaysAllow={handleAlwaysAllowTool} onAnswer={submitToolAnswer} />}
+            onDeny={handleDenyTool} onAllowForTask={chatMode === "normal" && !state.taskAuto ? handleAllowForTask : undefined} onAnswer={submitToolAnswer} />}
           selectedHosts={state.selectedHosts} hostErrors={state.hostErrors}
           onSelectedHostsChange={(hosts) => {
             patchState((s) => ({ ...s, selectedHosts: hosts, hostErrors: undefined }));
@@ -891,6 +790,7 @@ export default function HostChatPanel({
           editingMessage={!!editingMsgId}
           hasMessages={messages.length > 0}
           chatMode={chatMode}
+          taskAuto={state.taskAuto}
           onChatModeChange={handleChatModeChange}
           showModeSelector
           contextUsage={contextUsage}

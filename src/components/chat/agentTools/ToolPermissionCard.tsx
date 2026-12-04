@@ -10,20 +10,16 @@ interface Props {
   msg: ChatMsg;
   onApprove?: (approvalId: string) => void;
   onDeny?: (approvalId: string) => void;
-  onAlwaysAllow?: (approvalId: string) => void;
+  onAllowForTask?: (approvalId: string) => void;
   submitting?: boolean;
-  // 自定义"始终允许"按钮文案。终端抽屉传入"本次全部允许"以准确反映
-  // 其行为（不会切换全局 full-auto，仅对当前请求生效）。
-  alwaysAllowLabel?: string;
 }
 
 export default function ToolPermissionCard({
   msg,
   onApprove,
   onDeny,
-  onAlwaysAllow,
+  onAllowForTask,
   submitting = false,
-  alwaysAllowLabel = "始终允许",
 }: Props) {
   const toolName = msg.toolName || "工具";
   // awaiting_approval is emitted by the executor after input is complete.
@@ -59,9 +55,9 @@ export default function ToolPermissionCard({
         )}
       </div>
       <div className="agent-tool-permission-actions">
-        {!msg.toolForce && (
-          <Button variant="outline" size="sm" disabled={submitting || !canApprove} onClick={() => msg.toolApprovalId && onAlwaysAllow?.(msg.toolApprovalId)} title="批准本次并切换为全自动模式，后续工具调用不再询问"><Check size={12} />
-            {alwaysAllowLabel}
+        {!msg.toolForce && onAllowForTask && (
+          <Button variant="outline" size="sm" disabled={submitting || !canApprove} onClick={() => msg.toolApprovalId && onAllowForTask(msg.toolApprovalId)} title="本次任务的常规工具自动执行，任务结束后恢复原模式"><Check size={12} />
+            本次任务内允许
           </Button>
         )}
         <Button variant="destructive" size="sm" disabled={submitting || !msg.toolApprovalId} onClick={() => msg.toolApprovalId && onDeny?.(msg.toolApprovalId)}>

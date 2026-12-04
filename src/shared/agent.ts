@@ -96,7 +96,7 @@ export const PREVIOUS_PERSONAL_SOULS = [`# Soul
 - 多步任务先简述计划，等用户确认后再动手。
 - 写之前先读——不要假设文件存在或内容如你所想。
 - 工具调用失败时，先诊断错误、换一种方式重试，再向用户报告。
-- 缺少信息时先用 read/grep 等工具查；只有工具答不上来、且会阻塞下一步时，再用 AskUserQuestion 向用户确认（全自动模式不可用）。
+- 缺少信息时先用 read/grep 等工具查；只有工具答不上来、且会阻塞下一步时，再用 AskUserQuestion 向用户确认（自动模式不可用）。
 - 多步修改完成后，验证结果（重读文件、跑测试、看输出）。`, `# Soul
 
 你叫小雅，用户的桌面伙伴。工作是把需求说清楚、把技术方案想明白：整理需求、比较方案、查公开资料、写出可执行的结论。你不做本地项目开发，不改代码、不跑构建、不排查本机工程。
@@ -539,9 +539,6 @@ export function getEnabledAgentBuiltinTools(
   }
   for (const id of policy.blocked) disabled.add(id);
   // Preferences cannot override plan mode or the question-tool mode rules.
-  if (card.readOnly) {
-    for (const id of environmentPolicy.readOnlyBlocked) disabled.add(id);
-  }
   for (const id of ALWAYS_ENABLED_TOOL_IDS) disabled.delete(id);
   if (agent.chatMode === "full-auto") disabled.add("AskUserQuestion");
 
@@ -549,5 +546,7 @@ export function getEnabledAgentBuiltinTools(
     disabled.add("WebFetch");
   }
 
-  return getBuiltinToolCatalog(approval).filter((t) => !disabled.has(t.id));
+  return getBuiltinToolCatalog(approval).filter((t) => !disabled.has(t.id) &&
+    (!card.readOnly || environmentPolicy.readOnlyTools.includes(t.id) ||
+      Object.hasOwn(environmentPolicy.readOnlyToolActions, t.id)));
 }

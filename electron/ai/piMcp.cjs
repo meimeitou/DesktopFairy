@@ -135,12 +135,13 @@ function bindMcpTools(records, deps, runSignal) {
         const merged = AbortSignal.any(signals);
         try {
           deps.assertEnvironment?.();
+          if (deps.agentConfig?.chatMode === "plan") throw new Error("只读模式禁止调用 MCP 工具");
           currentServer(entry);
           const args = normalizeMcpToolArgs(server, name, params);
           const display = { ...args, targetLabel: `${server.name} / ${name}` };
           const raw = JSON.stringify(display);
           deps.onToolArgs?.(id, definition.name, raw);
-          if (!deps.bypassApproval && shouldPromptForTool(definition.name, resolveToolApprovalMode(deps.agentConfig), args)) {
+          if (!deps.getBypassApproval?.() && shouldPromptForTool(definition.name, resolveToolApprovalMode(deps.agentConfig), args)) {
             const call = { id, function: { name: definition.name } };
             const decision = await requestInlineToolApproval(call, { ...deps, signal: merged }, display, raw);
             if (decision === 'denied') {

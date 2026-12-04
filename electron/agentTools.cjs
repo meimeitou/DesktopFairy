@@ -1,6 +1,7 @@
-const { shouldPromptForTool, resolveToolApprovalMode } = require('./agentBuiltinCatalog.cjs');
+const { shouldPromptForTool, resolveToolApprovalMode, isReadOnlyTool } = require('./agentBuiltinCatalog.cjs');
 const { executeBuiltinTool } = require('./agentBuiltinExecutors.cjs');
 const { executeSkillsTool } = require('./agentSkillService.cjs');
+const { normalizeBrowserActArgs, browserActArgumentError } = require('./browserToolDefinitions.cjs');
 const { parseToolArgumentsStrict } = require('./toolCallDisplay.cjs');
 const { randomUUID } = require('node:crypto');
 const {
@@ -336,7 +337,8 @@ async function executeAgentTool(toolCall, deps) {
   const toolCallId = toolCall?.id || `call_${name || 'unknown'}_${Date.now()}`;
   // 执行层用严格解析：畸形 JSON 直接拒绝执行（不进行正则容错提取）。
   // 审批卡片仍可用 parseToolArguments 容错展示。
-  const { args } = parseToolArgumentsStrict(rawArgs);
+  const { args: parsedArgs } = parseToolArgumentsStrict(rawArgs);
+  const args = name === 'browser_act' && parsedArgs ? normalizeBrowserActArgs(parsedArgs) : parsedArgs;
 
   if (!name) {
     return {
@@ -357,13 +359,34 @@ async function executeAgentTool(toolCall, deps) {
 
   try {
     deps.assertEnvironment?.();
+    if (deps.agentConfig?.chatMode === 'plan' && !isReadOnlyTool(name, args)) {
+      throw new Error('只读模式禁止执行该操作');
+    }
     if (deps.allowedToolNames && !deps.allowedToolNames.has(name)) throw new Error('当前环境或配置未开放工具：' + name);
   } catch (e) {
     return { resultText: JSON.stringify({ ok: false, error: e.message }), denied: true };
   }
 
+  if (name === 'browser_act') {
+    rawArgs = JSON.stringify(args);
+    const error = browserActArgumentError(args);
+    if (error) {
+      return returnToolResult(deps, toolCallId, name, rawArgs, JSON.stringify({
+        ok: false,
+        error,
+        error_code: error.split(':')[0],
+        outcome: 'not_applied',
+        action_id: args.action_id ?? toolCallId,
+        verified: false,
+      }));
+    }
+  }
+
   // AskUserQuestion: never go through danger-tool approval / bypass; always wait for answers.
   if (name === 'AskUserQuestion') {
+    if (deps.getBypassApproval?.()) {
+      return returnToolResult(deps, toolCallId, name, rawArgs, JSON.stringify({ ok: false, error: '本次任务已进入自动模式' }));
+    }
     return executeAskUserQuestion(toolCall, deps, args, rawArgs, toolCallId);
   }
 
@@ -418,7 +441,7 @@ async function executeAgentTool(toolCall, deps) {
       : false;
   const sudoForce = name === 'ssh_exec' && args.sudo === true;
   const approvalMode = resolveToolApprovalMode(deps.agentConfig);
-  if (sudoForce || hostForce || (!deps.bypassApproval && shouldPromptForTool(name, approvalMode, args))) {
+  if (sudoForce || hostForce || (!(deps.getBypassApproval?.() || deps.bypassApproval) && shouldPromptForTool(name, approvalMode, args))) {
     const approvalResult = await requestInlineToolApproval(toolCall, deps, args, rawArgs, { force: hostForce || sudoForce });
     if (approvalResult === 'aborted') {
       return { resultText: '', aborted: true };
