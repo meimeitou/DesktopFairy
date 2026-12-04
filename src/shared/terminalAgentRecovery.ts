@@ -3,7 +3,7 @@ import type { AgentSessionState } from './agentSession';
 import { emptyAgentSessionState } from './agentSession';
 import { buildChatSession, normalizeChatSession, trimSessionForStorage, type ChatSession } from './chatSession';
 
-const KEY = 'df_terminal_agent_recovery';
+const KEY = 'df_pi_terminal_agent_recovery';
 export interface TerminalAgentRecovery { tab: Tab; session: ChatSession }
 export function readTerminalAgentRecovery(): TerminalAgentRecovery[] {
   try {

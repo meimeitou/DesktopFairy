@@ -255,6 +255,7 @@ export default function Live2DCanvas({
           controller = null;
           return;
         }
+        if (visibleRef.current) controller.run();
         setStatus("ready");
       } catch (err) {
         if (cancelled) return;

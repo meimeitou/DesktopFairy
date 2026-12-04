@@ -5,15 +5,17 @@
     "Edit": "edit",
     "MultiEdit": "edit",
     "Bash": "bash",
-    "Glob": "glob",
-    "Grep": "grep"
+    "Glob": "find",
+    "Grep": "grep",
+    "glob": "find"
   },
   "alwaysEnabledToolIds": [
     "AskUserQuestion"
   ],
   "defaultSafeTools": [
     "read",
-    "glob",
+    "find",
+    "ls",
     "grep",
     "WebSearch",
     "WebFetch",
@@ -31,31 +33,37 @@
   "tools": [
     {
       "id": "bash",
-      "description": "Execute a shell command. `timeout` in seconds (default 300, 0 disables, max 3600). `cwd` must exist; a leading `cd <path> &&` is rewritten into cwd. stdout/stderr are merged; non-zero exit returns an error ending 'Command exited with code <n>'. Output is tail-capped at 50 KiB.",
+      "description": "Run a local shell command. The optional timeout is in seconds.",
       "category": "shell",
       "defaultPrompt": true
     },
     {
       "id": "edit",
-      "description": "Applies line-anchored patches to existing files. Input: one or more `[PATH#TAG]` sections; copy the tag from the latest read/grep/edit result. Ops (line numbers refer to the original tagged snapshot): `PUT N.=M:` replace lines N..M with `+TEXT` rows; `PUT N*:` replace the syntactic block starting on line N; `PUT <N:` / `PUT >N:` insert before/after line N; `PUT >$:` append at tail; `CUT N.=M` / `CUT N*` delete (optionally into register `@name`); `PUT ... @name` paste a named register (anonymous register = last CUT); `REM` delete the file; `MV DEST` rename after edits. Body rows are final content: `+TEXT`, `+` alone = blank, literal leading `-`/`+` as `+-`/`++`. Ranges inclusive, ordered, non-overlapping, and must be within lines you have read. Use write to create files.",
+      "description": "Edit a local file by replacing exact text.",
       "category": "file",
       "defaultPrompt": true
     },
     {
-      "id": "glob",
-      "description": "Find paths by glob. `path` may be a glob, file, directory, or ';'-separated list (default '.'). `limit` default/max 200; results mtime-newest-first in a grouped tree. `hidden`/`gitignore` default true.",
+      "id": "find",
+      "description": "Search for local file paths by glob pattern.",
+      "category": "search",
+      "defaultPrompt": false
+    },
+    {
+      "id": "ls",
+      "description": "List the contents of a local directory.",
       "category": "search",
       "defaultPrompt": false
     },
     {
       "id": "grep",
-      "description": "Regex content search. `path` may be a file, directory, glob-like path, or ';'-separated list (default '.'). `case` default true (case-sensitive); `gitignore` default true; `skip` = file-page offset. Output: `[PATH#TAG]` headers with `*LINE:match` and ` LINE:context` (1 before, 3 after). 20 files per page; 20 matches per file (200 for single-file).",
+      "description": "Search local file contents by pattern.",
       "category": "search",
       "defaultPrompt": false
     },
     {
       "id": "read",
-      "description": "Read files and directories through one `path` string with optional trailing selectors: `:50` (from line 50), `:50-100` (inclusive range), `:50+20` (20 lines from 50), `:5-16,40-80` (multi-range), `:raw` (no line prefixes), `:50-100:raw`. Directories render a depth-2 tree. Default 300 lines; bounded ranges add 1 leading/3 trailing context lines. Out-of-range returns a hint, not an error. Output carries a `[path#TAG]` header — copy it into edit.",
+      "description": "Read a local text or image file.",
       "category": "file",
       "defaultPrompt": false
     },
@@ -79,7 +87,7 @@
     },
     {
       "id": "write",
-      "description": "Create or overwrite a file with full replacement content. Pasted `[path#TAG]` headers and `LINE:` prefixes are stripped automatically. Returns a fresh `[path#TAG]` header for follow-up edit.",
+      "description": "Create or overwrite a local file.",
       "category": "file",
       "defaultPrompt": true
     },
@@ -121,31 +129,31 @@
     },
     {
       "id": "ssh_read",
-      "description": "Reads a file from a saved SSH host over SFTP. Supports `:line`/`:start-end` selectors and hashline anchors like the local read tool; directories render a 2-level tree. `path` may be relative to the conversation cwd. `hostId` defaults to the conversation host; cross-host requires prior user approval.",
+      "description": "Read a remote file using Pi. Use offset and limit to read specific lines. A directory path lists its entries.",
       "category": "file",
       "defaultPrompt": true
     },
     {
       "id": "ssh_glob",
-      "description": "Finds files on a saved SSH host by glob pattern (`*`, `**`, `?`, `[...]`, `{a,b}`) via SFTP, sorted by mtime, grouped by directory. `path` is the search root (defaults to the conversation cwd). Hidden files are skipped unless `hidden` is true; built-in exclusion set (node_modules, .git, etc.) always applies — remote .gitignore is NOT parsed. `hostId` defaults to the conversation host; cross-host requires prior user approval.",
+      "description": "Find files on a saved SSH host with Pi find and a glob pattern relative to the search root. The root defaults to the conversation cwd. Use hidden to include dotfiles. Built-in exclusions apply.",
       "category": "file",
       "defaultPrompt": true
     },
     {
       "id": "ssh_grep",
-      "description": "Searches file CONTENTS on a saved SSH host with a JS regex via SFTP, output anchored with file:line. Contract matches the local grep tool (context lines, per-file caps, total cap, `skip` pagination, binary files skipped, max file size 4M). `path` is the search root (defaults to the conversation cwd); remote .gitignore is NOT parsed. Invalid regex fails with `Invalid regex: <pattern>`. `hostId` defaults to the conversation host; cross-host requires prior user approval.",
+      "description": "Search remote files using Pi grep and ripgrep syntax. Use the returned skip value to search the next file page. Results show remote paths and line numbers. Read the matching text before editing.",
       "category": "file",
       "defaultPrompt": true
     },
     {
       "id": "ssh_write",
-      "description": "Writes a file on a saved SSH host over SFTP with atomic replace (tmp file + rename). Creates parent directories as needed. Read the file first (ssh_read) before overwriting. `path` may be relative to the conversation cwd. `hostId` defaults to the conversation host; cross-host requires prior user approval.",
+      "description": "Create or overwrite a remote file using its full content. Creates parent directories. Existing files are updated in place.",
       "category": "file",
       "defaultPrompt": true
     },
     {
       "id": "ssh_edit",
-      "description": "Applies a hashline patch to a file on a saved SSH host over SFTP. Same input format as the local edit tool: `[file#TAG]` header + PUT/CUT ops, plan-first (any section failing leaves the remote file untouched), stale tag rejected. `hostId` defaults to the conversation host; cross-host requires prior user approval.",
+      "description": "Replace exact text in a remote file. Pass path and edits [{oldText, newText}]. Each oldText must match uniquely.",
       "category": "file",
       "defaultPrompt": true
     },

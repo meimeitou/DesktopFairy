@@ -1,5 +1,5 @@
 import { hostsForContinuation } from "../../shared/hostSelection";
-import { readTerminalAgentRecovery, rememberTerminalAgent, restoreTerminalAgent } from "../../shared/terminalAgentRecovery";
+import { rememberTerminalAgent, restoreTerminalAgent } from "../../shared/terminalAgentRecovery";
 import type { Tab } from "./terminalSidebarGroups";
 import AgentPendingInputs from "../chat/AgentPendingInputs";
 import { resolveKnowledgeBaseIds } from "../../shared/knowledgeSelection";
@@ -166,7 +166,6 @@ export default function TerminalAgentDrawer({
   const requestIdToTabIdRef = useRef<Map<string, string>>(new Map());
   // 多标签可同时流式，压缩请求必须按 requestId 记，不能用单值（会被别的标签的 done 清掉）。
   const compactRequestIdsRef = useRef<Set<string>>(new Set());
-  const savedCheckpointIdsRef = useRef(new Map<string, string>());
   const handleClearContextRef = useRef<() => void>(() => {});
   const agentSendLockRef = useRef(new Set<string>());
   const resizeStartRef = useRef<{ startX: number; startWidth: number } | null>(
@@ -242,23 +241,10 @@ export default function TerminalAgentDrawer({
   );
 
   useEffect(() => {
-    const tracked = new Set(readTerminalAgentRecovery().map((r) => r.tab.id));
-    // A checkpoint is a durable boundary, so save it on commit rather than
-    // waiting for the 500ms stream debounce to become idle.
-    for (const tab of terminalTabs) {
-      const state = tabStates[tab.id];
-      if (!state || !tracked.has(tab.id)) continue;
-      const checkpointId = state.messages.findLast((m) => m.contextCheckpoint)?.contextCheckpoint?.id;
-      if (!checkpointId || savedCheckpointIdsRef.current.get(tab.id) === checkpointId) continue;
-      try {
-        rememberTerminalAgent(tab, state);
-        savedCheckpointIdsRef.current.set(tab.id, checkpointId);
-      } catch { /* Keep the live state and retry after the next commit. */ }
-    }
     const timer = setTimeout(() => {
       for (const tab of terminalTabs) {
         const state = tabStates[tab.id];
-        if (!state || !tracked.has(tab.id)) continue;
+        if ((tab.kind !== 'terminal' && tab.kind !== 'ssh') || (!state?.messages.length && !state?.input)) continue;
         try { rememberTerminalAgent(tab, state); }
         catch { /* Main-owned pending inputs remain on disk even if renderer storage is full. */ }
       }
@@ -397,23 +383,20 @@ export default function TerminalAgentDrawer({
 
   // Re-attach when switching tabs so in-flight streams replay missed chunks.
   useEffect(() => {
+    if (!activeTabId) return;
     const topicId = `terminal:${activeTabId}`;
 
     void (async () => {
-      const result = await attachManually(topicId, (attached) => {
+      await attachManually(topicId, (attached) => {
         if (attached.requestId) requestIdToTabIdRef.current.set(attached.requestId, activeTabId);
+        if (attached.attached && attached.status === "streaming" && attached.requestId) {
+          updateTabState(activeTabId, (state) => ({
+            ...state,
+            streaming: true,
+            requestId: attached.requestId!,
+          }));
+        }
       });
-      if (
-        result.attached &&
-        result.status === "streaming" &&
-        result.requestId
-      ) {
-        updateTabState(activeTabId, (state) => ({
-          ...state,
-          streaming: true,
-          requestId: result.requestId!,
-        }));
-      }
     })();
 
     return () => {
@@ -422,18 +405,6 @@ export default function TerminalAgentDrawer({
     // attachManually 与 updateTabState 恒稳定。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTabId]);
-
-  // Abort any inflight runs on unmount.
-  useEffect(() => {
-    return () => {
-      for (const [tabId, state] of Object.entries(tabStatesRef.current)) {
-        if (state.requestId) {
-          abortTopicStream(`terminal:${tabId}`, state.requestId);
-          void api.invoke("agent:abort", { requestId: state.requestId });
-        }
-      }
-    };
-  }, []);
 
   // 清理已关闭 tab 的孤立状态：abort inflight 请求、删除 tabStates/知识库勾选、
   // 反向清理 requestIdToTabIdRef 映射。防止关闭标签页后 Agent 仍在后台跑 + 内存泄漏。
@@ -608,6 +579,8 @@ export default function TerminalAgentDrawer({
 
         try {
           const result = await openAgentStream({
+            contextEpoch: sendMessages.findLast((message) => message.type === 'clear')?.id,
+            rewindMessageId: options?.resendMessageId,
             compact: isCompactRequest,
             userMessage: text && !isCompactRequest ? tabStatesRef.current[activeTabId]?.messages.slice().reverse().find((m) => m.role === 'user') : undefined,
             selectedSkillIds: invocation.selectedSkillIds,

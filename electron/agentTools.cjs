@@ -1,6 +1,6 @@
 const { shouldPromptForTool, resolveToolApprovalMode } = require('./agentBuiltinCatalog.cjs');
 const { executeBuiltinTool } = require('./agentBuiltinExecutors.cjs');
-const { executeSkillTool, executeSkillsTool } = require('./agentSkillService.cjs');
+const { executeSkillsTool } = require('./agentSkillService.cjs');
 const { parseToolArgumentsStrict } = require('./toolCallDisplay.cjs');
 const { randomUUID } = require('node:crypto');
 const {
@@ -468,29 +468,18 @@ async function executeAgentTool(toolCall, deps) {
     return returnToolResult(deps, toolCallId, name, rawArgs, JSON.stringify({ ok: false, error: e.message }));
   }
 
-  if (name.startsWith('mcp__')) {
-    const mcpResult = await deps.executeMcpTool?.(name, args, toolCallId);
-    if (mcpResult != null) {
-      return returnToolResult(deps, toolCallId, name, rawArgs, mcpResult);
+  if (deps.nativeTool) {
+    try {
+      deps.signal?.throwIfAborted();
+      return { nativeResult: await deps.nativeTool.execute(toolCallId, args, deps.signal) };
+    } catch (error) {
+      if (deps.signal?.aborted) return { aborted: true };
+      throw error;
     }
-    return {
-      resultText: JSON.stringify({ ok: false, error: 'MCP tool unavailable' }),
-      denied: false,
-    };
   }
 
   if (require('./knowledge/tools.cjs').TOOL_NAMES.has(name)) {
     return returnToolResult(deps, toolCallId, name, rawArgs, await require('./knowledge/tools.cjs').executeKnowledgeTool(name, args, deps));
-  }
-
-  if (name === 'Skill') {
-    return returnToolResult(
-      deps,
-      toolCallId,
-      name,
-      rawArgs,
-      executeSkillTool(args, deps),
-    );
   }
 
   if (name === 'Skills') {
@@ -520,4 +509,5 @@ async function executeAgentTool(toolCall, deps) {
 module.exports = {
   parseCommandString,
   executeAgentTool,
+  requestInlineToolApproval,
 };

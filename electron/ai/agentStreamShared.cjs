@@ -1,6 +1,5 @@
 const { getEnabledOpenAiToolDefinitions, resolveToolApprovalMode } = require('../agentBuiltinCatalog.cjs');
 const { getSkillsDir } = require('../agentSkillService.cjs');
-const { wrapMcpToolExecute } = require('./topicBroadcast.cjs');
 
 function getBuiltinTools(agentConfig, context, knowledgeBaseIds = []) {
   const defs = getEnabledOpenAiToolDefinitions(agentConfig, context).map(({ type, function: fn }) => ({
@@ -32,16 +31,14 @@ function buildSkillEnvVars(agentConfig) {
 }
 
 /**
- * Shared toolDeps fields for AI SDK agent runs (ai:stream_open).
+ * Shared toolDeps fields for Pi agent runs (ai:stream_open).
  */
 function buildAgentToolDeps({
   topicId,
   requestId,
   agentConfig,
-  mcpRuntime,
   knowledgeBaseIds = [],
   signal,
-  registerMcpCall,
   getWindows,
   parentWindow,
   sender,
@@ -57,6 +54,7 @@ function buildAgentToolDeps({
   hostRuntime = null,
   assertEnvironment,
   protectedDir,
+  selectedSkillIds = [],
 }) {
   const sessionEnabledSkillIds = new Set(agentConfig?.enabledSkillIds || []);
 
@@ -75,12 +73,7 @@ function buildAgentToolDeps({
     envVars: buildSkillEnvVars(agentConfig),
     enabledSkillIds: agentConfig.enabledSkillIds || [],
     sessionEnabledSkillIds,
-    executeMcpTool: wrapMcpToolExecute(mcpRuntime, {
-      topicId,
-      signal,
-      registerMcpCall,
-    }),
-    mcpConnectedServerIds: new Set(mcpRuntime?.connectedServerIds || []),
+    selectedSkillIds,
     safeSend,
     requestId,
     signal,
@@ -93,7 +86,7 @@ function buildAgentToolDeps({
     hostRuntime,
     assertEnvironment,
     protectedDir,
-    allowedToolNames: new Set([...getBuiltinTools(agentConfig, context, knowledgeBaseIds).map((t) => t.function.name), ...(mcpRuntime?.definitions || []).map((t) => t.function.name)]),
+    allowedToolNames: new Set(getBuiltinTools(agentConfig, context, knowledgeBaseIds).map((t) => t.function.name)),
   };
 }
 

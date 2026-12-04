@@ -1,7 +1,7 @@
 const MAX_SNAPSHOT_BYTES = 48 * 1024;
 
 // Executed only in a dedicated isolated world. Never accept model-provided code.
-function browserPage(command) {
+function browserPage(command, selectOptions) {
   let execution = 'not_applied';
   try {
   const stateKey = '__desktopFairyBrowser';
@@ -15,13 +15,34 @@ function browserPage(command) {
     associated?.querySelectorAll('input,select,textarea,button').forEach((control) => control.remove());
     return (el.getAttribute('aria-label') || linked || associated?.textContent || el.getAttribute('placeholder') || el.innerText || el.getAttribute('title') || '').trim().replace(/\s+/g, ' ').slice(0, 240);
   };
+  const role = (el) => el.getAttribute('role') || ({
+    BUTTON: 'button', A: 'link', SELECT: 'combobox', TEXTAREA: 'textbox',
+  }[el.tagName]) || (el.tagName === 'INPUT' ? (['checkbox', 'radio'].includes(el.type) ? el.type : 'textbox') : '');
+  // CDP deep serialization includes attributes even when child nodes are omitted.
+  const referenceSize = (el) => {
+    let size = 0;
+    for (const name of el.getAttributeNames()) {
+      size += name.length + (el.getAttribute(name)?.length || 0);
+      if (size > 4096) break;
+    }
+    return size;
+  };
+  const limitedReferences = (nodes) => {
+    let size = 0;
+    return nodes.map((el) => {
+      const length = referenceSize(el);
+      if (length > 4096 || size + length > 1024 * 1024) return null;
+      size += length;
+      return el;
+    });
+  };
   const roots = (root, path = []) => {
     const result = [{ root, path }];
     for (const el of root.querySelectorAll('*')) if (el.shadowRoot) result.push(...roots(el.shadowRoot, [...path, el.id ? '#' + el.id : el.tagName.toLowerCase()]));
     return result;
   };
   const disabled = (el) => el.matches(':disabled') || el.getAttribute('aria-disabled') === 'true';
-  const signature = (el) => JSON.stringify([el.tagName, el.type, label(el), el.getAttribute('href'), el.getAttribute('name'), el.value, el.checked, el.indeterminate, el.getAttribute('aria-checked'), disabled(el), el.readOnly]);
+  const signature = (el) => JSON.stringify([el.tagName, el.type, role(el), label(el), el.getAttribute('href'), el.getAttribute('name'), el.value, el.checked, el.indeterminate, el.getAttribute('aria-checked'), disabled(el), el.readOnly]);
   if (command.kind === 'wait') {
     const all = [];
     function collect(doc) {
@@ -32,18 +53,22 @@ function browserPage(command) {
     }
     collect(document);
     const l = command.locator || {};
-    const nodes = all.filter((el) => {
-      if (!l.css || el.matches(l.css)) {
-        if (l.role) {
-          const role = el.getAttribute('role') || ({ BUTTON: 'button', A: 'link', SELECT: 'combobox', TEXTAREA: 'textbox' }[el.tagName]) || (el.tagName === 'INPUT' ? (['checkbox','radio'].includes(el.type) ? el.type : 'textbox') : '');
-          if (role !== l.role) return false;
-        }
-        return (!l.name || label(el) === l.name) && (!l.text || el.textContent.includes(l.text)) && (!command.text || el.textContent.includes(command.text));
-      }
-      return false;
-    });
+    const matchesDomSemantics = (el) => (!l.role || role(el) === l.role) && (!l.name || label(el) === l.name);
+    const nodes = all.filter((el) => (!l.css || el.matches(l.css)) &&
+      (!l.text || el.textContent.includes(l.text)) && (!command.text || el.textContent.includes(command.text)));
     const state = command.state || 'visible';
-    return { matched: state === 'detached' ? nodes.length === 0 : state === 'hidden' ? !nodes.some(visible) : state === 'attached' ? nodes.length > 0 : nodes.some(visible) };
+    const eligible = ['detached', 'attached'].includes(state) ? nodes : nodes.filter(visible);
+    if (command.collectNodes) {
+      const candidates = eligible.slice(0, 5000);
+      const refs = limitedReferences(candidates);
+      // Keep DOM matching for any elements whose native data isn't available.
+      return [
+        eligible.slice(candidates.length).some(matchesDomSemantics),
+        ...candidates.map((el, index) => [refs[index], matchesDomSemantics(el)]),
+      ];
+    }
+    const matched = eligible.some(matchesDomSemantics);
+    return { matched: state === 'detached' || state === 'hidden' ? !matched : matched };
   }
   if (command.kind === 'snapshot') {
     const byteLength = (value) => new TextEncoder().encode(JSON.stringify(value)).length;
@@ -85,12 +110,13 @@ function browserPage(command) {
           if (!visible(el)) continue;
           if (refs.size >= 5000) { captureTruncated = true; break outer; }
           const id = String(refs.size + 1);
-          refs.set(id, { el, signature: signature(el), framePath, shadowPath });
+          const ref = { el, signature: signature(el), framePath, shadowPath, label: label(el), role: role(el) };
+          refs.set(id, ref);
           const row = {
             framePath, shadowPath,
             context: (el.closest('article,li,tr,fieldset,section')?.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 360),
             id, tag: el.tagName.toLowerCase(), type: el.type || el.getAttribute('role') || '',
-            label: label(el), disabled: disabled(el),
+            label: ref.label, role: ref.role, disabled: disabled(el),
             name: String(el.getAttribute('name') || '').slice(0, 240),
             placeholder: String(el.getAttribute('placeholder') || '').slice(0, 240),
             href: el.tagName === 'A' ? String(el.getAttribute('href') || '').slice(0, 512) : undefined,
@@ -127,19 +153,36 @@ function browserPage(command) {
         if (text.length < 200000) text += '\n\n'.slice(0, 200000 - text.length);
       }
       state = { id: command.newSnapshotId, document, url: location.href, title: document.title, refs, elements, text, frames, unsupportedFrames, captureTruncated };
-      const before = new Map([...(previous?.refs.values() || [])].map((r) => [r.el, r.signature]));
-      const after = new Set([...refs.values()].map((r) => r.el));
-      state.changes = {
-        added: elements.filter((r) => !before.has(refs.get(r.id).el)).slice(0, 20).map(({ id, label }) => ({ id, label })),
-        changed: elements.filter((r) => before.has(refs.get(r.id).el) && before.get(refs.get(r.id).el) !== refs.get(r.id).signature).slice(0, 20).map(({ id, label }) => ({ id, label })),
-        removed: [...(previous?.refs.values() || [])].filter((r) => !after.has(r.el)).slice(0, 20).map((r) => ({ label: label(r.el) })),
-      };
+      state.previousRefs = previous?.refs;
       state.mutationCount = 0;
       state.observer = new MutationObserver((records) => { state.mutationCount += records.length; });
       for (const { doc } of docs) for (const { root } of roots(doc)) state.observer.observe(root, { subtree: true, childList: true, attributes: true, characterData: true });
       globalThis[stateKey] = state;
     }
     if (!state || (command.snapshotId && state.id !== command.snapshotId) || state.document !== document || state.url !== location.href) throw new Error('snapshot_expired: 请重新读取页面');
+    if (command.collectNodes) return limitedReferences([...state.refs.values()].map(({ el }) => el));
+    if (!state.changes) {
+      for (const [id, semantic] of Object.entries(command.semantics || {})) {
+        const ref = state.refs.get(id);
+        if (!ref) continue;
+        const row = state.elements[Number(id) - 1];
+        ref.semantic = ref.el.type === 'password' ? { role: semantic.role } : semantic;
+        if (ref.semantic.label) row.label = ref.label = ref.semantic.label;
+        if (ref.semantic.role) row.role = ref.role = ref.semantic.role;
+      }
+      const previous = new Map([...(state.previousRefs?.values() || [])].map((ref) => [ref.el, ref]));
+      const current = new Set([...state.refs.values()].map(({ el }) => el));
+      state.changes = {
+        added: state.elements.filter(({ id }) => !previous.has(state.refs.get(id).el)).slice(0, 20).map(({ id, label }) => ({ id, label })),
+        changed: state.elements.filter(({ id }) => {
+          const ref = state.refs.get(id);
+          const before = previous.get(ref.el);
+          return before && (before.signature !== ref.signature || before.label !== ref.label || before.role !== ref.role);
+        }).slice(0, 20).map(({ id, label }) => ({ id, label })),
+        removed: [...previous.values()].filter(({ el }) => !current.has(el)).slice(0, 20).map(({ label }) => ({ label })),
+      };
+      state.previousRefs = null;
+    }
     const textOffset = command.textOffset || 0;
     const elementOffset = command.elementOffset || 0;
     const response = {
@@ -192,35 +235,127 @@ function browserPage(command) {
         let found = false; for (let i = 0; i < nodes.snapshotLength; i++) if (nodes.snapshotItem(i) === r.el) found = true;
         if (!found) return false;
       }
-      const role = r.el.getAttribute('role') || ({ BUTTON: 'button', A: 'link', SELECT: 'combobox', TEXTAREA: 'textbox' }[r.el.tagName]) || (r.el.tagName === 'INPUT' ? (['checkbox', 'radio'].includes(r.el.type) ? r.el.type : 'textbox') : '');
-      return (!l.role || l.role === role) && (l.name === undefined || label(r.el) === l.name) && (!l.text || r.el.textContent.includes(l.text));
+      return (!l.role || l.role === r.role) && (l.name === undefined || r.label === l.name) && (!l.text || r.el.textContent.includes(l.text));
     });
     if (!Number.isInteger(l.index) && candidates.length > 1) throw new Error('ambiguous_locator: 请指定 framePath/shadowPath/index 或更具体的定位器');
     ref = candidates[l.index ?? 0];
   } else ref = state.refs.get(String(command.elementId));
   const el = ref?.el;
-  if (!el && (command.action !== 'scroll' || command.locator || command.elementId)) throw new Error('element_not_found: 快照中没有此元素');
+  const scroll = command.forAction === 'scroll';
+  if (!el && (!scroll || command.locator || command.elementId)) throw new Error('element_not_found: 快照中没有此元素');
   if (el && (!el.isConnected || !currentDocument(el.ownerDocument) || !visible(el) || signature(el) !== ref.signature)) throw new Error('element_stale: 元素已变化，请重新读取页面');
-  if (command.action === 'scroll') {
-    execution = 'unknown';
-    const target = el || window;
-    target.scrollBy({ top: ['up', 'down'].includes(command.direction) ? (command.direction === 'up' ? -1 : 1) * (el?.clientHeight || innerHeight) * 0.8 : 0, left: ['left', 'right'].includes(command.direction) ? (command.direction === 'left' ? -1 : 1) * (el?.clientWidth || innerWidth) * 0.8 : 0, behavior: 'instant' });
-    return { performed: 'scroll', outcome: 'applied' };
+  if (command.action === 'identify') {
+    if (!ref?.semantic?.label && !ref?.semantic?.role) return [];
+    if (referenceSize(el) > 4096) throw new Error('element_stale: 元素属性已变化，请重新读取页面');
+    return [el, ref.semantic.label || '', ref.semantic.role || ''];
   }
-  if (disabled(el) || command.action === 'fill' && el.readOnly) throw new Error('element_unavailable: 元素不可操作');
-  if ((el.type === 'file' && command.action !== 'upload' && !(['prepare','validate'].includes(command.action) && command.forAction === 'upload')) || el.tagName === 'CANVAS') throw new Error('unsupported_control: 请人工接管');
+  if (el && (disabled(el) || command.action === 'fill' && el.readOnly)) throw new Error('element_unavailable: 元素不可操作');
+  if (el && ((el.type === 'file' && command.action !== 'upload' && !(['prepare','validate'].includes(command.action) && command.forAction === 'upload')) || el.tagName === 'CANVAS')) throw new Error('unsupported_control: 请人工接管');
   if (command.action === 'validate') return { valid: true };
+  const reveal = (block) => {
+    el.scrollIntoView({ block, inline: 'nearest', behavior: 'instant' });
+    let frameDoc = el.ownerDocument;
+    while (frameDoc !== document) {
+      const frame = frameDoc.defaultView.frameElement;
+      frame.scrollIntoView({ block, inline: 'nearest', behavior: 'instant' });
+      frameDoc = frame.ownerDocument;
+    }
+  };
+  if (command.action === 'pointer') {
+    const target = el || document.scrollingElement;
+    const doc = target.ownerDocument;
+    const parent = (node) => node.assignedSlot || node.parentElement || node.getRootNode().host;
+    const style = (node) => node.ownerDocument.defaultView.getComputedStyle(node);
+    const contains = (container, node) => {
+      for (let current = node; current; current = parent(current)) if (current === container) return true;
+      return false;
+    };
+    const frames = [];
+    if (el && !command.point) {
+      execution = 'unknown';
+      reveal('nearest');
+    }
+    for (let childDoc = doc; childDoc !== document;) {
+      const frame = childDoc.defaultView.frameElement;
+      for (let node = frame; node; node = parent(node)) {
+        const css = style(node);
+        if (css.transform !== 'none' || css.translate !== 'none' || css.rotate !== 'none' || css.scale !== 'none' || css.perspective !== 'none' || Number(css.zoom) !== 1) {
+          throw new Error('unsupported_control: 变换后的框架需人工接管');
+        }
+      }
+      const rect = frame.getBoundingClientRect();
+      frames.push({ frame, x: rect.left + frame.clientLeft, y: rect.top + frame.clientTop });
+      childDoc = frame.ownerDocument;
+    }
+    const horizontal = ['left', 'right'].includes(command.direction);
+    const axis = horizontal ? 'X' : 'Y';
+    const wheelContainer = (node) => {
+      for (let current = node; current; current = parent(current)) {
+        if (current === doc.scrollingElement) return current;
+        const extent = horizontal ? current.scrollWidth - current.clientWidth : current.scrollHeight - current.clientHeight;
+        if (extent > 0 && /^(auto|scroll|overlay)$/.test(style(current)['overflow' + axis])) return current;
+      }
+      return doc.scrollingElement;
+    };
+    let delta = 0;
+    if (scroll) {
+      const size = horizontal ? target.clientWidth : target.clientHeight;
+      const extent = (horizontal ? target.scrollWidth : target.scrollHeight) - size;
+      const position = horizontal ? target.scrollLeft : target.scrollTop;
+      const reversed = horizontal ? style(target).direction === 'rtl' : style(target).flexDirection === 'column-reverse';
+      const backwards = ['up', 'left'].includes(command.direction);
+      const remaining = backwards ? position + (reversed ? extent : 0) : (reversed ? 0 : extent) - position;
+      delta = Math.floor(Math.max(0, Math.min(size * 0.8, remaining))) * (backwards ? -1 : 1);
+      if (!delta) return { deltaX: 0, deltaY: 0 };
+    }
+    const hitTarget = (node, x, y) => {
+      let root = node.getRootNode();
+      const hit = root.elementFromPoint(x, y);
+      if (!contains(node, hit)) return null;
+      for (let host = root.host; host; host = root.host) {
+        root = host.getRootNode();
+        if (!contains(host, root.elementFromPoint(x, y))) return null;
+      }
+      return hit;
+    };
+    const offset = frames.reduce((sum, frame) => ({ x: sum.x + frame.x, y: sum.y + frame.y }), { x: 0, y: 0 });
+    const matches = (point) => {
+      let x = point.x - offset.x;
+      let y = point.y - offset.y;
+      // Descend into open shadow roots for a viewport/scroll-container wheel target.
+      let hit = hitTarget(target, x, y);
+      while (hit?.shadowRoot) {
+        const inner = hit.shadowRoot.elementFromPoint(x, y);
+        if (!inner || inner === hit || !contains(hit, inner)) break;
+        hit = inner;
+      }
+      if (!hit || hit.matches('iframe, frame, canvas') || scroll && wheelContainer(hit) !== target) return false;
+      for (const { frame, x: frameX, y: frameY } of frames) {
+        x += frameX;
+        y += frameY;
+        if (hitTarget(frame, x, y) !== frame) return false;
+      }
+      return true;
+    };
+    const view = doc.defaultView;
+    const rects = el ? Array.from(el.getClientRects()) : [{ left: 0, top: 0, right: view.innerWidth, bottom: view.innerHeight }];
+    const points = command.point ? [command.point] : rects.flatMap((rect) => {
+      const left = Math.max(0, rect.left), right = Math.min(view.innerWidth, rect.right);
+      const top = Math.max(0, rect.top), bottom = Math.min(view.innerHeight, rect.bottom);
+      if (left >= right || top >= bottom) return [];
+      return [[0.5, 0.5], [0.2, 0.2], [0.8, 0.2], [0.2, 0.8], [0.8, 0.8]].map(([fx, fy]) => ({
+        x: Math.floor(offset.x + left + (right - left) * fx), y: Math.floor(offset.y + top + (bottom - top) * fy),
+      }));
+    });
+    const point = points.find(matches);
+    if (!point) throw new Error('element_obscured: 元素被遮挡或无法安全接收鼠标操作');
+    return { ...point, deltaX: horizontal ? delta : 0, deltaY: horizontal ? 0 : delta };
+  }
   if (command.action === 'prepare') {
     if (command.forAction === 'upload' && el.type !== 'file') throw new Error('unsupported_control: 必须是文件输入框');
     if (command.forAction === 'fill' && !(el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' && ['text','search','email','url','tel','password'].includes(el.type))) return { nativeFill: false };
     execution = 'unknown';
-    el.scrollIntoView({ block: 'center', inline: 'nearest' });
-    let frameDoc = el.ownerDocument;
-    while (frameDoc !== document) {
-      const frame = frameDoc.defaultView.frameElement;
-      frame.scrollIntoView({ block: 'center', inline: 'nearest' });
-      frameDoc = frame.ownerDocument;
-    }
+    reveal('center');
     if (['press', 'fill'].includes(command.forAction)) el.focus();
     if (command.forAction === 'fill') {
       if (el.tagName === 'INPUT' && ['text','search','email','url','tel','password'].includes(el.type) || el.tagName === 'TEXTAREA') el.select();
@@ -236,11 +371,18 @@ function browserPage(command) {
   }
   // All unsupported controls are rejected before events or value mutations.
   if (command.action === 'fill' && !(el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' && ['text', 'search', 'email', 'url', 'tel', 'password', 'number', 'date', 'time', 'datetime-local', 'month', 'week'].includes(el.type))) throw new Error('unsupported_control: 此控件不支持填写');
-  if (command.action === 'select' && (el.tagName !== 'SELECT' || !Array.from(el.options).some((o) => o.value === command.value && !disabled(o)))) throw new Error('unsupported_control: 选项不存在或不可用');
+  if (command.action === 'select') {
+    const options = el.tagName === 'SELECT' ? Array.from(el.options).filter((option) => option.value === command.value) : [];
+    const selected = el.multiple ? options : options.slice(0, 1);
+    if (!selected.length || selected.some(disabled)) throw new Error('unsupported_control: 选项不存在或不可用');
+    execution = 'unknown';
+    const { HTMLSelectElement, Event } = el.ownerDocument.defaultView;
+    selectOptions(HTMLSelectElement, Event)(el, [command.value]);
+    return { performed: 'select', outcome: 'applied' };
+  }
   execution = 'unknown';
   el.scrollIntoView({ block: 'center', inline: 'nearest' });
-  if (command.action === 'click') el.click();
-  else if (command.action === 'fill') {
+  if (command.action === 'fill') {
     const win = el.ownerDocument.defaultView;
     if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
       if (el.tagName === 'INPUT' && !['text', 'search', 'email', 'url', 'tel', 'password', 'number', 'date', 'time', 'datetime-local', 'month', 'week'].includes(el.type)) throw new Error('unsupported_control: 此控件不支持填写');
@@ -250,12 +392,6 @@ function browserPage(command) {
     else throw new Error('unsupported_control: 此元素不是输入框');
     el.dispatchEvent(new win.Event('input', { bubbles: true }));
     el.dispatchEvent(new win.Event('change', { bubbles: true }));
-  } else if (command.action === 'select') {
-    const option = el.tagName === 'SELECT' ? Array.from(el.options).find((o) => o.value === command.value) : null;
-    if (!option || disabled(option)) throw new Error('unsupported_control: 选项不存在或不可用');
-    Object.getOwnPropertyDescriptor(el.ownerDocument.defaultView.HTMLSelectElement.prototype, 'value').set.call(el, command.value);
-    el.dispatchEvent(new el.ownerDocument.defaultView.Event('input', { bubbles: true }));
-    el.dispatchEvent(new el.ownerDocument.defaultView.Event('change', { bubbles: true }));
   } else if (command.action === 'press') {
     const win = el.ownerDocument.defaultView;
     const key = command.key === 'Space' ? ' ' : command.key;
@@ -284,7 +420,8 @@ function browserPage(command) {
   } catch (error) { return { browserError: String(error.message || error), outcome: execution }; }
 }
 
-function pageScript(command) {
-  return `(() => { try { return (${browserPage.toString()})(${JSON.stringify({ ...command, maxSnapshotBytes: MAX_SNAPSHOT_BYTES })}); } catch (error) { return { browserError: String(error.message || error) }; } })()`;
+function pageScript(command, selectOptions) {
+  const selectFactory = selectOptions ? `, (HTMLSelectElement, Event) => (${selectOptions.toString()})` : '';
+  return `(() => { try { return (${browserPage.toString()})(${JSON.stringify({ ...command, maxSnapshotBytes: MAX_SNAPSHOT_BYTES })}${selectFactory}); } catch (error) { return { browserError: String(error.message || error) }; } })()`;
 }
 module.exports = { browserPage, pageScript, MAX_SNAPSHOT_BYTES };

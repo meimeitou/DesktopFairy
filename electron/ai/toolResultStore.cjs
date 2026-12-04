@@ -7,15 +7,15 @@ const { estimateTokens, textPrefix } = require('./contextTokens.cjs');
 /** Resources share the topic's existing tool-result lifecycle (delete/fork). */
 function createToolResultStore({ topicId = randomUUID(), baseDir } = {}) {
   if (!/^[\w:-]+$/.test(topicId)) throw new Error('Invalid tool-result topic');
-  const directory = () => path.join(baseDir ? baseDir() : path.join(require('electron').app.getPath('userData'), 'chat_tool_results'), topicId);
+  const directory = () => path.join(baseDir ? baseDir() : require('./piChatPaths.cjs').piChatPath('tool-results'), topicId);
   async function load(resultId) {
     if (!/^context-[a-f0-9]{64}$/.test(resultId)) throw new Error('Invalid tool-result id');
     return JSON.parse(await fs.readFile(path.join(directory(), `${resultId}.json`), 'utf8')).text;
   }
   return {
-    async search(resultId, { query, maxTokens = 2000 }) {
+    async search(resultId, { query, maxTokens = 2000, signal }) {
       const text = await load(resultId);
-      return { resultId, passages: findResultPassages(text, query, maxTokens) };
+      return { resultId, passages: await findResultPassages(text, query, maxTokens, signal) };
     },
     async put(text) {
       const resultId = `context-${createHash('sha256').update(text).digest('hex')}`;
@@ -99,27 +99,4 @@ function previewWithinBudget(text, metadata, maxTokens) {
   }
 }
 
-/** Only model-facing tool result text is replaced, never calls or user inputs. */
-async function pruneToolResults(messages, store, maxTokens = 2000, select = () => true) {
-  let changed = false;
-  const replacement = [];
-  for (const message of messages) {
-    if (!select(message) || message.role !== 'tool' || !Array.isArray(message.content)) { replacement.push(message); continue; }
-    const content = [];
-    for (const part of message.content) {
-      if (part.type !== 'tool-result' || !['json', 'text', 'error-json', 'error-text'].includes(part.output?.type)) { content.push(part); continue; }
-      const value = part.output.value;
-      // Existing bounded results already have a stable original resource.
-      const bounded = /^context-[a-f0-9]{64}$/.test(value?.resultId) && value.truncated && Number.isInteger(value.tailOffset)
-        ? (estimateTokens(JSON.stringify(value)) > maxTokens
-          ? { ...previewWithinBudget(value.content || '', { ok: value.ok, resultId: value.resultId, totalChars: value.totalChars, truncated: true, note: value.note, ...(Number.isInteger(value.exitCode) ? { exitCode: value.exitCode } : {}), ...(value.error ? { error: value.error } : {}) }, maxTokens), tail: '', tailOffset: value.totalChars } : value)
-        : await boundToolOutput(value, store, maxTokens);
-      if (bounded === value) content.push(part);
-      else { changed = true; content.push({ ...part, output: { type: part.output.type.startsWith('error-') ? 'error-json' : 'json', value: bounded } }); }
-    }
-    replacement.push({ ...message, content });
-  }
-  return changed ? replacement : null;
-}
-
-module.exports = { createToolResultStore, boundToolOutput, pruneToolResults };
+module.exports = { createToolResultStore, boundToolOutput };

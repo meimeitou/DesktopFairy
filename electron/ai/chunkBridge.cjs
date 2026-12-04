@@ -1,5 +1,5 @@
 /**
- * Bridge AI SDK UIMessageChunk stream to DesktopFairy IPC events.
+ * Bridge Pi stream updates to DesktopFairy IPC events.
  * Maintains a tool ledger for terminal reconciliation on stream:done.
  */
 /** Builtin tools return `{ ok: false, error }` as a normal tool output. That is a failure, not a completed call. */
@@ -22,7 +22,7 @@ function createChunkBridge({ requestId, safeSend, onToolEvent }) {
   const toolLedger = new Map();
   const toolArgsAcc = new Map();
   const executionArgs = new Map();
-  const deniedIds = new Set();
+  const settledApprovalIds = new Set();
 
   const updateLedger = (toolCallId, patch) => {
     if (!toolCallId) return;
@@ -102,7 +102,7 @@ function createChunkBridge({ requestId, safeSend, onToolEvent }) {
       }
 
       case 'tool-output-available': {
-        if (deniedIds.has(chunk.toolCallId)) break;
+        if (settledApprovalIds.has(chunk.toolCallId)) break;
         const preview = typeof chunk.output === 'string'
           ? chunk.output
           : JSON.stringify(chunk.output ?? {});
@@ -126,6 +126,7 @@ function createChunkBridge({ requestId, safeSend, onToolEvent }) {
       }
 
       case 'tool-output-error': {
+        if (settledApprovalIds.has(chunk.toolCallId)) break;
         const message = chunk.errorText || 'Tool error';
         updateLedger(chunk.toolCallId, {
           status: 'error',
@@ -155,14 +156,20 @@ function createChunkBridge({ requestId, safeSend, onToolEvent }) {
   };
 
   const getToolSnapshot = () => [...toolLedger.values()];
-  const markDenied = (toolCallId) => deniedIds.add(toolCallId);
+  const markDenied = (toolCallId) => settledApprovalIds.add(toolCallId);
+  const recordApprovalOutcome = (event) => {
+    if (!event.approvalId || (event.status !== 'error' && event.status !== 'denied')) return;
+    settledApprovalIds.add(event.toolCallId);
+    const { toolCallId, toolName, toolArgs, status, message } = event;
+    updateLedger(toolCallId, { toolName, toolArgs, status, message });
+  };
 
   const setToolArgs = (toolCallId, toolName, toolArgs) => {
     executionArgs.set(toolCallId, toolArgs);
     toolArgsAcc.set(toolCallId, toolArgs);
     updateLedger(toolCallId, { toolName, toolArgs });
   };
-  return { handleChunk, getToolSnapshot, toolLedger, markDenied, setToolArgs };
+  return { handleChunk, getToolSnapshot, toolLedger, markDenied, recordApprovalOutcome, setToolArgs };
 }
 
 module.exports = { createChunkBridge };

@@ -248,10 +248,10 @@ describe('browser tools policy', () => {
     for (const name of names) for (const mode of ['confirm', 'acceptEdits', 'bypass']) expect(shouldPromptForTool(name, mode)).toBe(false);
     expect(getEnabledOpenAiToolDefinitions({ toolOverrides: { browser_act: false } }, 'local').map((t) => t.function.name)).not.toContain('browser_act');
   });
-  it('blocks browser tools in terminal and host environments, even with overrides', async () => {
-    for (const context of ['terminal', 'terminal-ssh', 'host']) {
-      expect(getEnabledOpenAiToolDefinitions({ toolOverrides: Object.fromEntries(names.map((name) => [name, true])) }, context).map((t) => t.function.name).filter((name) => names.includes(name))).toEqual([]);
-      expect((await setup().browser.execute('browser_tabs', { action: 'list' }, { ...session(), context })).error).toContain('browser_not_available');
+  it('allows the chat-owned browser in terminal and host conversation surfaces', async () => {
+    for (const context of ['terminal', 'terminal-local', 'host']) {
+      expect(getEnabledOpenAiToolDefinitions({}, context).map((t) => t.function.name)).toEqual(expect.arrayContaining(names));
+      expect((await setup().browser.execute('browser_tabs', { action: 'list' }, { ...session(), context })).ok).toBe(true);
     }
   });
   it('enforces plan mode per action, retaining only list and snapshots', async () => {

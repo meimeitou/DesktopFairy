@@ -1,4 +1,4 @@
-import { Button } from "@cherrystudio/ui";
+import { Button, ToastProvider, ToastViewport } from "@cherrystudio/ui";
 import { Book, Globe, MessageSquare, Settings, SquareTerminal, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useState } from "react";
 
@@ -48,7 +48,7 @@ function CloseIcon() {
   return <X size={12} />;
 }
 
-export default function ChatApp() {
+function ChatWindow() {
   const [view, setView] = useState<AppView>(initialView);
   const [mountedViews, setMountedViews] = useState<ReadonlySet<AppView>>(
     () => new Set<AppView>([initialView]),
@@ -202,5 +202,14 @@ export default function ChatApp() {
         />
       </div>
     </div>
+  );
+}
+
+export default function ChatApp() {
+  return (
+    <ToastProvider>
+      <ChatWindow />
+      <ToastViewport />
+    </ToastProvider>
   );
 }

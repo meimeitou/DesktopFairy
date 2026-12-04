@@ -17,7 +17,7 @@ describe('environment capabilities', () => {
     const ui = getEnabledAgentBuiltinTools(agent, 'local');
     const main = getEnabledOpenAiToolDefinitions(agent, 'local');
     const approvalMode = resolveToolApprovalMode(agent);
-    for (const id of ['WebSearch', 'WebFetch', 'read', 'glob', 'grep']) {
+    for (const id of ['WebSearch', 'WebFetch', 'read', 'find', 'ls', 'grep']) {
       expect(ui.find((tool) => tool.id === id)?.approval).toBe('auto');
       expect(main.find((tool: { function: { name: string } }) => tool.function.name === id)?._approval).toBe('auto');
       expect(shouldPromptForTool(id, approvalMode, {})).toBe(false);
@@ -40,7 +40,7 @@ describe('environment capabilities', () => {
     expect(createTerminalAssistantDefaults().user).toBe('');
   });
 
-  const contexts: AgentEnvironment[] = ['local', 'terminal', 'terminal-ssh', 'host'];
+  const contexts: AgentEnvironment[] = ['local', 'terminal', 'terminal-local', 'host'];
   for (const context of contexts) {
     for (const chatMode of ['normal', 'plan', 'auto-edit', 'full-auto'] as const) {
       it(`${context}/${chatMode}: UI and main expose the same tools including preference overrides`, () => {
@@ -49,19 +49,20 @@ describe('environment capabilities', () => {
         const main = getEnabledOpenAiToolDefinitions(agent, context).map((t) => t.function.name).sort();
         expect(main).toEqual(ui);
         expect(main).not.toContain('WebSearch');
-        if (context !== 'local') expect(main).not.toContain('bash');
-        if (context === 'host') expect(main).not.toContain('Terminal');
+        if (context === 'terminal' || context === 'host' || chatMode === 'plan') expect(main).not.toContain('bash');
+        if (context !== 'terminal') expect(main).not.toContain('Terminal');
         if (chatMode === 'plan') expect(main).not.toContain('Terminal');
       });
     }
   }
 
-  it('local files are usable by default; bash requires opt-in; SSH files require a bound saved host', () => {
+  it('exposes file and terminal tools according to each execution environment', () => {
     const agent = createTerminalAssistantDefaults();
     const ids = (context: AgentEnvironment) => getEnabledAgentBuiltinTools(agent, context).map((t) => t.id);
     expect(ids('local')).toContain('read'); expect(ids('local')).toContain('write'); expect(ids('local')).not.toContain('bash');
     expect(ids('terminal')).toContain('Terminal'); expect(ids('terminal')).toContain('ssh_read'); expect(ids('terminal')).toContain('ssh_write'); expect(ids('terminal')).not.toContain('read');
-    expect(ids('terminal-ssh')).toContain('ssh_read'); expect(ids('terminal-ssh')).toContain('Terminal');
+    expect(ids('terminal-local')).toContain('ssh_read'); expect(ids('terminal-local')).toContain('read'); expect(ids('terminal-local')).not.toContain('Terminal');
+    expect(ids('host')).toContain('ssh_read'); expect(ids('host')).not.toContain('Terminal');
   });
 
   it('renderer and main migrate the same custom terminal preferences without recreating host assistant', () => {
@@ -90,7 +91,7 @@ describe('runtime bindings and execution boundary', () => {
     const getSessionService = () => ({ getOwnedSession: (_id: string, owner: unknown) => { if (!alive || owner !== sender) throw new Error('会话不可用'); return session; } });
     const hostConversationService = { resolveTerminalRuntime: () => ({ assertValid: () => {} }) };
     const env = resolveAgentEnvironment({ topicId: 'terminal:a', terminalSessionId: 'ssh_test', sender, hostConversationService, getSessionService });
-    expect(env.context).toBe('terminal-ssh');
+    expect(env.context).toBe('terminal');
     expect(() => resolveAgentEnvironment({ topicId: 'terminal:a', terminalSessionId: 'ssh_test', sender: {}, hostConversationService, getSessionService })).toThrow();
     alive = false;
     const result = await executeAgentTool({ id: 'blocked', function: { name: 'Terminal', arguments: '{"command":"touch /tmp/should-never-run"}' } }, { assertEnvironment: env.assertValid, allowedToolNames: new Set(['Terminal']) });

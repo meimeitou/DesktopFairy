@@ -12,7 +12,7 @@ const captures = path.join(temp, 'captures');
 fs.mkdirSync(captures);
 app.setPath('userData', path.join(temp, 'profile'));
 app.on('window-all-closed', () => {});
-const root = path.resolve(__dirname, '..');
+const root = path.resolve(process.argv[2] || path.join(__dirname, '..'));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until(check, label) {
   const end = Date.now() + 15000;
@@ -26,15 +26,17 @@ app.whenReady().then(async () => {
     server = http.createServer((req, res) => {
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       if (req.url === '/download') { res.setHeader('Content-Disposition', 'attachment; filename=fixture.txt'); return res.end('download fixture'); }
-      if (req.url === '/frame') return res.end('<label>同源框架输入<input id="frame-input"></label>');
+      if (req.url === '/frame') return res.end('<label>同源框架输入<input id="frame-input"></label><button onclick="window.frameClick = event.isTrusted">框架按钮</button><label>框架分类<select id="frame-select"><option value="a">甲</option><option value="b">乙</option></select></label>');
       if (req.url === '/stall') { res.write('<html><body>Loading without end'); return; }
       if (req.url === '/regression') return res.end(`<!doctype html><meta charset="utf-8"><title>DOM regression</title>
 <label>勾选状态<input id="reg-check" type="checkbox"></label><label>单选状态<input type="radio" checked></label>
 <div role="checkbox" aria-checked="mixed">ARIA 勾选</div>
 <fieldset disabled><legend><label>可填写的图例<input id="reg-legend" value="allowed"></label></legend><label>禁用输入<input id="reg-blocked" value="original"></label></fieldset>
+<button id="reg-image"><img alt="图标保存" width="8" height="8"></button>
 <label>禁用选项组<select id="reg-group"><optgroup disabled><option value="blocked">不可选</option></optgroup><option selected value="allowed">可选</option></select></label>
 <select id="reg-huge" style="width:200px"><option value="${'x'.repeat(200000)}">${'y'.repeat(200000)}</option></select>
 ${Array.from({ length: 140 }, (_, i) => `<button>分页按钮 ${i}</button>`).join('')}
+<iframe sandbox srcdoc="<button>外域快照隔离标记</button>"></iframe>
 <script>document.querySelector('#reg-check').indeterminate=true;window.fieldWrites=0;window.optionWrites=0;document.querySelector('#reg-blocked').oninput=()=>window.fieldWrites++;document.querySelector('#reg-group').onchange=()=>window.optionWrites++;</script>`);
 
       res.end(`<!doctype html><html lang="zh"><meta charset="utf-8"><title>浏览器控制验收</title>
@@ -46,11 +48,12 @@ ${Array.from({ length: 140 }, (_, i) => `<button>分页按钮 ${i}</button>`).jo
 <button id="submit">提交信息</button><button id="rename">修改提交按钮</button><input type="file" aria-label="上传文件">
 <a href="/download" download>下载测试文件</a><a href="/second" target="_blank">打开相关资料</a><iframe src="/frame"></iframe><iframe src="data:text/html,cross-origin"></iframe>
 <p id="result">等待提交</p><details><summary>长文正文</summary>${'测试长文段落，供分页读取。'.repeat(900)}</details>
+<div id="wheel-target" role="region" aria-label="滚动区域" tabindex="0" style="width:240px;height:70px;overflow:auto"><div style="height:400px">滚动区域正文</div></div>
 <script>let submits=0;document.querySelector('#form').onsubmit=e=>{e.preventDefault();document.querySelector('#search-result').textContent='找到资料：'+document.querySelector('#query').value};document.querySelector('#submit').onclick=()=>{document.querySelector('#result').textContent='提交成功 '+(++submits)+'：'+document.querySelector('#name').value+' / '+document.querySelector('#category').value};document.querySelector('#rename').onclick=()=>document.querySelector('#submit').textContent='按钮已改变';</script>`);
     });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     const url = `http://127.0.0.1:${server.address().port}/`;
-    const service = require('../electron/browserService.cjs');
+    const service = require(path.join(root, 'electron/browserService.cjs'));
     ipcMain.on('settings:load:sync', (event) => { event.returnValue = null; });
     // Unrelated application surfaces mount alongside the browser in ChatApp.
     for (const channel of ['chat:topics:list', 'agent:skills:scan', 'mcp:servers:list', 'knowledge:list_bases', 'agent:skills:list', 'live2d:list_models']) ipcMain.handle(channel, () => []);
@@ -93,13 +96,13 @@ ${Array.from({ length: 140 }, (_, i) => `<button>分页按钮 ${i}</button>`).jo
     assert.equal(nextAddress.ok, true, JSON.stringify(nextAddress));
     await until(() => manualTab.wc.getURL() === url + 'manual-next', 'navigate existing tab');
     await win.webContents.executeJavaScript(`window.electronAPI.invoke('browser:ui',{action:'close',tabId:${JSON.stringify(manualTab.id)}})`);
-    const { executeAgentTool } = require('../electron/agentTools.cjs');
-    const { manager } = require('../electron/ai/streamManager/AiStreamManager.cjs');
+    const { executeAgentTool } = require(path.join(root, 'electron/agentTools.cjs'));
+    const { manager } = require(path.join(root, 'electron/ai/streamManager/AiStreamManager.cjs'));
     const controller = new AbortController();
     let requestId = 'browser-smoke-1';
     const topicId = 'browser-smoke';
-    const deps = { context: 'local', sender: win.webContents, topicId, requestId, signal: controller.signal, agentConfig: { chatMode: 'normal', enabledSkillIds: [] }, safeSend: () => {}, allowedToolNames: new Set(require('../electron/browserAutomation.cjs').TOOL_NAMES) };
-    manager.activeStreams.set(topicId, { requestId, controller, mcpCallIds: new Set(), status: 'streaming' });
+    const deps = { context: 'local', sender: win.webContents, topicId, requestId, signal: controller.signal, agentConfig: { chatMode: 'normal', enabledSkillIds: [] }, safeSend: () => {}, allowedToolNames: new Set(require(path.join(root, 'electron/browserAutomation.cjs')).TOOL_NAMES) };
+    manager.activeStreams.set(topicId, { requestId, controller, status: 'streaming' });
     let callNumber = 0;
     async function tool(name, args, sessionDeps = deps) {
       const result = await executeAgentTool({ id: `call-${++callNumber}`, function: { name, arguments: JSON.stringify(args) } }, sessionDeps);
@@ -134,13 +137,48 @@ ${Array.from({ length: 140 }, (_, i) => `<button>分页按钮 ${i}</button>`).jo
     const query = snap.elements.find((el) => el.label === '搜索');
     assert.equal((await tool('browser_act', { tabId, snapshotId: snap.snapshotId, elementId: query.id, action: 'press', key: 'Enter' })).ok, true);
     assert((await snapshot()).text.includes('找到资料：后台按键'));
+    await act('搜索', 'fill', '');
+    assert.equal(await wc.executeJavaScript('document.querySelector("#query").value'), '');
+    await wc.executeJavaScript('document.querySelector("#submit").addEventListener("mouseover", () => { window.smokeHovered = true; }, {once:true})');
+    await act('提交信息', 'hover');
+    await until(() => wc.executeJavaScript('window.smokeHovered === true'), 'Puppeteer mouse hover');
+
 
     await act('姓名', 'fill', '桌面助手');
+    await wc.executeJavaScript('window.smokeSelectEvents=[]; for (const type of ["input","change"]) document.querySelector("#category").addEventListener(type, event => window.smokeSelectEvents.push([event.type, event.target.value]))');
     await act('分类', 'select', 'b');
+    assert.deepEqual(await wc.executeJavaScript('window.smokeSelectEvents'), [['input', 'b'], ['change', 'b']]);
     await act('已检查内容', 'click');
     await act('同源框架输入', 'fill', '同源支持');
+    await act('框架分类', 'select', 'b');
+    assert.equal(await wc.executeJavaScript('document.querySelector("iframe").contentDocument.querySelector("#frame-select").value'), 'b');
+    await act('框架按钮', 'click');
+    assert.equal(await wc.executeJavaScript('document.querySelector("iframe").contentWindow.frameClick'), true);
+    await wc.executeJavaScript(`{
+      const button = document.querySelector('#submit');
+      button.addEventListener('click', event => { window.smokeTrustedClick = event.isTrusted; });
+      button.addEventListener('mousemove', () => {
+        const overlay = document.body.appendChild(document.createElement('div'));
+        overlay.id = 'pointer-cover';
+        overlay.style = 'position:fixed;inset:0;z-index:9999';
+        overlay.onclick = () => { window.smokeWrongClick = true; };
+      }, { once: true });
+    }`);
+    snap = await snapshot();
+    const covered = snap.elements.find((el) => el.label === '提交信息');
+    const blockedClick = await tool('browser_act', { tabId, snapshotId: snap.snapshotId, elementId: covered.id, action: 'click' });
+    assert.match(blockedClick.error, /element_obscured/);
+    assert.equal(await wc.executeJavaScript('Boolean(window.smokeWrongClick || window.smokeTrustedClick)'), false);
+    await wc.executeJavaScript('document.querySelector("#pointer-cover").remove()');
     await act('提交信息', 'click');
+    assert.equal(await wc.executeJavaScript('window.smokeTrustedClick'), true);
     assert((await snapshot()).text.includes('提交成功 1：桌面助手 / b'));
+    snap = await snapshot();
+    const wheel = snap.elements.find((el) => el.label === '滚动区域');
+    await wc.executeJavaScript('document.querySelector("#wheel-target").addEventListener("wheel", event => { window.smokeTrustedWheel = event.isTrusted; })');
+    const scroll = await tool('browser_act', { tabId, snapshotId: snap.snapshotId, elementId: wheel.id, action: 'scroll', direction: 'down' });
+    assert.equal(scroll.ok, true, JSON.stringify(scroll));
+    await until(() => wc.executeJavaScript('window.smokeTrustedWheel === true && document.querySelector("#wheel-target").scrollTop > 0'), 'Puppeteer scroll container');
     snap = await snapshot();
     const submit = snap.elements.find((el) => el.label === '提交信息');
     await wc.executeJavaScript("document.querySelector('#submit').textContent='已更新提交按钮'");
@@ -215,6 +253,25 @@ ${Array.from({ length: 140 }, (_, i) => `<button>分页按钮 ${i}</button>`).jo
       return response;
     }
     let regSnap = await regSnapshot();
+    assert(!JSON.stringify(regSnap).includes('外域快照隔离标记'));
+    assert(regSnap.unsupportedFrames >= 1);
+    const icon = regSnap.elements.find(({ label }) => label === '图标保存');
+    assert.equal(icon?.role, 'button');
+    const locatedByAX = await tool('browser_act', {
+      tabId: regId, action: 'wait_for', locator: { role: 'button', name: '图标保存' }, timeoutMs: 2_000,
+    });
+    assert.equal(locatedByAX.matched, true, JSON.stringify(locatedByAX));
+    await regWc.executeJavaScript('document.querySelector("#reg-image").addEventListener("click", () => { window.iconClicked = true; })');
+    const clickedIcon = await tool('browser_act', {
+      tabId: regId, snapshotId: regSnap.snapshotId, action: 'click', locator: { role: 'button', name: '图标保存' },
+    });
+    assert.equal(clickedIcon.ok, true, JSON.stringify(clickedIcon));
+    assert.equal(await regWc.executeJavaScript('window.iconClicked'), true);
+    await regWc.executeJavaScript('document.querySelector("#reg-image img").alt = "更新图标"');
+    const renamed = await tool('browser_act', { tabId: regId, snapshotId: regSnap.snapshotId, elementId: icon.id, action: 'click' });
+    assert.match(renamed.error, /element_stale/);
+    regSnap = await regSnapshot();
+    assert(regSnap.elements.some(({ label }) => label === '更新图标'));
     const allElements = [...regSnap.elements];
     let nextElementOffset = regSnap.nextElementOffset;
     while (nextElementOffset !== null) {
@@ -266,7 +323,7 @@ ${Array.from({ length: 140 }, (_, i) => `<button>分页按钮 ${i}</button>`).jo
     const navTopic = 'browser-navigation-regression';
     const navController = new AbortController();
     const navDeps = { ...deps, topicId: navTopic, requestId: 'nav-timeout', signal: navController.signal };
-    manager.activeStreams.set(navTopic, { requestId: navDeps.requestId, controller: navController, mcpCallIds: new Set(), status: 'streaming' });
+    manager.activeStreams.set(navTopic, { requestId: navDeps.requestId, controller: navController, status: 'streaming' });
     const originalTimeout = service.browser.timeoutMs;
     service.browser.timeoutMs = 100;
     const timedOut = await tool('browser_navigate', { tabId: regId, action: 'open', url: url + 'stall' }, navDeps);
@@ -282,17 +339,50 @@ ${Array.from({ length: 140 }, (_, i) => `<button>分页按钮 ${i}</button>`).jo
 
     const abortController = new AbortController();
     const abortDeps = { ...navDeps, requestId: 'nav-abort', signal: abortController.signal };
-    manager.activeStreams.set(navTopic, { requestId: abortDeps.requestId, controller: abortController, mcpCallIds: new Set(), status: 'streaming' });
+    manager.activeStreams.set(navTopic, { requestId: abortDeps.requestId, controller: abortController, status: 'streaming' });
     const abortTab = await tool('browser_tabs', { action: 'open', url }, abortDeps);
     assert(abortTab.ok);
     const abortWc = service.browser.tabs.get(abortTab.tabId).wc;
     await until(() => !abortWc.isLoadingMainFrame(), 'abort fixture');
+    const inputSnapshot = await tool('browser_snapshot', { tabId: abortTab.tabId }, abortDeps);
+    const page = service.browser.page;
+    const inputPrepared = Promise.withResolvers();
+    const continueInput = Promise.withResolvers();
+    service.browser.page = async function (guest, command, gesture) {
+      const result = await page.call(this, guest, command, gesture);
+      if (guest === abortWc && command.action === 'prepare' && command.forAction === 'fill') {
+        inputPrepared.resolve();
+        await continueInput.promise;
+      }
+      return result;
+    };
+    try {
+      const filling = service.executeBrowserTool('browser_act', {
+        tabId: abortTab.tabId, snapshotId: inputSnapshot.snapshotId, action: 'fill',
+        locator: { css: '#query' }, value: 'cancelled input',
+      }, abortDeps);
+      await Promise.race([inputPrepared.promise, filling.then(result => { throw new Error(JSON.stringify(result)); })]);
+      const stopped = await win.webContents.executeJavaScript('window.electronAPI.invoke("browser:ui",{action:"pause",tabId:' + JSON.stringify(abortTab.tabId) + '})');
+      assert(stopped.ok);
+      assert.equal((await filling).ok, false);
+    } finally {
+      continueInput.resolve();
+      service.browser.page = page;
+    }
+    await until(() => !service.browser.tabs.get(abortTab.tabId).pending, 'cancel releases the input lease');
+    assert.equal(await abortWc.executeJavaScript('document.querySelector("#query").value'), '');
+    console.log('PASS Puppeteer input: real fill, clear, key, hover and cancel before input dispatch');
+    const navigationController = new AbortController();
+    abortDeps.signal = navigationController.signal;
+    abortDeps.requestId = 'nav-after-input-abort';
+    manager.activeStreams.set(navTopic, { requestId: abortDeps.requestId, controller: navigationController, status: 'streaming' });
+
     const aborting = service.executeBrowserTool('browser_navigate', { tabId: abortTab.tabId, action: 'open', url: url + 'stall' }, abortDeps);
     await until(() => Boolean(service.browser.tabs.get(abortTab.tabId).cancelNavigation) && abortWc.isLoadingMainFrame(), 'navigation begins before pause');
     const abortedPause = await win.webContents.executeJavaScript('window.electronAPI.invoke("browser:ui",{action:"pause",tabId:' + JSON.stringify(abortTab.tabId) + '})');
     assert(abortedPause.ok);
     assert.equal((await aborting).ok, false);
-    assert(abortController.signal.aborted);
+    assert(navigationController.signal.aborted);
     await until(() => !service.browser.tabs.get(abortTab.tabId).pending, 'cancel stops the real navigation');
     const abortedClose = await win.webContents.executeJavaScript('window.electronAPI.invoke("browser:ui",{action:"close",tabId:' + JSON.stringify(abortTab.tabId) + '})');
     assert(abortedClose.ok);

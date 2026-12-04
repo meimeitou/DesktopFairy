@@ -6,16 +6,13 @@ import {
 } from "./chatMessages";
 
 const require = createRequire(import.meta.url);
-const {
-  toCoreMessages,
-  mapUserContent,
-} = require("../../electron/ai/messages.cjs") as {
-  toCoreMessages: (msgs: unknown[]) => unknown[];
-  mapUserContent: (content: unknown) => unknown;
+const { toPiMessages, toPiUserContent } = require("../../electron/ai/piMessages.cjs") as {
+  toPiMessages: (messages: unknown[], model: { api: string; provider: string; id: string }) => unknown[];
+  toPiUserContent: (content: unknown) => unknown;
 };
 
 const PNG_BASE64 = "AQID";
-const PNG_BYTES = Buffer.from(PNG_BASE64, "base64");
+const model = { api: "openai-completions", provider: "fixture", id: "fixture" };
 
 function msg(
   role: ChatMsg["role"],
@@ -30,121 +27,61 @@ function msg(
   };
 }
 
-describe("toCoreMessages", () => {
-  it("decodes data: image URLs to bytes so the SDK will not fetch them", () => {
-    const out = toCoreMessages([
-      {
-        role: "user",
-        content: [
-          { type: "text", text: "what is this?" },
-          {
-            type: "image_url",
-            image_url: { url: `data:image/png;base64,${PNG_BASE64}` },
-          },
-        ],
-      },
-    ]);
-    expect(out).toEqual([
-      {
-        role: "user",
-        content: [
-          { type: "text", text: "what is this?" },
-          { type: "image", image: PNG_BYTES, mediaType: "image/png" },
-        ],
-      },
-    ]);
-  });
-
-  it("keeps http image URLs as strings", () => {
-    const out = toCoreMessages([
-      {
-        role: "user",
-        content: [
-          {
-            type: "image_url",
-            image_url: { url: "https://example.com/a.png" },
-          },
-        ],
-      },
-    ]);
-    expect(out).toEqual([
-      {
-        role: "user",
-        content: [
-          { type: "image", image: "https://example.com/a.png" },
-        ],
-      },
-    ]);
-  });
-
-  it("keeps plain string user content", () => {
-    expect(mapUserContent("hello")).toBe("hello");
-  });
-
-  it("puts assistant tool calls inside content", () => {
-    const out = toCoreMessages([
-      {
-        role: "assistant",
-        content: "calling",
-        tool_calls: [
-          {
-            id: "call_1",
-            type: "function",
-            function: { name: "bash", arguments: '{"cmd":"ls"}' },
-          },
-        ],
-      },
-      {
-        role: "tool",
-        tool_call_id: "call_1",
-        name: "bash",
-        content: '{"ok":true,"stdout":"a"}',
-      },
-    ]);
-    expect(out[0]).toEqual({
-      role: "assistant",
+describe("Pi message translation", () => {
+  it("converts inline images directly to Pi's base64 message format", () => {
+    const [message] = toPiMessages([{
+      role: "user",
       content: [
-        { type: "text", text: "calling" },
-        {
-          type: "tool-call",
-          toolCallId: "call_1",
-          toolName: "bash",
-          input: { cmd: "ls" },
-        },
+        { type: "text", text: "what is this?" },
+        { type: "image_url", image_url: { url: `data:image/png;base64,${PNG_BASE64}` } },
       ],
-    });
-    expect(out[1]).toEqual({
-      role: "tool",
+    }], model);
+    expect(message).toMatchObject({
+      role: "user",
       content: [
-        {
-          type: "tool-result",
-          toolCallId: "call_1",
-          toolName: "bash",
-          output: { type: "json", value: { ok: true, stdout: "a" } },
-        },
+        { type: "text", text: "what is this?" },
+        { type: "image", data: PNG_BASE64, mimeType: "image/png" },
       ],
     });
   });
 
-  it("wraps plain tool string results as text output", () => {
-    const out = toCoreMessages([
+  it("rejects remote URLs and malformed data URLs before an image is sent to Pi", () => {
+    for (const url of ["https://example.com/a.png", "data:image/png;base64,"]) {
+      expect(() => toPiUserContent([{ type: "image_url", image_url: { url } }])).toThrow();
+    }
+  });
+
+  it("keeps plain string and byte-backed image content", () => {
+    expect(toPiUserContent("hello")).toEqual([{ type: "text", text: "hello" }]);
+    expect(toPiUserContent([{ type: "image", image: Buffer.from(PNG_BASE64, "base64"), mediaType: "image/jpeg" }]))
+      .toEqual([{ type: "image", data: PNG_BASE64, mimeType: "image/jpeg" }]);
+  });
+
+  it("converts calls and linked tool results to native Pi roles and tool names", () => {
+    const [assistant, result] = toPiMessages([
       {
-        role: "tool",
-        tool_call_id: "c1",
-        name: "read",
-        content: "not-json",
+        role: "assistant", content: "calling",
+        tool_calls: [{ id: "call_1", type: "function", function: { name: "Glob", arguments: '{"pattern":"*.txt"}' } }],
       },
-    ]);
-    expect(out[0]).toEqual({
-      role: "tool",
-      content: [
-        {
-          type: "tool-result",
-          toolCallId: "c1",
-          toolName: "read",
-          output: { type: "text", value: "not-json" },
-        },
-      ],
+      { role: "tool", tool_call_id: "call_1", name: "Glob", content: '{"type":"error-json","value":{"ok":false}}' },
+    ], model);
+    expect(assistant).toMatchObject({
+      role: "assistant", api: model.api, provider: model.provider, model: model.id, stopReason: "toolUse",
+      content: [{ type: "text", text: "calling" }, { type: "toolCall", id: "call_1", name: "find", arguments: { pattern: "*.txt" } }],
+    });
+    expect(result).toMatchObject({
+      role: "toolResult", toolCallId: "call_1", toolName: "find", isError: true,
+      content: [{ type: "text", text: '{"ok":false}' }],
+    });
+  });
+
+  it("keeps a plain-text tool result verbatim", () => {
+    const [result] = toPiMessages([
+      { role: "tool", tool_call_id: "c1", name: "read", content: "not-json" },
+    ], model);
+    expect(result).toMatchObject({
+      role: "toolResult", toolCallId: "c1", toolName: "read", isError: false,
+      content: [{ type: "text", text: "not-json" }],
     });
   });
 });

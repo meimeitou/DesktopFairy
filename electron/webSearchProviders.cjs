@@ -1,16 +1,12 @@
-const PROVIDER_IDS = ["duckduckgo", "tavily", "serpapi", "brave", "searxng", "zhipu"];
+const PROVIDER_IDS = ["duckduckgo", "tavily", "brave", "searxng"];
 
 const DEFAULT_CONFIG = {
   provider: "duckduckgo",
   duckduckgoApiUrl: "https://api.duckduckgo.com",
   tavilyApiKey: "",
   tavilyApiUrl: "https://api.tavily.com",
-  serpapiApiKey: "",
-  serpapiApiUrl: "https://serpapi.com",
   braveApiKey: "",
   braveApiUrl: "https://api.search.brave.com",
-  zhipuApiKey: "",
-  zhipuApiUrl: "https://open.bigmodel.cn",
   searxngUrl: "https://searx.be",
 };
 
@@ -28,13 +24,6 @@ const META = {
     apiKeyLabel: "Tavily API Key",
     defaultApiUrl: "https://api.tavily.com",
   },
-  serpapi: {
-    label: "SerpAPI",
-    description: "Google 结果聚合，需 API Key。",
-    requiresApiKey: true,
-    apiKeyLabel: "SerpAPI API Key",
-    defaultApiUrl: "https://serpapi.com",
-  },
   brave: {
     label: "Brave Search",
     description: "Brave Search API，免费额度 2000 次/月。",
@@ -47,13 +36,6 @@ const META = {
     description: "可自托管的元搜索引擎，提供实例 URL 即可。",
     requiresApiKey: false,
     defaultApiUrl: "https://searx.be",
-  },
-  zhipu: {
-    label: "智谱 AI",
-    description: "智谱 Web Search API（glm-4-web 联网搜索），需 API Key。",
-    requiresApiKey: true,
-    apiKeyLabel: "智谱 API Key",
-    defaultApiUrl: "https://open.bigmodel.cn",
   },
 };
 
@@ -79,24 +61,12 @@ function normalizeWebSearchConfig(raw) {
     typeof raw.tavilyApiUrl === "string" && raw.tavilyApiUrl.trim()
       ? raw.tavilyApiUrl.trim()
       : DEFAULT_CONFIG.tavilyApiUrl;
-  const serpapiApiKey =
-    typeof raw.serpapiApiKey === "string" ? raw.serpapiApiKey : "";
-  const serpapiApiUrl =
-    typeof raw.serpapiApiUrl === "string" && raw.serpapiApiUrl.trim()
-      ? raw.serpapiApiUrl.trim()
-      : DEFAULT_CONFIG.serpapiApiUrl;
   const braveApiKey =
     typeof raw.braveApiKey === "string" ? raw.braveApiKey : "";
   const braveApiUrl =
     typeof raw.braveApiUrl === "string" && raw.braveApiUrl.trim()
       ? raw.braveApiUrl.trim()
       : DEFAULT_CONFIG.braveApiUrl;
-  const zhipuApiKey =
-    typeof raw.zhipuApiKey === "string" ? raw.zhipuApiKey : "";
-  const zhipuApiUrl =
-    typeof raw.zhipuApiUrl === "string" && raw.zhipuApiUrl.trim()
-      ? raw.zhipuApiUrl.trim()
-      : DEFAULT_CONFIG.zhipuApiUrl;
   const searxngUrl =
     typeof raw.searxngUrl === "string" && raw.searxngUrl.trim()
       ? raw.searxngUrl.trim()
@@ -106,12 +76,8 @@ function normalizeWebSearchConfig(raw) {
     duckduckgoApiUrl,
     tavilyApiKey,
     tavilyApiUrl,
-    serpapiApiKey,
-    serpapiApiUrl,
     braveApiKey,
     braveApiUrl,
-    zhipuApiKey,
-    zhipuApiUrl,
     searxngUrl,
   };
 }

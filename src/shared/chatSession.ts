@@ -270,6 +270,7 @@ function normalizeChatMessage(raw: unknown): ChatMsg | null {
     id: m.id,
     role: m.role,
     content: m.content,
+    partId: typeof m.partId === "string" ? m.partId : undefined,
     selectedHosts: normalizeSelectedHosts(m.selectedHosts),
     rawText: typeof m.rawText === "string" ? m.rawText : undefined,
     selectedSkillIds: Array.isArray(m.selectedSkillIds) ? [...new Set(m.selectedSkillIds.filter((id) => typeof id === "string"))] : undefined,

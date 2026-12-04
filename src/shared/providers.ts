@@ -136,7 +136,7 @@ export function formatAnthropicHost(apiHost: string): string {
 
 /**
  * Preview / legacy Completions URL. Not used as the live chat request entry
- * (all inference goes through the AI SDK).
+ * (agent inference runs through Pi).
  */
 export function getChatCompletionsUrl(
   apiHost: string,

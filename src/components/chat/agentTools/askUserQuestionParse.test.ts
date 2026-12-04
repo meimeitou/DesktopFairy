@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import AskUserQuestionCard from "./AskUserQuestionCard";
 import { encodeSecretAnswer, parseAskUserQuestions } from "./askUserQuestionParse";
 import type { ChatMsg } from "../../../shared/chatMessages";
 
@@ -42,6 +45,19 @@ describe("parseAskUserQuestions", () => {
     );
     expect(questions).toHaveLength(1);
     expect(questions[0].options).toHaveLength(1);
+  });
+
+  it("renders Pi selector choices and a skip action without adding a free-text choice", () => {
+    const msg = askMsg(JSON.stringify({
+      questions: [{ question: "Choose a label", extensionDialog: true, options: ["Alpha", "Beta"] }],
+    }), { toolStatus: "awaiting_input", toolApprovalId: "approval" });
+    const html = renderToStaticMarkup(createElement(AskUserQuestionCard, {
+      msg, sessionId: "session", onAnswer: () => {},
+    }));
+    expect(html).toContain("Alpha");
+    expect(html).toContain("Beta");
+    expect(html).toContain("跳过");
+    expect(html).not.toContain("其他");
   });
 
   it("encodes a password source explicitly and preserves manual passwords verbatim", () => {

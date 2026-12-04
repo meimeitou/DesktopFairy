@@ -44,6 +44,25 @@
   pointer-events: auto;
 }
 
+.hover-overlay .hover-chat-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 28px;
+  padding-inline: 10px;
+  border-radius: var(--radius-md, 6px);
+  background: var(--bone-100);
+  color: var(--ink-900);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.hover-overlay .hover-chat-btn:hover,
+.hover-overlay .hover-chat-btn:focus-visible {
+  background: var(--bone-200);
+}
+
 /* Chat button: collapse to icon-only when the pet window is too narrow */
 @media (max-width: 120px) {
   .hover-chat-btn > span:last-child {
@@ -61,8 +80,6 @@
     transform: translateX(-50%) translateY(0);
   }
 }
-
-/* hover-btn skin removed — library primary variant (cream bg, brown text, 3D shadow) is the official look */
 
 /* Live2D loading/error overlays (used by Live2DCanvas) */
 .live2d-status {

@@ -1,11 +1,10 @@
 const { resolveAgentEnvironment } = require('../agentEnvironment.cjs');
-const { streamText } = require('./AiService.cjs');
+const { createPiAgentStream } = require('./piAgent.cjs');
 const { getBuiltinTools, buildAgentToolDeps } = require('./agentStreamShared.cjs');
 const {
   buildAgentSystemPrompt,
   getCurrentWebSearchConfig,
 } = require('../agentService.cjs');
-const { loadMcpToolDefinitions } = require('../agentMcpClient.cjs');
 const { getServersByIds } = require('../mcpServerService.cjs');
 const settingsSnapshot = require('../settingsSnapshot.cjs');
 
@@ -16,8 +15,7 @@ function abortIfNeeded(signal) {
 }
 
 /**
- * createStream callback for AiStreamManager. Assigns ctx.mcpRuntime as MCP
- * loads so the IPC handler can dispose it on done/error.
+ * Create the Pi stream for the current topic and agent configuration.
  */
 function createAgentTextStream(ctx) {
   return async () => {
@@ -45,8 +43,6 @@ function createAgentTextStream(ctx) {
     const signal = entry?.controller?.signal;
     abortIfNeeded(signal);
 
-    if (ctx.compact) return streamText({ messages: apiMessages, apiConfig, signal, compact: true });
-
     const environment = resolveAgentEnvironment({
       topicId,
       terminalSessionId,
@@ -55,14 +51,13 @@ function createAgentTextStream(ctx) {
       selectedHosts: ctx.selectedHosts,
     });
     const { context, hostRuntime } = environment;
-    ctx.mcpRuntime = await loadMcpToolDefinitions(getServersByIds(agentConfig.mcpServerIds));
-    abortIfNeeded(signal);
+    const mcpServers = ctx.compact ? [] : getServersByIds(agentConfig.mcpServerIds);
 
     const terminalState = environment.getTerminalState ? await environment.getTerminalState() : null;
     abortIfNeeded(signal);
     const builtinTools = getBuiltinTools(agentConfig, context, knowledgeBaseIds);
-    const toolDefinitions = [...builtinTools, ...(ctx.mcpRuntime?.definitions || [])];
-    const enabledToolNames = builtinTools.map((t) => t.function.name);
+
+    const enabledToolNames = builtinTools.map((t) => t.function.name === 'TodoWrite' ? 'todo' : t.function.name);
     const hostInfo = hostRuntime?.hostId
       ? {
           defaultHostName: hostRuntime.hostName,
@@ -91,14 +86,15 @@ function createAgentTextStream(ctx) {
       topicId,
       requestId,
       agentConfig,
-      mcpRuntime: ctx.mcpRuntime,
       knowledgeBaseIds,
       signal,
-      registerMcpCall: (tid, callId) => manager.registerMcpCall(tid, callId),
       getWindows,
       parentWindow,
       sender,
-      safeSend: legacySend,
+      safeSend: (channel, data) => {
+        if (channel === 'agent:stream:tool') bridge.recordApprovalOutcome(data);
+        legacySend(channel, data);
+      },
       getBypassApproval: () => topicAgentState.get(topicId)?.bypassApproval === true,
       onApprovalWaitStart: () => {
         const live = manager.activeStreams.get(topicId);
@@ -113,14 +109,24 @@ function createAgentTextStream(ctx) {
       hostRuntime,
       assertEnvironment: environment.assertValid,
       protectedDir,
+      selectedSkillIds: ctx.selectedSkillIds,
     });
 
-    return streamText({
+    return createPiAgentStream({
       messages: apiMessages,
+      topicId,
+      compact: ctx.compact,
+      continueRun: ctx.continueRun,
+      contextEpoch: ctx.contextEpoch,
+      rewindMessageId: ctx.rewindMessageId,
+      userMessageId: ctx.userMessageId,
+      extensionSettings: context === 'local' ? settingsSnapshot.getSnapshot()?.piExtensions : undefined,
+      queuedInitialInput: ctx.queuedInitialInput,
       inputs: ctx.inputs,
       systemPrompt,
       apiConfig,
-      toolDefinitions,
+      toolDefinitions: builtinTools,
+      mcpServers,
       toolDeps,
       maxTurns,
       reasoningEffort: agentConfig.reasoningEffort,

@@ -144,7 +144,8 @@ describe('agent', () => {
       expect(ids).not.toContain('read')
       expect(ids).not.toContain('write')
       expect(ids).not.toContain('edit')
-      expect(ids).not.toContain('glob')
+      expect(ids).not.toContain('find')
+      expect(ids).not.toContain('ls')
       expect(ids).not.toContain('grep')
     })
 
@@ -343,7 +344,7 @@ describe('getEnabledAgentBuiltinTools host context', () => {
       expect(ids).toContain(id)
     }
     // host: no MCP, ever — McpManager 与本机工具一律 blocked（含 override 强开）。
-    for (const id of ['bash', 'read', 'write', 'edit', 'glob', 'grep', 'Terminal', 'McpManager']) {
+    for (const id of ['bash', 'read', 'write', 'edit', 'find', 'ls', 'grep', 'Terminal', 'McpManager']) {
       expect(ids).not.toContain(id)
     }
     const forced = getEnabledAgentBuiltinTools(
@@ -353,13 +354,15 @@ describe('getEnabledAgentBuiltinTools host context', () => {
     expect(forced).not.toContain('McpManager')
   })
 
-  it('local chat hides ssh_* file tools; terminal exposes the same set as host', () => {
-    const local = getEnabledAgentBuiltinTools(createPersonalAssistantDefaults({ disabledToolIds: [] }), 'local').map((t) => t.id)
+  it('local chat opts in to SSH tools while the terminal exposes them by default', () => {
+    const local = getEnabledAgentBuiltinTools(createPersonalAssistantDefaults({ toolOverrides: {} }), 'local').map((t) => t.id)
+    const localWithSsh = getEnabledAgentBuiltinTools(createPersonalAssistantDefaults({ toolOverrides: { ssh_read: true } }), 'local').map((t) => t.id)
     const term = getEnabledAgentBuiltinTools(createTerminalAssistantDefaults({ disabledToolIds: [] }), 'terminal').map((t) => t.id)
     for (const id of ['ssh_read', 'ssh_glob', 'ssh_grep', 'ssh_write', 'ssh_edit', 'ssh_cwd', 'ssh_exec', 'ssh_hosts']) {
       expect(local).not.toContain(id)
       expect(term).toContain(id)
     }
+    expect(localWithSsh).toContain('ssh_read')
     expect(term).toContain('Terminal')
   })
 

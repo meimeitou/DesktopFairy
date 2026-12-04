@@ -12,7 +12,7 @@ export interface WebCitation {
 
 interface WebToolResult {
   ok?: boolean;
-  results?: Array<{ id?: number; title?: string; url?: string; content?: string }>;
+  results?: Array<{ id?: number; title?: string; url?: string; content?: string; error?: string }>;
 }
 
 const MAX_CITATIONS = 8;
@@ -40,6 +40,7 @@ export function extractWebCitations(
     }
     if (!parsed || parsed.ok === false || !Array.isArray(parsed.results)) continue;
     for (const item of parsed.results) {
+      if (item?.error) continue;
       const url = String(item?.url || "").trim();
       if (!url || !/^https?:\/\//i.test(url)) continue;
       if (seen.has(url)) continue;

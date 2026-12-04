@@ -1,31 +1,19 @@
 const fs = require('fs');
 const path = require('path');
-const snapshots = require('./agentSnapshotStore.cjs');
-const { applyHashlinePatchAsync } = require('./hashlinePatch.cjs');
+const { tmpdir } = require('node:os');
+const picomatch = require('picomatch');
+const { createHash, randomUUID } = require('node:crypto');
 const {
-  DEFAULT_READ_LIMIT,
   MAX_READ_BYTES,
-  GREP_MAX_COLUMN,
-  GREP_CONTEXT_BEFORE,
-  GREP_CONTEXT_AFTER,
+  GREP_CONTEXT_LINES,
   GREP_FILE_PAGE,
-  GREP_PER_FILE_MULTI,
-  GREP_PER_FILE_SINGLE,
   GREP_TOTAL_CAP,
   GLOB_DEFAULT_LIMIT,
   GLOB_MAX_LIMIT,
-  splitPathAndSel,
-  mergeRanges,
   parseFindPattern,
-  formatHashlineRead,
-  formatAnchoredGrep,
-  formatGroupedPaths,
   classifyBufferAsBinary,
-  truncateTerminalOutput,
 } = require('./agentBuiltinFsUtils.cjs');
 
-const READ_DIR_DEPTH = 2;
-const READ_DIR_PER_DIR = 12;
 
 // electron is main-process-only; require lazily so node/vitest can load this module.
 let _app = null;
@@ -61,34 +49,6 @@ function ok(data) {
 
 function fail(message) {
   return JSON.stringify({ ok: false, error: message });
-}
-
-function formatRelativeTime(mtimeMs) {
-  const diff = Date.now() - mtimeMs;
-  if (diff < 60_000) return 'just now';
-  if (diff < 3_600_000) return `${Math.round(diff / 60_000)}m ago`;
-  if (diff < 86_400_000) return `${Math.round(diff / 3_600_000)}h ago`;
-  if (diff < 30 * 86_400_000) return `${Math.round(diff / 86_400_000)}d ago`;
-  return `${Math.round(diff / (30 * 86_400_000))}mo ago`;
-}
-
-function formatBytes(n) {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function stripWriteContent(content) {
-  let text = String(content ?? '');
-  text = text
-    .split('\n')
-    .filter((l) => !/^\[[^\[\]\n]*#[0-9A-Fa-f]{4}\]\s*$/.test(l.trim()))
-    .join('\n');
-  text = text
-    .split('\n')
-    .map((l) => l.replace(/^\d{1,6}:/, ''))
-    .join('\n');
-  return text;
 }
 
 // ssh_exec：在已保存的 SSH 主机上一次性执行命令（连接 → exec → 断开，非交互）。
@@ -454,166 +414,34 @@ async function sftpMkdirp(sftp, dirPath) {
   }
 }
 
-/** Glob pattern → RegExp. Covers * ** ? [...] {a,b}; no extglob — complex
- * patterns degrade to literal matching.
- * ponytail: no extglob/brace-nesting support; degrade to literal when unsure. */
-function globToRegExp(glob) {
-  let re = '';
-  let i = 0;
-  while (i < glob.length) {
-    const c = glob[i];
-    if (c === '*') {
-      if (glob[i + 1] === '*') {
-        // '**/' or trailing '**'
-        if (glob[i + 2] === '/') { re += '(?:[^/]*(?:/|$))*'; i += 3; continue; }
-        re += '.*'; i += 2; continue;
-      }
-      re += '[^/]*'; i += 1; continue;
-    }
-    if (c === '?') { re += '[^/]'; i += 1; continue; }
-    if (c === '[') {
-      const close = glob.indexOf(']', i + 1);
-      if (close === -1) { re += '\\['; i += 1; continue; }
-      let body = glob.slice(i + 1, close);
-      if (body.startsWith('!')) body = `^${body.slice(1)}`;
-      re += `[${body}]`; i = close + 1; continue;
-    }
-    if (c === '{') {
-      const close = glob.indexOf('}', i + 1);
-      if (close === -1) { re += '\\{'; i += 1; continue; }
-      const alts = glob.slice(i + 1, close).split(',').map((a) => a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-      re += `(?:${alts.join('|')})`; i = close + 1; continue;
-    }
-    re += c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    i += 1;
-  }
-  try {
-    return new RegExp(`^${re}$`);
-  } catch {
-    // Malformed character class (e.g. [z-a]) — degrade to a literal match
-    // instead of throwing out of the tool call.
-    return new RegExp(`^${String(glob).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
-  }
-}
-
-/** Built-in exclusion set for remote traversal (no remote .gitignore parsing). */
 const SSH_EXCLUDE_DIRS = new Set(['.git', 'node_modules', 'dist', 'build', '__pycache__']);
 
-/** Collect remote files under root (bounded DFS), filtered by matcher. */
-async function sftpCollectFiles(sftp, root, { hidden, matcher, limit, signal }) {
+async function sftpCollectFiles(sftp, root, { hidden = false, matcher, limit, signal }) {
   const results = [];
-  const stack = [root];
-  const visited = new Set();
-  let truncated = false;
-  while (stack.length > 0 && results.length < limit) {
-    if (signal?.aborted) throw new Error('SSH 命令已取消');
-    const dir = stack.pop();
-    if (visited.has(dir)) continue;
-    visited.add(dir);
-    let entries;
-    try {
-      entries = await sftpReaddir(sftp, dir);
-    } catch {
-      continue; // unreadable dir — skip
-    }
-    entries = entries || [];
-    for (let ei = 0; ei < entries.length; ei++) {
-      const ent = entries[ei];
-      if (signal?.aborted) throw new Error('SSH 命令已取消');
-      const name = ent.filename || ent.name;
-      if (!name || name === '.' || name === '..') continue;
+  const stack = [''];
+  while (stack.length && results.length < limit) {
+    signal?.throwIfAborted();
+    const subdir = stack.pop();
+    const entries = await sftpReaddir(sftp, path.posix.join(root, subdir)).catch((error) => {
+      if (!subdir || signal?.aborted) throw error;
+      return [];
+    });
+    entries.sort((a, b) => a.filename.localeCompare(b.filename));
+    for (const entry of entries) {
+      signal?.throwIfAborted();
+      const name = entry.filename;
+      if (!name || name === '.' || name === '..' || name.includes('/')) continue;
       if (!hidden && name.startsWith('.')) continue;
-      const full = dir === '/' ? `/${name}` : `${dir}/${name}`;
-      const isDir = Boolean(ent.longname && ent.longname.startsWith('d'));
-      if (isDir) {
-        if (SSH_EXCLUDE_DIRS.has(name)) continue;
-        stack.push(full);
-        continue;
-      }
-      if (matcher && !matcher.test(full)) continue;
-      let mtime = 0;
-      try {
-        const st = await sftpStat(sftp, full);
-        mtime = (st.mtime || 0) * 1000;
-      } catch { /* vanished */ }
-      results.push({ path: full, mtime });
-      if (results.length >= limit) {
-        truncated = ei < entries.length - 1 || stack.length > 0;
-        break;
+      const relative = path.posix.join(subdir, name);
+      if (entry.attrs?.isDirectory?.() ?? entry.longname?.startsWith('d')) {
+        if (!SSH_EXCLUDE_DIRS.has(name)) stack.push(relative);
+      } else if (matcher(relative)) {
+        results.push({ relative, mtime: entry.attrs?.mtime || 0 });
+        if (results.length >= limit) break;
       }
     }
   }
-  return { files: results, truncated };
-}
-
-const GREP_PATTERN_MAX = 200;
-
-/** Reject patterns that can catastrophically backtrack on the main thread. */
-function compileUserRegex(pattern, flags) {
-  if (pattern.length > GREP_PATTERN_MAX) {
-    return { error: `正则过长（最多 ${GREP_PATTERN_MAX} 字符）` };
-  }
-  if (hasNestedQuantifier(pattern)) {
-    return { error: '正则包含嵌套量词或可重复的分支，可能导致灾难性回溯，请改用更简单的表达式' };
-  }
-  try {
-    return { regex: new RegExp(pattern, flags) };
-  } catch {
-    return { error: `Invalid regex: ${pattern}` };
-  }
-}
-
-function isQuantifierAt(source, i) {
-  const c = source[i];
-  if (c === '*' || c === '+' || c === '?') return true;
-  return c === '{';
-}
-
-function hasNestedQuantifier(source) {
-  const groups = [];
-  let inClass = false;
-  for (let i = 0; i < source.length; i++) {
-    const c = source[i];
-    if (c === '\\') { i += 1; continue; }
-    if (inClass) {
-      if (c === ']') inClass = false;
-      continue;
-    }
-    if (c === '[') { inClass = true; continue; }
-    if (c === '(') {
-      groups.push({ quant: false, alt: false });
-      if (source[i + 1] === '?') {
-        i += 1;
-        const n = source[i + 1];
-        if (n === ':' || n === '=' || n === '!') i += 1;
-        else if (n === '<') {
-          i += 1;
-          if (source[i + 1] === '=' || source[i + 1] === '!') i += 1;
-          else {
-            while (i + 1 < source.length && source[i + 1] !== '>') i += 1;
-            if (source[i + 1] === '>') i += 1;
-          }
-        }
-      }
-      continue;
-    }
-    if (c === '|') {
-      if (groups.length > 0) groups[groups.length - 1].alt = true;
-      continue;
-    }
-    if (c === ')') {
-      const inner = groups.pop();
-      if (!inner) continue;
-      const repeated = isQuantifierAt(source, i + 1);
-      if (repeated && (inner.quant || inner.alt)) return true;
-      if ((repeated || inner.quant) && groups.length > 0) groups[groups.length - 1].quant = true;
-      continue;
-    }
-    if (isQuantifierAt(source, i) && groups.length > 0) {
-      groups[groups.length - 1].quant = true;
-    }
-  }
-  return false;
+  return results;
 }
 
 /** Resolve the target host for an ssh_* tool call; enforces grants. */
@@ -777,393 +605,252 @@ async function askSudoPassword({ deps, hostName, connectParams, attempt = 0, sig
   return password || null;
 }
 
-function sshSnapshotKey(topicId, hostId, absPath) {
-  return `${topicId}:${hostId}:${absPath}`;
+// Pi resolves tool paths using local filesystem conventions. Each invocation
+// binds its operations to one approved POSIX path on the remote server.
+function assertReadableRemoteFile(stat) {
+  if (!stat.isFile()) throw new Error('远程路径不是普通文件');
+  if (stat.size > MAX_READ_BYTES) throw new Error(`远程文件超过 ${MAX_READ_BYTES} 字节`);
 }
 
-async function toolSshRead(args, deps = {}) {
-  const rawPath = String(args?.path ?? '').trim();
-  if (!rawPath) return fail('path required');
+async function writeRemoteFile(sftp, remotePath, content, signal) {
+  const current = await sftpStat(sftp, remotePath).catch((error) => {
+    if (error.code !== 2 && error.code !== 'ENOENT') throw error;
+    return null;
+  });
+  signal?.throwIfAborted();
+  const data = Buffer.from(content, 'utf8');
+  if (current) {
+    if (!current.isFile()) throw new Error('远程路径不是普通文件');
+    // Writing in place preserves the existing inode, permissions and symlinks.
+    await sftpWriteFile(sftp, remotePath, data);
+    return;
+  }
+  const temporary = `${remotePath}.df-tmp-${randomUUID()}`;
+  try {
+    await sftpWriteFile(sftp, temporary, data);
+    signal?.throwIfAborted();
+    await sftpRename(sftp, temporary, remotePath);
+  } catch (error) {
+    await sftpUnlink(sftp, temporary).catch(() => {});
+    throw error;
+  }
+}
+
+async function toolSshFile(name, args, deps) {
+  const inputPath = typeof args?.path === 'string' ? args.path.trim() : '';
+  if (!inputPath) return fail('path required');
+  if (name === 'ssh_write' && typeof args.content !== 'string') return fail('content required');
+  if (name === 'ssh_edit' && (!Array.isArray(args.edits) || !args.edits.length)) return fail('edits required');
+
   const target = resolveHostTarget(args, deps);
   if (target.error) return fail(target.error);
   const { hostId, connectParams, cwd } = target;
-  const sshService = require('./sshService.cjs');
-  const absPath = remoteJoin(cwd, rawPath);
-  const snapKey = (p) => sshSnapshotKey(deps.hostRuntime.topicId, hostId, p);
+  const remotePath = remoteJoin(cwd, inputPath);
+  const fileKey = createHash('sha256').update(JSON.stringify([hostId, path.posix.normalize(remotePath)])).digest('hex');
+  const virtualPath = '/__desktopfairy_sftp__/' + fileKey;
+  const { withSftp } = require('./sshService.cjs');
 
   try {
-    return await sshService.withSftp(connectParams, async (sftp) => {
-      const st = await sftpStat(sftp, absPath).catch(() => null);
-      if (!st) return fail(`Path not found: ${rawPath}`);
-      if (st.isDirectory()) {
-        const tree = await sftpDirectoryTree(sftp, absPath, rawPath, 0);
-        return ok({ file_path: absPath, content: tree.join('\n'), isDirectory: true });
-      }
-      if (st.size > MAX_READ_BYTES) {
-        return fail(`File too large (max ${MAX_READ_BYTES} bytes)`);
+    const sdk = await import('@earendil-works/pi-coding-agent');
+    return await withSftp(connectParams, async (sftp) => {
+      const signal = deps.signal;
+      const run = (tool, params) => tool.execute(deps.toolCallId, { path: virtualPath, ...params }, signal);
+      const stat = () => sftpStat(sftp, remotePath);
+      const access = async () => assertReadableRemoteFile(await stat());
+      const readFile = async () => {
+        const buffer = await sftpReadFile(sftp, remotePath);
+        if (classifyBufferAsBinary(buffer.subarray(0, 4096))) throw new Error('远程文件是二进制文件');
+        return buffer;
+      };
+      const text = (result) => result.content.filter((item) => item.type === 'text').map((item) => item.text).join('\n');
+
+      if (name === 'ssh_read') {
+        const metadata = await stat();
+        if (metadata.isDirectory()) {
+          const entries = new Map((await sftpReaddir(sftp, remotePath))
+            .filter(({ filename }) => filename && filename !== '.' && filename !== '..' && !filename.includes('/'))
+            .map((entry) => [entry.filename, {
+              isDirectory: () => entry.attrs?.isDirectory() ?? entry.longname?.startsWith('d') ?? false,
+            }]));
+          const ls = sdk.createLsTool('/', { operations: {
+            exists: () => true,
+            stat: (file) => file === virtualPath ? metadata : entries.get(path.posix.basename(file)),
+            readdir: () => [...entries.keys()],
+          } });
+          return ok({ file_path: remotePath, isDirectory: true, content: text(await run(ls, { limit: args.limit })) });
+        }
+        const read = sdk.createReadTool('/', { operations: { access, readFile } });
+        const result = await run(read, { offset: args.offset, limit: args.limit });
+        const content = result.details?.truncation?.firstLineExceedsLimit
+          ? '该行超过 Pi 读取工具的大小限制，可通过 ssh_exec 分段读取。'
+          : text(result);
+        return ok({ file_path: remotePath, content });
       }
 
-      const split = await splitPathAndSel(rawPath, {
-        isFileAsync: async (p) => {
-          try {
-            const s = await sftpStat(sftp, remoteJoin(cwd, p));
-            return Boolean(s && s.isFile());
-          } catch {
-            return false;
-          }
-        },
+      if (name === 'ssh_write') {
+        const write = sdk.createWriteTool('/', { operations: {
+          mkdir: () => sftpMkdirp(sftp, path.posix.dirname(remotePath)),
+          writeFile: (_file, content) => writeRemoteFile(sftp, remotePath, content, signal),
+        } });
+        const result = await run(write, { content: args.content });
+        return ok({ file_path: remotePath, message: text(result).replaceAll(virtualPath, remotePath) });
+      }
+
+      const edit = sdk.createEditTool('/', { operations: {
+        access, readFile,
+        writeFile: (_file, content) => sftpWriteFile(sftp, remotePath, Buffer.from(content, 'utf8')),
+      } });
+      const result = await run(edit, { edits: args.edits });
+      return ok({
+        file_path: remotePath,
+        message: text(result).replaceAll(virtualPath, remotePath),
+        ...(result.details?.diff ? { diff: result.details.diff } : {}),
       });
-      const isRaw = split.isRaw === true;
-
-      const buf = await sftpReadFile(sftp, absPath);
-      if (!isRaw && classifyBufferAsBinary(buf.subarray(0, 4096))) {
-        return ok({ file_path: absPath, content: `[Cannot read binary file: ${rawPath}]` });
-      }
-      const content = buf.toString('utf8');
-      const normalized = content.replace(/\r\n/g, '\n');
-      let lines;
-      let trailingNewline = false;
-      if (normalized === '') {
-        lines = [];
-      } else if (normalized.endsWith('\n')) {
-        lines = normalized.slice(0, -1).split('\n');
-        trailingNewline = true;
-      } else {
-        lines = normalized.split('\n');
-      }
-      const total = lines.length;
-
-      let ranges;
-      if (split.ranges.length === 0) {
-        if (total === 0) return ok({ file_path: absPath, content: '(empty file)' });
-        ranges = [{ start: 1, end: Math.min(DEFAULT_READ_LIMIT, total) }];
-      } else {
-        const resolved = split.ranges.map((r) => ({
-          start: r.start,
-          end: r.end === Infinity ? Math.min(r.start + DEFAULT_READ_LIMIT - 1, Math.max(total, r.start)) : r.end,
-        }));
-        ranges = mergeRanges(resolved);
-        if (ranges.length === 0 || ranges[0].start > total) {
-          return ok({ file_path: absPath, content: `Use :1 ... to read lines; file has ${total} lines` });
-        }
-        if (ranges.length === 1 && !isRaw) {
-          const r = ranges[0];
-          ranges = [{ start: Math.max(1, r.start - 1), end: Math.min(total, r.end + 3) }];
-        }
-      }
-      const displayRanges = ranges
-        .map((r) => ({ start: Math.max(1, r.start), end: Math.min(r.end, total) }))
-        .filter((r) => r.start <= r.end);
-      if (displayRanges.length === 0) {
-        return ok({ file_path: absPath, content: `Use :1 ... to read lines; file has ${total} lines` });
-      }
-
-      let tag = null;
-      if (!isRaw) {
-        const seenRanges = displayRanges.map((r) => [r.start, Math.min(r.end, total)]);
-        tag = snapshots.recordSnapshot(
-          snapKey(absPath),
-          trailingNewline ? lines.join('\n') + '\n' : lines.join('\n'),
-          seenRanges,
-        );
-      }
-      const text = formatHashlineRead(absPath, tag, lines, displayRanges, { isRaw });
-      return ok({ file_path: absPath, content: text });
-    }, { signal: deps.signal });
-  } catch (e) {
-    return fail(String(e?.message || e));
+    }, { signal: deps.signal, ...(name === 'ssh_edit' ? { timeoutMs: 60_000 } : {}) });
+  } catch (error) {
+    return fail(String(error?.message || error).replaceAll(virtualPath, remotePath));
   }
-}
-
-/** Remote directory tree (2-level, mirrors readDirectoryTree rendering). */
-async function sftpDirectoryTree(sftp, dirPath, relPath, depth) {
-  const out = [];
-  let entries;
-  try {
-    entries = await sftpReaddir(sftp, dirPath);
-  } catch {
-    return out;
-  }
-  const decorated = [];
-  for (const e of entries || []) {
-    const name = e.filename || e.name;
-    if (!name || name === '.' || name === '..') continue;
-    let mtime = 0;
-    let size = 0;
-    try {
-      const st = await sftpStat(sftp, dirPath === '/' ? `/${name}` : `${dirPath}/${name}`);
-      mtime = (st.mtime || 0) * 1000;
-      size = st.size || 0;
-    } catch { /* vanished */ }
-    decorated.push({ name, isDir: Boolean(e.longname && e.longname.startsWith('d')), mtime, size });
-  }
-  decorated.sort((a, b) => (a.isDir === b.isDir ? b.mtime - a.mtime : a.isDir ? 1 : -1));
-  const shown = decorated.slice(0, READ_DIR_PER_DIR);
-  const label = relPath === '' ? '.' : relPath;
-  if (depth === 0) {
-    out.push(`${label}/ (${decorated.length} entries)`);
-  } else {
-    out.push(label.endsWith('/') ? label : label + '/');
-  }
-  for (const e of shown) {
-    if (e.isDir) {
-      if (depth + 1 < READ_DIR_DEPTH) {
-        out.push('');
-        out.push(...(await sftpDirectoryTree(sftp, `${dirPath === '/' ? '' : dirPath}/${e.name}`, `${relPath}/${e.name}/`, depth + 1)));
-      } else {
-        out.push(`${e.name}/`);
-      }
-    } else {
-      const size = e.size > 0 ? ` (${formatBytes(e.size)}, ${formatRelativeTime(e.mtime)})` : '';
-      out.push(`${e.name}${size}`);
-    }
-  }
-  if (decorated.length > shown.length) {
-    out.push(`… ${decorated.length - shown.length} more entries not shown`);
-  }
-  return out;
 }
 
 async function toolSshGlob(args, deps = {}) {
-  const rawPath = String(args?.path ?? '').trim() || '.';
-  const hidden = args?.hidden === true;
-  let limit = GLOB_DEFAULT_LIMIT;
-  if (args?.limit != null) {
-    const n = Number(args.limit);
-    if (Number.isFinite(n) && n > 0) limit = Math.min(Math.max(Math.floor(n), 1), GLOB_MAX_LIMIT);
-  }
   const target = resolveHostTarget(args, deps);
   if (target.error) return fail(target.error);
-  const { hostId, connectParams, cwd } = target;
-  const sshService = require('./sshService.cjs');
-  const { basePath, glob, hasGlob } = parseFindPattern(rawPath);
+  const { connectParams, cwd } = target;
+  const rawPath = String(args?.path ?? '').trim() || '.';
+  const hidden = args?.hidden === true;
+  const limit = Math.max(1, Math.min(Math.floor(Number(args?.limit) || GLOB_DEFAULT_LIMIT), GLOB_MAX_LIMIT));
+  const suppliedPattern = typeof args?.pattern === 'string' ? args.pattern.trim() : '';
+  const { basePath, glob } = suppliedPattern ? { basePath: rawPath, glob: suppliedPattern } : parseFindPattern(rawPath);
   const root = remoteJoin(cwd, basePath || '.');
-  const matcher = hasGlob ? globToRegExp(glob) : null;
+  const { withSftp } = require('./sshService.cjs');
 
   try {
-    return await sshService.withSftp(connectParams, async (sftp) => {
-      const st = await sftpStat(sftp, root).catch(() => null);
-      if (!st) return fail(`Path not found: ${rawPath}`);
-      if (st.isFile()) {
-        return ok({ output: root, matches: [root], fileCount: 1, truncated: false });
-      }
-      const collected = await sftpCollectFiles(sftp, root, { hidden, matcher, limit, signal: deps.signal });
-      const files = collected.files;
-      files.sort((a, b) => b.mtime - a.mtime);
-      const limited = files.slice(0, limit);
-      if (limited.length === 0) {
-        return ok({ output: 'No files found matching pattern', matches: [], fileCount: 0, truncated: false });
-      }
+    const sdk = await import('@earendil-works/pi-coding-agent');
+    return await withSftp(connectParams, async (sftp) => {
+      const st = await sftpStat(sftp, root);
+      const base = st.isFile() ? path.posix.dirname(root) : root;
+      let files = [];
+      const find = sdk.createFindTool('/', { operations: {
+        exists: () => true,
+        glob: async (pattern, _directory, options) => {
+          const matcher = picomatch(pattern, { dot: hidden, nonegate: true });
+          files = st.isFile()
+            ? [{ relative: path.posix.basename(root), mtime: st.mtime || 0 }].filter((file) => !glob || matcher(file.relative))
+            : await sftpCollectFiles(sftp, root, { hidden, matcher, limit: options.limit, signal: deps.signal });
+          files.sort((a, b) => b.mtime - a.mtime);
+          return files.map((file) => file.relative);
+        },
+      } });
+      const result = await find.execute(deps.toolCallId, { pattern: glob || '**/*', limit }, deps.signal);
+      const matches = files.slice(0, limit).map(({ relative }) => path.posix.join(base, relative));
       return ok({
-        output: formatGroupedPaths(limited.map((f) => f.path)),
-        matches: limited.map((f) => f.path),
-        fileCount: limited.length,
-        truncated: collected.truncated,
+        basePath: base, output: result.content[0].text, matches, fileCount: matches.length,
+        truncated: Boolean(result.details?.resultLimitReached || result.details?.truncation?.truncated),
       });
     }, { signal: deps.signal });
-  } catch (e) {
-    return fail(String(e?.message || e));
+  } catch (error) {
+    return fail(error.message);
   }
+}
+
+const SSH_GREP_MAX_FILE_BYTES = 4 * 1024 * 1024;
+const SSH_GREP_MAX_CANDIDATES = 500;
+
+async function cacheGrepFile(sftp, remotePath, file, signal) {
+  const chunks = [];
+  let size = 0;
+  // Bound the stream itself in case the file grows between stat and open.
+  for await (const chunk of sftp.createReadStream(remotePath, { end: SSH_GREP_MAX_FILE_BYTES })) {
+    signal.throwIfAborted();
+    size += chunk.length;
+    if (size > SSH_GREP_MAX_FILE_BYTES) return false;
+    chunks.push(chunk);
+  }
+  const content = Buffer.concat(chunks);
+  if (classifyBufferAsBinary(content.subarray(0, 4096))) return false;
+  signal.throwIfAborted();
+  await fs.promises.writeFile(file, content, { mode: 0o600 });
+  return true;
+}
+
+async function stageGrepPage(sftp, root, glob, skip, directory, signal) {
+  const stat = await sftpStat(sftp, root);
+  const singleFile = stat.isFile();
+  const matcher = glob ? picomatch(glob, { nonegate: true }) : () => true;
+  const files = singleFile ? [{ relative: path.posix.basename(root) }]
+    : await sftpCollectFiles(sftp, root, { matcher, limit: SSH_GREP_MAX_CANDIDATES, signal });
+  const start = singleFile ? 0 : skip * GREP_FILE_PAGE;
+  const page = files.slice(start, start + GREP_FILE_PAGE);
+  const names = new Map();
+
+  for (const [index, file] of page.entries()) {
+    signal.throwIfAborted();
+    const remotePath = singleFile ? root : path.posix.join(root, file.relative);
+    const slot = 'remote-' + index;
+    try {
+      const info = singleFile ? stat : await sftpStat(sftp, remotePath);
+      if (!info.isFile() || info.size > SSH_GREP_MAX_FILE_BYTES) continue;
+      if (await cacheGrepFile(sftp, remotePath, path.join(directory, slot), signal)) names.set(slot, remotePath);
+    } catch (error) {
+      signal.throwIfAborted();
+      if (singleFile) throw error;
+    }
+  }
+
+  return {
+    names, fileCount: page.length,
+    nextPageSkip: start + page.length < files.length && page.length > 0 ? skip + 1 : undefined,
+    pastEnd: !singleFile && skip > 0 && page.length === 0 && files.length > 0,
+  };
 }
 
 async function toolSshGrep(args, deps = {}) {
-  const pattern = String(args?.pattern ?? '');
+  const pattern = typeof args?.pattern === 'string' ? args.pattern : '';
   if (!pattern.trim()) return fail('Pattern must not be empty');
-  const skip = Math.max(0, Math.floor(Number(args?.skip ?? 0) || 0));
-  const caseSensitive = args?.case !== false;
-  const rawPath = String(args?.path ?? '').trim() || '.';
   const target = resolveHostTarget(args, deps);
   if (target.error) return fail(target.error);
-  const { hostId, connectParams, cwd } = target;
-  const sshService = require('./sshService.cjs');
-  const { basePath, glob, hasGlob } = parseFindPattern(rawPath);
+  const { connectParams, cwd } = target;
+  const skip = Math.max(0, Math.floor(Number(args?.skip) || 0));
+  const limit = Math.max(1, Math.min(Math.floor(Number(args?.limit) || GREP_TOTAL_CAP), GREP_TOTAL_CAP));
+  const { basePath, glob } = parseFindPattern(args?.path || '.');
   const root = remoteJoin(cwd, basePath || '.');
-  const globMatcher = hasGlob ? globToRegExp(glob) : null;
-
-  const compiled = compileUserRegex(pattern, caseSensitive ? '' : 'i');
-  if (compiled.error) return fail(compiled.error);
-  const regex = compiled.regex;
-
-  try {
-    return await sshService.withSftp(connectParams, async (sftp) => {
-      const st = await sftpStat(sftp, root).catch(() => null);
-      if (!st) return fail(`Path not found: ${rawPath}`);
-
-      let files;
-      if (st.isFile()) {
-        files = [{ path: root, mtime: 0 }];
-      } else {
-        files = (await sftpCollectFiles(sftp, root, {
-          hidden: false,
-          matcher: globMatcher,
-          limit: 500,
-          signal: deps.signal,
-        })).files;
-      }
-
-      const snapKey = (p) => sshSnapshotKey(deps.hostRuntime.topicId, hostId, p);
-      const perFileCap = st.isFile() ? GREP_PER_FILE_SINGLE : GREP_PER_FILE_MULTI;
-      const rendered = [];
-      let totalMatchCount = 0;
-      const filePageStart = st.isFile() ? 0 : skip * GREP_FILE_PAGE;
-      const pageFiles = st.isFile() ? files : files.slice(filePageStart, filePageStart + GREP_FILE_PAGE);
-
-      for (const f of pageFiles) {
-        if (deps.signal?.aborted) throw new Error('SSH 命令已取消');
-        let buf;
-        try {
-          const fst = await sftpStat(sftp, f.path);
-          if (fst.size > 4 * 1024 * 1024) continue; // max-filesize 4M
-          buf = await sftpReadFile(sftp, f.path);
-        } catch {
-          continue;
-        }
-        if (classifyBufferAsBinary(buf.subarray(0, 4096))) continue;
-        const content = buf.toString('utf8').replace(/\r\n/g, '\n');
-        const lines = content === '' ? [] : content.replace(/\n$/, '').split('\n');
-        const lineMap = new Map();
-        const noteLine = (lineNo, text, isMatch) => {
-          const prev = lineMap.get(lineNo);
-          if (prev && (prev.isMatch || !isMatch)) return;
-          lineMap.set(lineNo, { line: lineNo, text, isMatch });
-        };
-        let matchCount = 0;
-        for (let ln = 0; ln < lines.length && matchCount < perFileCap; ln++) {
-          const line = lines[ln];
-          if (line.length > GREP_MAX_COLUMN) continue;
-          if (regex.test(line)) {
-            noteLine(ln + 1, line, true);
-            matchCount++;
-            // context lines (deduped; a real match always wins over context)
-            for (let c = Math.max(0, ln - GREP_CONTEXT_BEFORE); c < ln; c++) {
-              noteLine(c + 1, lines[c], false);
-            }
-            for (let c = ln + 1; c <= Math.min(lines.length - 1, ln + GREP_CONTEXT_AFTER); c++) {
-              noteLine(c + 1, lines[c], false);
-            }
-          }
-        }
-        if (matchCount === 0) continue;
-        totalMatchCount += matchCount;
-        const entries2 = [...lineMap.values()].sort((a, b) => a.line - b.line);
-        let tag = null;
-        if (Buffer.byteLength(content, 'utf8') <= snapshots.SNAPSHOT_MAX_BYTES) {
-          const seenRanges = entries2.map((e) => [e.line, Math.min(e.line, lines.length)]);
-          tag = snapshots.recordSnapshot(snapKey(f.path), content, seenRanges);
-        }
-        rendered.push({ relPath: f.path, tag, entries: entries2 });
-        if (totalMatchCount >= GREP_TOTAL_CAP) break;
-      }
-
-      const moreFiles = !st.isFile() && filePageStart + GREP_FILE_PAGE < files.length;
-      const nextPageSkip = moreFiles ? skip + 1 : undefined;
-      const totalCapHit = totalMatchCount >= GREP_TOTAL_CAP;
-      const pastEnd = !st.isFile() && skip > 0 && pageFiles.length === 0 && files.length > 0;
-      const output = pastEnd
-        ? `No more results (skip=${skip} is past the last file page; use skip=${skip - 1} to go back)`
-        : formatAnchoredGrep(rendered, { truncated: totalCapHit, nextPageSkip });
-      return ok({ output, matchCount: totalMatchCount, fileCount: pageFiles.length });
-    }, { signal: deps.signal, timeoutMs: 60_000 });
-  } catch (e) {
-    return fail(String(e?.message || e));
-  }
-}
-
-async function toolSshWrite(args, deps = {}) {
-  const rawPath = String(args?.path ?? '').trim();
-  if (!rawPath) return fail('path required');
-  if (args?.content === undefined || args?.content === null) return fail('content required');
-  const target = resolveHostTarget(args, deps);
-  if (target.error) return fail(target.error);
-  const { hostId, connectParams, cwd } = target;
-  const sshService = require('./sshService.cjs');
-  const absPath = remoteJoin(cwd, rawPath);
-  const content = stripWriteContent(args.content);
-  const snapKey = (p) => sshSnapshotKey(deps.hostRuntime.topicId, hostId, p);
+  const { withSftp } = require('./sshService.cjs');
+  const timeout = AbortSignal.timeout(60_000);
+  const signal = deps.signal ? AbortSignal.any([deps.signal, timeout]) : timeout;
+  let directory;
+  let staging;
 
   try {
-    return await sshService.withSftp(connectParams, async (sftp) => {
-      let isOverwrite = false;
-      try {
-        const st = await sftpStat(sftp, absPath);
-        isOverwrite = Boolean(st && st.isFile());
-      } catch { /* new file */ }
-      // parent dirs
-      const parent = absPath.slice(0, absPath.lastIndexOf('/')) || '/';
-      await sftpMkdirp(sftp, parent);
-      if (isOverwrite) {
-        // In-place write keeps mode/owner and follows symlinks (rename would
-        // replace the inode and break both).
-        await sftpWriteFile(sftp, absPath, Buffer.from(content, 'utf8'));
-      } else {
-        // New file: tmp + rename so a failed upload never leaves a partial file.
-        const tmpPath = `${absPath}.df-tmp-${Math.random().toString(36).slice(2, 10)}`;
-        await sftpWriteFile(sftp, tmpPath, Buffer.from(content, 'utf8'));
-        try {
-          await sftpRename(sftp, tmpPath, absPath);
-        } catch (e) {
-          await sftpUnlink(sftp, tmpPath).catch(() => {});
-          throw e;
-        }
-      }
+    directory = await fs.promises.mkdtemp(path.join(tmpdir(), 'desktopfairy-ssh-grep-'));
+    const page = await withSftp(connectParams, (sftp) => {
+      staging = stageGrepPage(sftp, root, glob, skip, directory, signal);
+      return staging;
+    }, { signal, timeoutMs: 60_000 });
+    signal.throwIfAborted();
 
-      const normalized = content.replace(/\r\n/g, '\n');
-      const lines = normalized === '' ? [] : normalized.replace(/\n$/, '').split('\n');
-      const total = lines.length;
-      const tag = snapshots.recordSnapshot(snapKey(absPath), content, total > 0 ? [[1, total]] : []);
-      const header = tag ? `[${absPath}#${tag}]\n` : '';
-      const action = isOverwrite ? 'Updated' : 'Created';
-      return ok({
-        file_path: absPath,
-        message: `${action} file.\n\n${header}Successfully wrote ${content.length} bytes to ${absPath}`,
+    let output = 'No matches found';
+    let matchCount = 0;
+    if (page.names.size) {
+      const sdk = await import('@earendil-works/pi-coding-agent');
+      const grep = sdk.createGrepTool(directory);
+      const result = await grep.execute(deps.toolCallId, {
+        path: '.', pattern, ignoreCase: args.case === false, literal: args.literal === true, context: GREP_CONTEXT_LINES, limit,
+      }, signal);
+      output = result.content[0].text.replace(/^(remote-\d+)([:-])(\d+)\2/gm, (line, slot, marker, number) => {
+        const remotePath = page.names.get(slot);
+        if (!remotePath) return line;
+        if (marker === ':') matchCount++;
+        return remotePath + marker + number + marker;
       });
-    }, { signal: deps.signal });
-  } catch (e) {
-    return fail(String(e?.message || e));
-  }
-}
-
-async function toolSshEdit(args, deps = {}) {
-  const input = String(args?.input ?? '');
-  if (!input.trim()) return fail('input required');
-  const target = resolveHostTarget(args, deps);
-  if (target.error) return fail(target.error);
-  const { hostId, connectParams, cwd } = target;
-  const sshService = require('./sshService.cjs');
-  const snapKey = (p) => sshSnapshotKey(deps.hostRuntime.topicId, hostId, p);
-
-  try {
-    return await sshService.withSftp(connectParams, async (sftp) => {
-      const reports = await applyHashlinePatchAsync(input, {
-        resolvePath: (p) => remoteJoin(cwd, p),
-        snapshotKey: snapKey,
-        readFile: (p) => sftpReadFile(sftp, p).then((b) => b.toString('utf8')),
-        // In place: the file must exist (plan-first read), and replacing the
-        // inode would drop mode/owner and break symlinks.
-        writeFile: (p, c) => sftpWriteFile(sftp, p, Buffer.from(c, 'utf8')),
-        unlink: (p) => sftpUnlink(sftp, p),
-        rename: (from, to) => sftpRename(sftp, from, to),
-        mkdir: (p) => sftpMkdirp(sftp, p),
-      });
-      const parts = [];
-      for (const r of reports) {
-        if (r.rem) {
-          parts.push(`Removed ${r.absPath}`);
-          continue;
-        }
-        const header = r.tag ? `[${r.finalPath}#${r.tag}]` : `[${r.finalPath}]`;
-        const lines = [header, `Applied ${r.opCount} op(s): ${(r.opSummary || []).join(', ')}`];
-        if (r.mv) lines.push(`Moved to ${r.finalPath}`);
-        if (r.warnings && r.warnings.length > 0) {
-          lines.push('Warnings:');
-          for (const w of r.warnings) lines.push(`- ${w}`);
-        }
-        parts.push(lines.join('\n'));
-      }
-      return ok({ message: parts.join('\n\n'), results: reports });
-    }, { signal: deps.signal, timeoutMs: 60_000 });
-  } catch (e) {
-    return fail(String(e?.message || e));
+    }
+    if (page.pastEnd) output = 'No more results (skip=' + skip + ' is past the last file page)';
+    if (page.nextPageSkip !== undefined) output += '\n\nUse skip=' + page.nextPageSkip + ' for the next page';
+    return ok({ output, matchCount, fileCount: page.fileCount });
+  } catch (error) {
+    return fail(timeout.aborted && !deps.signal?.aborted ? 'SSH 内容搜索超时' : error.message);
+  } finally {
+    await staging?.catch(() => {});
+    if (directory) await fs.promises.rm(directory, { recursive: true, force: true });
   }
 }
 
@@ -1214,7 +901,6 @@ async function toolSshExec(args, deps = {}) {
     args?.timeout === undefined
       ? 30
       : Math.min(Math.max(Math.round(Number(args.timeout) || 30), 5), 600);
-  const timeoutMs = timeoutSec * 1000;
 
   let settings = null;
   try {
@@ -1296,26 +982,35 @@ async function toolSshExec(args, deps = {}) {
   }
 
   try {
-    const { stdout, stderr, exitCode, truncated } = await sshService.execOnSavedHost(
-      target.connectParams,
-      fullCommand,
-      timeoutMs,
-      deps.signal,
-      {
-        sudo: args?.sudo === true,
-        sudoCache: { topicId: deps.topicId, hostId: target.hostId },
-        onPasswordPrompt: async (signal, attempt) => {
-          const password = await askSudoPassword({ deps, hostName: target.hostName, connectParams: target.connectParams, attempt, signal });
-          if (hostOperation) deps.hostRuntime.assertOperation(hostOperation);
-          return password;
-        },
+    const sdk = await import('@earendil-works/pi-coding-agent');
+    const remoteBash = sdk.createBashTool('/', { operations: {
+      async exec(commandToRun, _cwd, { onData, signal, timeout }) {
+        const { stdout, stderr, exitCode, truncated } = await sshService.execOnSavedHost(
+          target.connectParams,
+          commandToRun,
+          timeout * 1000,
+          signal,
+          {
+            sudo: args.sudo === true,
+            sudoCache: { topicId: deps.topicId, hostId: target.hostId },
+            onPasswordPrompt: async (passwordSignal, attempt) => {
+              const password = await askSudoPassword({ deps, hostName: target.hostName, connectParams: target.connectParams, attempt, signal: passwordSignal });
+              if (hostOperation) deps.hostRuntime.assertOperation(hostOperation);
+              return password;
+            },
+          },
+        );
+        const output = String(stdout || '') + (stderr ? '\n' + stderr : '') + (truncated ? '\n…[远程输出超限被截断]' : '');
+        if (output) onData(Buffer.from(output));
+        return { exitCode };
       },
-    );
+    } });
+    const result = await remoteBash.execute(deps.toolCallId, { command: fullCommand, timeout: timeoutSec }, deps.signal);
     return ok({
       host: target.hostName,
       command,
-      output: truncateTerminalOutput(String(stdout || '') + (stderr ? '\n' + stderr : '') + (truncated ? '\n…[远程输出超限被截断]' : '')),
-      exitCode,
+      output: result.structuredContent?.output || '',
+      exitCode: result.structuredContent?.exit_code,
     });
   } catch (e) {
     return fail(String(e?.message || e));
@@ -1329,15 +1024,13 @@ function executeSshBuiltinTool(toolName, args, deps) {
     case 'ssh_hosts':
       return toolSshHosts(args, deps);
     case 'ssh_read':
-      return toolSshRead(args, deps);
+    case 'ssh_write':
+    case 'ssh_edit':
+      return toolSshFile(toolName, args, deps);
     case 'ssh_glob':
       return toolSshGlob(args, deps);
     case 'ssh_grep':
       return toolSshGrep(args, deps);
-    case 'ssh_write':
-      return toolSshWrite(args, deps);
-    case 'ssh_edit':
-      return toolSshEdit(args, deps);
     case 'ssh_cwd':
       return toolSshCwd(args, deps);
     default:
@@ -1345,4 +1038,4 @@ function executeSshBuiltinTool(toolName, args, deps) {
   }
 }
 
-module.exports = { executeSshBuiltinTool, compileUserRegex };
+module.exports = { executeSshBuiltinTool };

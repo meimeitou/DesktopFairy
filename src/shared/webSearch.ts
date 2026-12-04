@@ -1,10 +1,8 @@
 export type WebSearchProviderId =
   | "duckduckgo"
   | "tavily"
-  | "serpapi"
   | "brave"
-  | "searxng"
-  | "zhipu";
+  | "searxng";
 
 export interface WebSearchProviderMeta {
   id: WebSearchProviderId;
@@ -24,12 +22,8 @@ export interface WebSearchConfig {
   duckduckgoApiUrl?: string;
   tavilyApiKey?: string;
   tavilyApiUrl?: string;
-  serpapiApiKey?: string;
-  serpapiApiUrl?: string;
   braveApiKey?: string;
   braveApiUrl?: string;
-  zhipuApiKey?: string;
-  zhipuApiUrl?: string;
   searxngUrl?: string;
 }
 
@@ -53,17 +47,6 @@ export const WEB_SEARCH_PROVIDERS: WebSearchProviderMeta[] = [
     defaultApiUrl: "https://api.tavily.com",
     apiUrlLabel: "API 地址",
     apiUrlPlaceholder: "https://api.tavily.com",
-  },
-  {
-    id: "serpapi",
-    label: "SerpAPI",
-    description: "Google 结果聚合，需 API Key。",
-    requiresApiKey: true,
-    apiKeyLabel: "SerpAPI API Key",
-    apiKeyPlaceholder: "SerpAPI Key",
-    defaultApiUrl: "https://serpapi.com",
-    apiUrlLabel: "API 地址",
-    apiUrlPlaceholder: "https://serpapi.com",
   },
   {
     id: "brave",
@@ -90,17 +73,6 @@ export const WEB_SEARCH_PROVIDERS: WebSearchProviderMeta[] = [
       default: "https://searx.be",
     },
   },
-  {
-    id: "zhipu",
-    label: "智谱 AI",
-    description: "智谱 Web Search API（glm-4-web 联网搜索），需 API Key。",
-    requiresApiKey: true,
-    apiKeyLabel: "智谱 API Key",
-    apiKeyPlaceholder: "Zhipu API Key",
-    defaultApiUrl: "https://open.bigmodel.cn",
-    apiUrlLabel: "API 地址",
-    apiUrlPlaceholder: "https://open.bigmodel.cn",
-  },
 ];
 
 export const DEFAULT_WEB_SEARCH_CONFIG: WebSearchConfig = {
@@ -108,12 +80,8 @@ export const DEFAULT_WEB_SEARCH_CONFIG: WebSearchConfig = {
   duckduckgoApiUrl: "https://api.duckduckgo.com",
   tavilyApiKey: "",
   tavilyApiUrl: "https://api.tavily.com",
-  serpapiApiKey: "",
-  serpapiApiUrl: "https://serpapi.com",
   braveApiKey: "",
   braveApiUrl: "https://api.search.brave.com",
-  zhipuApiKey: "",
-  zhipuApiUrl: "https://open.bigmodel.cn",
   searxngUrl: "https://searx.be",
 };
 
@@ -148,24 +116,12 @@ export function normalizeWebSearchConfig(value: unknown): WebSearchConfig {
     typeof raw.tavilyApiUrl === "string" && raw.tavilyApiUrl.trim()
       ? raw.tavilyApiUrl.trim()
       : DEFAULT_WEB_SEARCH_CONFIG.tavilyApiUrl;
-  const serpapiApiKey =
-    typeof raw.serpapiApiKey === "string" ? raw.serpapiApiKey : "";
-  const serpapiApiUrl =
-    typeof raw.serpapiApiUrl === "string" && raw.serpapiApiUrl.trim()
-      ? raw.serpapiApiUrl.trim()
-      : DEFAULT_WEB_SEARCH_CONFIG.serpapiApiUrl;
   const braveApiKey =
     typeof raw.braveApiKey === "string" ? raw.braveApiKey : "";
   const braveApiUrl =
     typeof raw.braveApiUrl === "string" && raw.braveApiUrl.trim()
       ? raw.braveApiUrl.trim()
       : DEFAULT_WEB_SEARCH_CONFIG.braveApiUrl;
-  const zhipuApiKey =
-    typeof raw.zhipuApiKey === "string" ? raw.zhipuApiKey : "";
-  const zhipuApiUrl =
-    typeof raw.zhipuApiUrl === "string" && raw.zhipuApiUrl.trim()
-      ? raw.zhipuApiUrl.trim()
-      : DEFAULT_WEB_SEARCH_CONFIG.zhipuApiUrl;
   const searxngUrl =
     typeof raw.searxngUrl === "string" && raw.searxngUrl.trim()
       ? raw.searxngUrl.trim()
@@ -175,12 +131,8 @@ export function normalizeWebSearchConfig(value: unknown): WebSearchConfig {
     duckduckgoApiUrl,
     tavilyApiKey,
     tavilyApiUrl,
-    serpapiApiKey,
-    serpapiApiUrl,
     braveApiKey,
     braveApiUrl,
-    zhipuApiKey,
-    zhipuApiUrl,
     searxngUrl,
   };
 }

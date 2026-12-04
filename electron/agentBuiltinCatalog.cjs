@@ -60,7 +60,9 @@ function getEnabledOpenAiToolDefinitions(agentConfig, context = 'local') {
   if (!policy) throw new Error('未知运行环境: ' + context);
   if (agentConfig?.toolOverrides) {
     for (const id of policy.defaultDisabled) disabled.add(id);
-    for (const [id, enabled] of Object.entries(agentConfig.toolOverrides)) {
+    for (const [key, enabled] of Object.entries(agentConfig.toolOverrides)) {
+      const id = mapLegacyToolId(key);
+      if (key !== id && Object.hasOwn(agentConfig.toolOverrides, id)) continue;
       if (enabled === true) disabled.delete(id);
       if (enabled === false) disabled.add(id);
     }

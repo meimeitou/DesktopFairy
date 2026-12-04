@@ -27,7 +27,7 @@
 | Live2D 拟人化反应 | ✓ | 聊天生命周期驱动表情；可开关 `live2dReactive` |
 | 系统托盘 | ✓ | 显示/隐藏模型、打开设置、退出 |
 | 区域截图 | ✓ | macOS `screencapture -i`，托盘 / 聊天输入栏触发 |
-| 网络搜索 | ✓ | DuckDuckGo / Tavily / SerpAPI / Brave / SearXNG / Zhipu |
+| 网络搜索 | ✓ | DuckDuckGo / Tavily / Brave / SearXNG |
 | TTS | ✗ | 仅有设置开关，未接入播放 |
 | ASR | ✗ | 未实现 |
 
@@ -174,22 +174,21 @@ SDK 源码：`src/live2d/framework/`（别名 `@framework`），业务代码在 
 - **迁移**（`settings.ts migrateLegacyAgentSettings`）：旧 `settings.agent` → 两内置 agent；soul/provider/model/disabledToolIds/mcp/skills/maxTurns/envVars/reasoningEffort/chatMode 继承到个人助手，user/provider/model/terminalDisabledToolIds 到终端助手；`finalizeSettings` 恒定式保证内置补齐、id 去重、legacy 字段清除
 - **AgentSettingsModal**（`src/components/agents/`）：弹窗式编辑（无保存按钮，patch 即写 settings），creating 模式首次 patch 时 materialize 新 uuid；基础/工具/技能/MCP/知识库/高级六分节
 
-**后端选择**（`settings.chatBackend`）：
+**智能体运行时**
 
-- `"agent"` — 智能体模式，通过 `ai:stream_open` IPC（AI SDK `ToolLoopAgent` 多轮工具循环）；主进程构建系统提示词、注入工具定义、管理 topic 级流；主进程按 `payload.agentConfig.id` 匹配磁盘 agent（渲染端不可覆盖 id/builtinRole/providerId/modelName）
-- `"providerId::modelName"` — 普通对话模式，通过 `chat:send` IPC，消息原样转发，无系统提示词
+主进程通过 `ai:stream_open` 按 agent ID 获取模型配置，构建提示词并加载工具。Pi Coding Agent 在本地聊天、终端抽屉和主机面板执行模型工具循环。
 
-**智能体运行时**（Cherry Studio 风格，基于 `ai` 包）：
+`electron/ai/piMessages.cjs` 把 renderer 的消息、内嵌图片和历史工具调用直接转换为 Pi 消息。补充消息在入队前校验附件，注入时转换成同一格式。
 
 ```text
-Renderer (ChatPage / TerminalAgentDrawer)
+Renderer (ChatPage / TerminalAgentDrawer / HostChatPanel)
   openAgentStream → ai:stream_open
   attachTopicStream → ai:stream_attach（关窗重连时回放 legacyEvents）
   abortTopicStream  → ai:stream_abort
 
 Main (aiStreamService.cjs)
   AiStreamManager.startStream（后台执行，按 topicId 单飞）
-  → AiService.streamText → ToolLoopAgent
+  → createPiAgentStream → Pi AgentSession
   → chunkBridge → chat:stream:chunk / agent:stream:tool / chat:stream:done
 
 ```
@@ -201,10 +200,14 @@ Main (aiStreamService.cjs)
 
 同 topic 已有流时 `ai:stream_open` 返回 `{ mode: 'blocked' }`。
 
-执行中可发送文本与附件作为补充：主进程 `AgentInputQueue` 按 topic 持久化到 `userData/agent_inputs/`，`AiService` 通过 SDK `prepareStep` 在本轮工具结束后按序注入全部待处理消息，并将其保留在后续上下文。`steerableStream` 只协调自然结束后的 SDK 续跑，工具循环仍由 `ToolLoopAgent` 执行；自动续跑共用原轮数预算和 requestId，仅发送一次最终 done。停止、错误或达到上限后，补充保持待处理，等待用户继续。
+主进程将 topic 元数据、聊天视图、持久化 Pi JSONL、工具结果与待发送队列存放在 `userData/pi-chat/`。Pi 会话提供模型上下文，旧聊天目录在升级后退出读取路径。每个 topic 的补充消息在当前工具回合结束后排入 Pi steering 队列，共用 requestId 与轮数预算。达到上限或请求中断时，尚未交给 Pi 的消息继续等待。
 
 三个 agent 界面均显示可撤回的待处理消息；审批和提问不会因补充而解除等待。`agent:stream:input` 在 step 边界插入正式用户消息，共享 hook 先 flush 旧 chunk，再更新会话。attach 回放前绑定 requestId，避免恢复时漏掉补充或将其路由到其他主机面板。重启后不自动执行；终端抽屉为含补充的标签保存恢复上下文，需先手动重连终端，再继续处理；重建终端时不重放 launchCommand。
 
+
+内嵌浏览器通过 Electron 已绑定的 webview 调用 Puppeteer 的键盘与鼠标设备，覆盖文本输入、按键和悬停。DesktopFairy 管理网页快照、元素校验、对话框、暂停和继续。
+
+**浏览器快照**：Chromium 无障碍树给出已枚举元素的名称和角色。浏览器通过隔离世界的 DOM 引用关联节点，并按已获同源访问权限的文档读取。密码值、跨域框架和封闭 Shadow DOM 仍受现有快照边界约束，操作前重新校验 Chromium 名称及角色。
 
 **内置浏览器弹窗**：`ChatBrowserPane` 先以 `about:blank` 挂接 webview，主进程 `browser:register` 在 agent 控制的标签中完成 CDP 监听后才加载目标 URL，覆盖新标签 onload 弹窗。`BrowserAutomation.observeOperation` 同时观察导航和元素操作；弹窗出现时先返回 `dialog`，原操作保持登记，模型通过 `browser_act { action: 'dialog', accept, promptText? }` 明确回答后再读取页面，不能靠重复点击或按键解除。连续弹窗逐个返回决定，关闭命令失败保留当前决定；断开重连需等待同一 guest 的旧 CDP 清理完成，旧清理不能释放新一代操作锁。
 
@@ -253,18 +256,17 @@ interface LlmProvider {
 
 | 指令 | 说明 |
 |------|------|
-| `/compact` | 主进程使用禁工具的专用摘要请求，提交 checkpoint，并保留近期原文 |
+| `/compact` | 主进程调用 Pi 手动压缩，摘要写入活动会话分支 |
 | `/<skill-id>` | 补全到输入框，用户可追加说明后发送；`handleSend` 解析前缀并注入 skill 调用指令 |
 
 **ChatPage**（`src/pages/ChatPage.tsx`）：
 
-- 普通模式：`chat:send` 流式 SSE，可 `chat:abort`
 - 智能体模式：`IpcChatTransport.openAgentStream`，监听 `chat:stream:*` / `agent:stream:tool`；`attachTopicStream` 重连并回放 `legacyEvents`
 - 中断：`abortTopicStream` + `agent:abort`；删除 topic 时同样 abort
-- **上下文清除**：插入 `type: 'clear'` 标记，`filterAfterContextClear` 过滤历史
-- **AI 压缩上下文**：`/compact` 经 `ai:stream_open` 的 `compact: true` 进入专用摘要流程；自动压缩与手动压缩共用 `electron/ai/contextCompaction.cjs`。成功后通过既有 `chat:stream:chunk` 的 `checkpoint` 字段提交显式上下文边界，原聊天记录仍可查看。
+- **上下文清除**：插入 `type: 'clear'` 标记，将标记 ID 传给主进程，Pi 会话从新的分支根开始。
+- **AI 压缩上下文**：Pi 自动管理活动分支的上下文预算，`/compact` 通过 `compact: true` 调用 `AgentSession.compact()`。
 - **多会话**：侧边栏 `AgentChatSidebar` 上区为 agent 列表（`getChatAgents` 排除终端助手）、下区 `TopicSidebar` 按 `topic.agentId` 过滤；删除 agent 级联删除其 topics
-- **API 上下文预算**：renderer 传递完整 active history，不静默截断；主进程在每个 `prepareStep` 检查预算并按需压缩，聊天页、终端抽屉、主机面板及 maxTurns 续跑共用同一策略。
+- **API 上下文预算**：Pi 按配置的模型窗口保留近期消息并压缩较长的会话。新建分支可用界面历史初始化，持久化后通过 Pi 会话续聊。
 - **附件**：文本嵌入消息 / 图片 multimodal
 
 **压缩策略与恢复**：
@@ -289,15 +291,23 @@ interface LlmProvider {
 
 | 工具 | 类别 | 审批 | 说明 |
 |------|------|------|------|
-| read / glob / grep | 搜索/文件 | 自动 | 只读；契约对齐 pi（oh-my-pi）：read 支持尾部行选择器（`:50`、`:50-100`、`:raw` 等）与 `[path#TAG]` 快照头；grep 带 `*LINE:match` 锚定输出、`skip` 文件页翻页；glob 支持 `;` 多路径与 `limit` |
-| write / edit | 文件 | 确认 | write 返回新 `[path#TAG]` 头并自动剥离粘贴的行号前缀；edit 为 hashline 行锚补丁语言（`PUT/CUT/REM/MV` + 寄存器），一次调用可多 section |
-| bash | Shell | 确认 | 命令执行；timeout 秒语义（默认 300、0 禁用、上限 3600），`cwd` 参数与 `cd X &&` 重写，stdout/stderr 合并、50 KiB 尾窗截断 |
-| WebFetch / WebSearch | 网络 | 确认 | URL 抓取 / 搜索；绑定 MCP Fetch 时隐藏 WebFetch |
-| TodoWrite | 编排 | 自动 | 任务列表 |
+| bash | Shell | 确认 | Pi Shell 工具。timeout 单位为秒，默认 300，0 表示不限时，上限 3600 |
+| Terminal | Shell | 确认 | 在当前终端标签执行。Pi `bash` 处理工具结果，DesktopFairy 将命令发往已绑定的本地或 SSH PTY |
+| read / ls | 文件 | 自动 | Pi 文件和图片读取、目录列表 |
+| write / edit | 文件 | 确认 | Pi 写文件与精确文本替换，应用数据目录禁止写入 |
+| find / grep | 搜索 | 自动 | Pi 文件名和内容搜索 |
+| WebFetch / WebSearch | 网络 | 按会话策略 | Pi Web Core 的页面抓取与搜索；绑定 MCP Fetch 时隐藏 WebFetch |
+| todo | 编排 | 自动 | Pi 官方待办扩展，状态随话题会话保存 |
 | Skills | 上下文 | load 自动；install/remove 确认 | 技能加载与管理 |
 | ssh_exec / ssh_hosts | Shell | 确认 / list 只读 | 在已保存 SSH 主机上执行一次性命令 / 管理已保存主机（凭据只引用 credentialId）；主机对话中缺省 hostId=对话所属主机 |
-| ssh_read / ssh_glob / ssh_grep / ssh_write / ssh_edit / ssh_cwd | 文件（主机对话） | 读取/搜索自动，写入/编辑/切目录确认 | SFTP 远程文件六件套，仅主机助手上下文暴露；相对路径基于对话 cwd；跨主机首次需用户确认（force 审批，full-auto 不可绕过） |
-核心 FS 六件套（read/write/edit/bash/glob/grep）完整移植 pi 契约：小写工具名 + pi 参数 schema + `[path#TAG]` 快照锚点（`electron/agentSnapshotStore.cjs`）+ hashline 补丁引擎（`electron/hashlinePatch.cjs`）。旧的大写工具 id（Read/Write/Edit/MultiEdit/Bash/Glob/Grep）通过 `LEGACY_TOOL_ID_MAP` 映射兼容已保存的工具开关与旧会话回放。
+| ssh_read / ssh_glob / ssh_grep / ssh_write / ssh_edit / ssh_cwd | 文件（主机对话） | 读取/搜索自动，写入/编辑/切目录确认 | SFTP 远程文件六件套；相对路径基于对话 cwd；跨主机首次需用户确认 |
+| browser_tabs / browser_navigate / browser_snapshot / browser_act | 浏览器 | 自动，计划模式仅开放读取 | Chromium CDP 和 Puppeteer 操作 Electron 内嵌标签页；应用维护标签页、快照引用和人工接管 |
+| read_tool_result / search_tool_result | 工具结果 | 自动 | 依据当前话题的结果 ID 补读或用 SQLite FTS5 检索，返回原文字符位置 |
+| AskUserQuestion / UpdateProfile / McpManager | 应用交互与设置 | 按操作 | 聊天询问卡、智能体档案和 DesktopFairy MCP 配置 |
+
+本地文件与 Shell 工具直接采用 Pi SDK 的参数和执行逻辑。DesktopFairy 负责工具开关、审批、停止和写入边界。已保存的 `glob` 开关映射到 `find`。SSH 命令通过 Pi `bash` 调用现有 SSH 传输。远程文件读取、写入、编辑与路径查找通过 Pi SDK 及 SFTP 实现，glob 使用 picomatch 匹配路径。内容搜索分批暂存远程文件，由 Pi 的 ripgrep 在本地搜索并清理临时目录。SSH 操作沿用主机绑定的工作目录与审批。
+
+网页工具在独立 worker 内加载固定版本的 Pi Web Core，应用负责搜索供应商配置、结果卡、引用和长文补读。设置支持 DuckDuckGo、Brave、Tavily 和 SearXNG。Pi 的 `todo` 扩展沿用已保存的 `TodoWrite` 开关。
 
 **工具开关**：每个 agent 单套 `disabledToolIds`（旧的 `terminalDisabledToolIds`/`enableTerminalTool` 已删）；场景强制规则在 `getEnabledAgentBuiltinTools(agent, context)` 上层叠加——local 强制禁 Terminal，terminal 强制禁 bash，设置面板以「场景强制」徽章展示。
 
@@ -309,20 +319,22 @@ interface LlmProvider {
 - 内置技能：`find-skills`（发现并安装技能）、`skill-creator`（创建技能），受保护不可删除
 - `agent:skills:scan` IPC 返回技能列表（id / name / description / folderName / isBuiltin）
 - `agent:skills:import_directory`：系统选目录对话框，校验 `SKILL.md` 后复制到全局技能目录
-- `buildSkillsPrompt` 只将设置中开启的技能（名称与简介）注入系统提示词；完整内容由 `Skills`（action=load）按需加载
+- Pi SDK 按启用列表加载明确的 `SKILL.md` 路径并生成技能目录。本地对话按需使用 Pi 的读取工具，终端和主机对话可用 `Skills`（action=load）读取本地技能。用户为本轮选择的技能在请求开始前校验并注入正文。
 - 未开启的技能不进上下文，只能由用户 `/skill-id` 在当次请求临时启用
-- `Skills` 工具支持 load / list / search（skills.sh 市场）/ install / remove / init / register
+- `Skills` 工具支持 load / list / search / install / remove / init / register。搜索与安装由 Vercel Skills SDK 执行，安装写入 Pi 的全局技能目录。安装与删除继续使用应用的审批规则。
 - 导入、安装、注册不会自动打开设置开关
 
-**MCP 服务器**（`electron/agentMcpClient.cjs` + `mcpServerService.cjs`）：
+**Pi 扩展**
 
-- 设置页配置 MCP 服务器（stdio 类型）
-- 智能体运行时加载已绑定的 MCP 服务器工具定义
-- MCP 工具名格式：`mcp__<serverId>__<toolName>`
+- 设置页通过 Pi 的 `DefaultPackageManager` 安装 npm 和 HTTPS Git 包，也可登记本地文件和目录。扩展安装后处于停用状态，启用后在后续本地聊天会话加载。
+- 用户扩展的工具调用走现有审批。Pi 的 `select`、`confirm` 和 `input` 使用聊天问答卡，可随请求停止。
 
-**网络搜索**（`electron/webSearchProviders.cjs` + `agentBuiltinExecutors.cjs`）：
+**MCP 服务器**（`electron/ai/piMcp.cjs` + `mcpServerService.cjs`）：
 
-支持 DuckDuckGo / Tavily / SerpAPI / Brave / SearXNG / Zhipu，通过 `WebSearch` 工具调用。
+- Pi 内置 MCP 负责当前智能体已绑定服务器的工具发现、调用和结果处理。DesktopFairy 复用设置中保存的 stdio / HTTP / SSE 连接，维护工具开关、日志和审批。
+- 每个话题复用独立的 Pi MCP 会话，聊天请求结束后保留连接。话题删除、服务停用或配置修改会关闭相关连接。
+- 直连工具通过 \`mcp__<server>__<tool>\` 注册。审批期间配置改变或服务器停用时，已提出的操作需要重新发起。
+- 搜索和抓取由 Pi Web Core 提供，搜索提供商为 DuckDuckGo、Tavily、Brave 和 SearXNG。
 
 ### 5.5 划词助手
 
@@ -390,8 +402,7 @@ macOS 自动模式需辅助功能权限（`selection:check_accessibility`）。
 | `window:get_position` / `window:set_position` | 当前窗位置 |
 | `screen:get_cursor_point` | 全局光标（Live2D 跟随） |
 | **聊天** | |
-| `chat:send` | `{ requestId, messages, chatUrl, apiKey, model }` |
-| `chat:abort` | `{ requestId }` |
+| `pi:extensions:pick` / `install` | 选择本地 Pi 扩展或通过 Pi SDK 安装 npm / HTTPS Git 包 |
 | `chat:session:load` / `chat:session:save` | 单会话 JSON 读写 |
 | `chat:topics:list` / `create` / `delete` / `rename` | 多会话管理；create 接收 `{ name, agentId, chatMode, knowledgeBaseIds, hostId? }`（hostId 时创建主机对话，默认主机创建即授权）；list 接收 `{ scope: 'chat' | 'host' }` |
 | `chat:topics:updateMeta` | `{ topicId, chatMode?, knowledgeBaseIds? }` — 会话级元数据更新；`host` 字段（授权/cwd）不可经此修改 |
@@ -442,7 +453,7 @@ macOS 自动模式需辅助功能权限（`selection:check_accessibility`）。
 | `agent:input:updated` / `agent:stream:input` | 待处理队列快照 / step 边界正式注入的用户消息 |
 | `chat:stream:chunk` / `done` / `error` | 流式对话（普通 + 智能体共用） |
 | `agent:stream:tool` | 智能体工具调用进度（审批、running、done/error） |
-| `ai:stream:chunk` / `done` / `error` | AI SDK 原始 chunk（可选订阅；UI 主要听 legacy 事件） |
+| `ai:stream:chunk` / `done` / `error` | 主进程流事件（可选订阅；UI 主要听 legacy 事件） |
 | `chat:prefill` | 预填文本 / 附件（划词、截图） |
 | `chat:navigate` | `chat` \| `settings` |
 | `settings:updated` | 配置变更（全量 settings 广播） |
@@ -459,10 +470,11 @@ electron/
   preload.cjs               # contextBridge 白名单
   aiStreamService.cjs       # ai:stream_* IPC、topic 级 Agent 流
   ai/
-    AiService.cjs           # ToolLoopAgent.streamText 包装
-    providerModel.cjs       # apiConfig → AI SDK model（chat/completions）
+    piAgent.cjs             # Pi AgentSession，流事件与工具审批
+    piSessionHistory.cjs    # 持久会话、重新编辑与清空上下文
+    providerModel.cjs       # Provider 地址规范化
     messages.cjs            # OpenAI 消息 → CoreMessage[]
-    buildToolSet.cjs        # function defs → AI SDK tool()
+    buildToolSet.cjs        # function defs → DesktopFairy 工具执行器
     chunkBridge.cjs         # UIMessageChunk → legacy IPC + tool ledger
     agentStreamShared.cjs   # 共享 buildAgentToolDeps
     topicBroadcast.cjs      # 多窗口广播 + MCP abort 包装
@@ -472,15 +484,11 @@ electron/
   agentService.cjs          # buildAgentSystemPrompt、agent:abort / websearch:test
   agentTools.cjs            # 工具执行路由 + 审批
   agentBuiltinCatalog.cjs   # 内置工具定义、参数 schema、审批模式
-  agentBuiltinExecutors.cjs # 内置工具执行器（read/write/edit/bash/glob/grep/WebSearch/UpdateProfile…）
-  agentBuiltinFsUtils.cjs   # read/grep/glob 路径选择器解析与格式化
-  agentSnapshotStore.cjs    # [path#TAG] 文件快照存储（hashline 编辑锚点）
-  hashlinePatch.cjs         # edit 工具的 hashline 行锚补丁解析与应用
+  agentBuiltinExecutors.cjs # 内置工具执行器（WebSearch/UpdateProfile/Terminal/SSH 等）
+  agentBuiltinFsUtils.cjs   # SSH 文件工具路径选择器解析与格式化
   bashTimeout.cjs           # bash timeout 解析（秒语义：默认 300、0 禁用、clamp 1..3600）
   mcpToolArgs.cjs           # MCP fetch max_length 注入
-  mcpResultFormat.cjs       # MCP 结果截断
   agentSkillService.cjs     # 技能扫描、Skills 工具、skills.sh 市场
-  agentMcpClient.cjs        # MCP 客户端
   agentToolApproval.cjs     # 工具审批流程
   builtinSkills.cjs         # 内置技能安装器
   mcpServerService.cjs      # MCP 服务器配置管理
@@ -572,7 +580,7 @@ public/
 
 `agentEnvironmentPolicy.json` 是 renderer 与 main 共用的工具能力表：本机对话开放本地文件工具、默认关闭 `bash`；终端通过 `Terminal` 操作交互会话；明确绑定已保存 SSH 主机的终端额外开放远程文件工具；主机对话仅提供远程命令与文件工具。`toolOverrides` 的缺省/true/false 表示环境默认/启用/禁用，不能突破环境或计划模式的限制。MCP、技能和知识库配置在各入口共用。
 
-`Terminal` 跟随当前交互环境；独立 SSH 工具固定使用绑定主机及配置账号，cwd 不跟随终端中的 `cd`、二次 SSH、容器或 `sudo`。调用卡片记录解析后的目标与账号。跨主机首次调用强制逐卡授权，全自动模式不可绕过；主机指纹变化使旧授权与 cwd 失效。终端的 SSH 授权/cwd 保存在 session 内，主机对话的状态继续随 topic 持久化。
+`Terminal` 只在已绑定的交互终端运行，终端关闭时返回错误。一次性本地命令由 Pi `bash` 执行。独立 SSH 工具使用绑定主机、配置账号和独立的 cwd。调用卡片记录解析后的目标与账号。跨主机首次调用强制逐卡授权，全自动模式不可绕过；主机指纹变化使旧授权与 cwd 失效。终端的 SSH 授权/cwd 保存在 session 内，主机对话的状态继续随 topic 持久化。
 
 用户指定机器并要求连接或操作时，助手先调用 `ssh_hosts(action="list")` 获取实时列表，核对名称、地址、端口及账号；列表优先读取主进程设置快照。用户提供的“机器 id”视为线索，可指简称、别名、部分 IP、分组或用途；模型结合列表及对话上下文筛选候选，展示主机身份与推荐理由，通过 `AskUserQuestion` 确认后才使用列表中的真实 `hostId` 调用工具。推断得到的候选即使只有一台也需确认；不能直接透传模糊 id，或仅凭字面不匹配判断目标不存在。目标缺失、重名或名称与 id 不一致时，也需先澄清。运行时也会读取已保存列表校验目标：未匹配时提供现有主机供选择，无已保存主机时询问配置并阻止执行。已授权主机也不能凭模糊匹配跳过确认；未保存目标必须经用户批准保存后才能连接。
 
@@ -703,18 +711,6 @@ interface AgentConfig {
 ## 附录：聊天请求示例
 
 ```ts
-const api = window.electronAPI;
-
-// 普通对话（chat:send）
-await api.invoke('chat:send', {
-  requestId: crypto.randomUUID(),
-  chatUrl: 'https://api.openai.com/v1/chat/completions',
-  apiKey: 'sk-...',
-  model: 'gpt-4o-mini',
-  messages: [{ role: 'user', content: '你好' }],
-});
-
-// 智能体模式（ai:stream_open）— 主进程构建系统提示词，AI SDK ToolLoopAgent 多轮工具
 import { openAgentStream } from './services/aiTransport/IpcChatTransport';
 
 await openAgentStream({
@@ -741,7 +737,7 @@ handleSend(COMPACT_PROMPT);  // main 生成结构化摘要，checkpoint 事件�
 - `vaultWorker.cjs`：后台 SQLite FTS5 索引，按文件修改时间和大小增量更新；每 100 个文件让出执行权，支持索引期间查询。标题、aliases、tags、路径、正文按不同权重检索；中日韩文字按字符分词并以短语检索，英文按词和大小写归一。查询作为文本处理，不接受原始 FTS 运算符。
 - `vaultFiles.cjs`：共享路径与排除校验、无符号链接读取、YAML frontmatter、按行分段。单篇文件上限 16 MB，超限在索引提示中显示；读取每次默认 200 行、最多 500 行 / 32 KB。
 
-绑定字段沿用 `knowledgeBaseIds`，内容为 vault ID。agent 默认选择可被对话覆盖，显式空数组表示不使用知识库；无效 ID 在发送时过滤。仅在选中有效 vault 时向 AI SDK 工具集开放 `kb_search`、`kb_read`、`kb_resolve_link`；聊天页、终端抽屉、主机面板共用同一条 agent 流。主机对话中的知识库仍指本机已选 vault。取消沿用流与单工具的合并 AbortSignal。普通对话不使用知识库，不再进行对话前检索注入。
+绑定字段沿用 `knowledgeBaseIds`，内容为 vault ID。agent 默认选择可被对话覆盖，显式空数组表示不使用知识库；无效 ID 在发送时过滤。仅在选中有效 vault 时向 Pi 会话开放 `kb_search`、`kb_read`、`kb_resolve_link`；聊天页、终端抽屉、主机面板共用同一条 agent 流。主机对话中的知识库仍指本机已选 vault。取消沿用流与单工具的合并 AbortSignal。普通对话不使用知识库，不再进行对话前检索注入。
 
 `kb_search` 返回 vault、路径、标题、当前源文件片段和原文行号，默认 10 条、最多 50 条；`kb_read` 始终读取当前磁盘原文并返回后续行号。`kb_resolve_link` 支持 Wiki / Markdown 内链和标题锚点，优先源目录相对路径、再 vault 根目录路径、最后笔记名或别名；多个候选交由 agent 选择。不会展开嵌入、建立知识图谱或运行插件查询。工具结果可用 vault / 相对路径 / 行号引用。
 

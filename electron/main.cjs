@@ -126,11 +126,12 @@ const applyChatShortcutSettings = (settings) => {
 };
 
 const SETTINGS_PATH = () => path.join(app.getPath('userData'), 'da_settings.json');
-const CHAT_SESSION_PATH = () => path.join(app.getPath('userData'), 'da_chat.json');
-const CHAT_TOPICS_INDEX_PATH = () => path.join(app.getPath('userData'), 'da_chat_topics.json');
-const CHAT_SESSIONS_DIR = () => path.join(app.getPath('userData'), 'chat_sessions');
-const CHAT_TOOL_RESULTS_DIR = () => path.join(app.getPath('userData'), 'chat_tool_results');
-const CHAT_LOGS_DIR = () => path.join(app.getPath('userData'), 'chat_session_logs');
+const { piChatPath } = require('./ai/piChatPaths.cjs');
+const CHAT_SESSION_PATH = () => piChatPath('chat.json');
+const CHAT_TOPICS_INDEX_PATH = () => piChatPath('topics.json');
+const CHAT_SESSIONS_DIR = () => piChatPath('views');
+const CHAT_TOOL_RESULTS_DIR = () => piChatPath('tool-results');
+const CHAT_LOGS_DIR = () => piChatPath('logs');
 const MODEL_HIDDEN_PATH = () => path.join(app.getPath('userData'), 'da_model_hidden.json');
 const readModelHiddenFromDisk = () => {
   try {
@@ -177,7 +178,7 @@ let startupMigrationError = startupSettings.migrationError;
 settingsSnapshot.setSnapshot(startupSettings.settings);
 
 
-const TRAY_GUID = 'com.desktop.fairy.status';
+const TRAY_GUID = 'c9adcbe4-8ce9-538a-88c3-ca2306a76eac';
 
 const getTrayIcon = () => {
   if (process.platform === 'darwin') {
@@ -505,13 +506,14 @@ const screenshotMenuItems = () => {
   return items;
 };
 
-const notifyMainWindowVisibility = (visible) => {
+const syncMainWindowVisibility = (visible) => {
+  refreshMenus(visible);
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('main-window:visibility-changed', visible);
   }
 };
 
-const createMainWindow = () => {
+const createMainWindow = (showWhenReady = !modelHiddenByUser) => {
   if (mainWindow && !mainWindow.isDestroyed()) {
     return mainWindow;
   }
@@ -538,13 +540,13 @@ const createMainWindow = () => {
     floatWindowOnAllSpaces(mainWindow);
   }
 
-  loadURL(mainWindow);
-  openDevToolsForWindow(mainWindow);
-
   mainWindow.once('ready-to-show', () => {
-    // Respect the persisted hidden state — otherwise a hidden-at-quit model
-    // pops back on every launch.
-    if (!modelHiddenByUser) mainWindow.show();
+    if (showWhenReady) showMainWindow();
+  });
+
+  // Restart the native hook after the renderer loads to pick up Accessibility grants.
+  mainWindow.webContents.once('did-finish-load', () => {
+    selectionService.reinitAfterAccessibilityGrant(resolveStartupSettings(), selectionDeps());
   });
 
   // Window close = hide (not quit)
@@ -554,14 +556,8 @@ const createMainWindow = () => {
   });
 
   // Rebuild menus when visibility changes
-  mainWindow.on('show', () => {
-    refreshMenus();
-    notifyMainWindowVisibility(true);
-  });
-  mainWindow.on('hide', () => {
-    refreshMenus();
-    notifyMainWindowVisibility(false);
-  });
+  mainWindow.on('show', () => syncMainWindowVisibility(true));
+  mainWindow.on('hide', () => syncMainWindowVisibility(false));
 
   // Re-assert float behavior after macOS Space moves or focus changes
   mainWindow.on('moved', () => {
@@ -580,7 +576,20 @@ const createMainWindow = () => {
     mainWindow = null;
   });
 
+  loadURL(mainWindow);
+  openDevToolsForWindow(mainWindow);
   return mainWindow;
+};
+
+const showMainWindow = () => {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createMainWindow(true);
+    return;
+  }
+  mainWindow.show();
+  mainWindow.focus();
+  // macOS can make the floating window visible without emitting `show`.
+  syncMainWindowVisibility(mainWindow.isVisible());
 };
 
 // Tip window lifecycle is managed by electron/tipWindow.cjs (via selectionService)
@@ -604,17 +613,13 @@ const setupIPC = () => {
   });
 
   ipcMain.handle('show_main_window', async () => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.show();
-      mainWindow.focus();
-      notifyMainWindowVisibility(true);
-    }
+    showMainWindow();
   });
 
   ipcMain.handle('hide_main_window', async () => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.hide();
-      notifyMainWindowVisibility(false);
+      syncMainWindowVisibility(false);
     }
   });
 
@@ -626,6 +631,18 @@ const setupIPC = () => {
 
   ipcMain.handle('open_settings_window', async () => {
     createChatWindow({ view: 'settings' });
+  });
+  ipcMain.handle('pi:extensions:pick', async () => {
+    const result = await dialog.showOpenDialog({
+      title: '选择本地 Pi 扩展或包',
+      properties: ['openFile', 'openDirectory'],
+      filters: [{ name: 'Pi 扩展', extensions: ['js', 'mjs', 'ts'] }],
+    });
+    return result.canceled ? null : result.filePaths[0];
+  });
+  require('./ai/piPackageService.cjs').registerPiPackageHandlers(ipcMain, {
+    getChatWindow: () => chatWindow,
+    getPackagesDir: () => require('./ai/piChatPaths.cjs').piChatPath('extension-packages'),
   });
   ipcMain.handle('open_chat_window', async () => {
     createChatWindow();
@@ -715,6 +732,7 @@ const setupIPC = () => {
     sessionsDir: CHAT_SESSIONS_DIR,
     toolResultsDir: CHAT_TOOL_RESULTS_DIR,
     chatLogsDir: CHAT_LOGS_DIR,
+    deleteAgentSession: require('./ai/piSessionHistory.cjs').deletePiSession,
     getAbortHandler: (topicId) => () => {
       const { manager } = require('./aiStreamService.cjs');
       const { abortRequestApprovals } = require('./agentToolApproval.cjs');
@@ -745,7 +763,7 @@ const setupIPC = () => {
   registerToolAbortHandlers(ipcMain);
   registerToolApprovalHandlers(ipcMain);
   registerAgentHandlers(ipcMain);
-  require('./ai/agentInputRuntime.cjs').configure(path.join(app.getPath('userData'), 'agent_inputs'));
+  require('./ai/agentInputRuntime.cjs').configure(piChatPath('inputs'));
   registerAiStreamHandlers(ipcMain, {
     getTopicMcpServerIds: (topicId) => topicStore.getMcpServerIds(topicId),
     getWindows: getScreenshotWindows,
@@ -1010,18 +1028,14 @@ const setupIPC = () => {
 // ── Menu helpers ──────────────────────────────────────────────────────────────
 
 const toggleMainWindow = () => {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  if (mainWindow.isVisible()) {
+  const visible = mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible();
+  modelHiddenByUser = Boolean(visible);
+  writeModelHiddenToDisk(modelHiddenByUser);
+  if (visible) {
     mainWindow.hide();
-    modelHiddenByUser = true;
-    writeModelHiddenToDisk(true);
-    notifyMainWindowVisibility(false);
+    syncMainWindowVisibility(false);
   } else {
-    mainWindow.show();
-    mainWindow.focus();
-    modelHiddenByUser = false;
-    writeModelHiddenToDisk(false);
-    notifyMainWindowVisibility(true);
+    showMainWindow();
   }
 };
 
@@ -1041,8 +1055,7 @@ const togglePresence = () => {
 // Rebuild both app menu and tray menu with the correct toggle label.
 // Electron MenuItem.label changes don't refresh the displayed menu on macOS,
 // so we must rebuild the entire menu each time.
-const refreshMenus = () => {
-  const visible = mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible();
+const refreshMenus = (visible = mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) => {
   const toggleLabel = visible ? '隐藏模型' : '显示模型';
   const openWindowItem = {
     label: '打开窗口',
@@ -1233,7 +1246,7 @@ app.whenReady().then(() => {
     screen.on('display-removed', scheduleTrayRefresh);
     screen.on('display-metrics-changed', scheduleTrayRefresh);
   }
-  createMainWindow();
+  if (!modelHiddenByUser || process.platform !== 'darwin') createMainWindow();
   setupIPC();
   if (startupMigrationError) {
     console.error('[startup] settings migration failed:', startupMigrationError.code || startupMigrationError.name);
@@ -1260,13 +1273,6 @@ app.whenReady().then(() => {
   currentShortcut = startupSettings.selectionShortcut || currentShortcut;
   applyChatShortcutSettings(startupSettings);
   currentChatShortcut = startupSettings.chatShortcut || currentChatShortcut;
-
-  // After the renderer finishes loading, do a full cleanup restart so the hook
-  // gets a brand-new native instance (same as toggle OFF→ON). This fixes the
-  // "need to toggle once for selection to work" issue on first launch.
-  mainWindow.webContents.once('did-finish-load', () => {
-    selectionService.reinitAfterAccessibilityGrant(resolveStartupSettings(), selectionDeps());
-  });
 
   // Packaged apps may grant Accessibility shortly after first launch — retry.
   if (!isDev) {
@@ -1303,13 +1309,7 @@ app.whenReady().then(() => {
   // Dock icon click → re-show main window (keep accessory / no Dock icon)
   app.on('activate', () => {
     hideMacDock();
-    if (modelHiddenByUser) return;
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.show();
-      mainWindow.focus();
-    } else {
-      createMainWindow();
-    }
+    if (!modelHiddenByUser) showMainWindow();
   });
 });
 
@@ -1327,6 +1327,7 @@ app.on('before-quit', () => {
   clearAllToolAborts();
   abortAllAiStreams();
   disposeAllMcpClients();
+  void require('./ai/piMcp.cjs').closeAllTopicMcp();
   selectionService.stopAll();
   chatShortcutService.stopChatShortcut();
   globalShortcut.unregisterAll();

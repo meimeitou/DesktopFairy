@@ -1,4 +1,3 @@
-const { abortTool } = require('../../mcpRuntimeService.cjs');
 const { pipeStreamLoop } = require('./pipeStreamLoop.cjs');
 const { unseenLegacyEvents, markLegacyCursor } = require('./legacyReplay.cjs');
 const { sendToWebContents } = require('../topicBroadcast.cjs');
@@ -109,7 +108,6 @@ class AiStreamManager {
     onDone,
     onError,
     idleTimeoutMs = DEFAULT_IDLE_MS,
-    mcpCallIds = [],
   }) {
     const existing = this.activeStreams.get(topicId);
     if (existing?.status === 'streaming') {
@@ -133,7 +131,6 @@ class AiStreamManager {
       legacyCursors: new WeakMap(),
       listeners: existing?.listeners ?? new Set(),
       graceTimer: null,
-      mcpCallIds: new Set(mcpCallIds),
       startedAt: Date.now(),
       idle: null,
     };
@@ -223,7 +220,6 @@ class AiStreamManager {
       }
     } finally {
       require('../../browserService.cjs').browser.release(topicId, requestId);
-      for (const callId of entry.mcpCallIds) abortTool(callId);
       if (this.activeStreams.get(topicId) === entry) {
         this.scheduleGrace(topicId);
       }
@@ -292,14 +288,10 @@ class AiStreamManager {
     const entry = this.activeStreams.get(topicId);
     if (!entry) return false;
     entry.controller.abort();
-    for (const callId of entry.mcpCallIds) abortTool(callId);
     return true;
   }
 
-  registerMcpCall(topicId, callId) {
-    const entry = this.activeStreams.get(topicId);
-    if (entry && callId) entry.mcpCallIds.add(callId);
-  }
+
 
   extendIdleForApproval(topicId, idle) {
     if (idle?.reset) idle.reset(APPROVAL_IDLE_MS);

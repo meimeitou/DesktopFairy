@@ -107,6 +107,7 @@ export interface AppSettings {
   sshCredentials: SshCredential[];
   /** Recent SSH connection history (max 5, newest first) */
   sshRecent: SshRecentEntry[];
+  piExtensions?: { path: string; enabled: boolean; source?: string }[];
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {

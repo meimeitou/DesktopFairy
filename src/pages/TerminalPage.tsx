@@ -508,7 +508,9 @@ export default function TerminalPage({
       for (const row of readTerminalAgentRecovery()) {
         try {
           const snapshot = await api.invoke('ai:stream_inputs', { topicId: `terminal:${row.tab.id}` }) as import('../shared/agentInputs').AgentInputSnapshot;
-          if (snapshot.items.some((r) => r.status === 'pending')) recovered.push(row.tab);
+          if (row.session.messages.length || row.session.draftInput || snapshot.items.some((r) => r.status === 'pending')) {
+            recovered.push(row.tab);
+          }
           else forgetTerminalAgent(row.tab.id);
         } catch { /* Retry restoration on the next mount if IPC is temporarily unavailable. */ }
       }

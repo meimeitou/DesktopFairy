@@ -36,18 +36,7 @@ function cancelToolAbort(toolCallId) {
 function registerToolAbortHandlers(ipcMain) {
   ipcMain.handle('agent:tool:cancel', async (_event, payload) => {
     const toolCallId = payload?.toolCallId;
-    let ok = cancelToolAbort(toolCallId);
-    // MCP tools run through wrapMcpToolExecute, which listens only to the
-    // stream signal — the merged signal from buildToolSet never reaches the
-    // MCP client call. So always try the MCP runtime abort too (registry hit
-    // above does not kill the underlying client request).
-    try {
-      const { abortTool } = require('./mcpRuntimeService.cjs');
-      if (abortTool(toolCallId)) ok = true;
-    } catch {
-      /* runtime service optional */
-    }
-    return { ok };
+    return { ok: cancelToolAbort(toolCallId) };
   });
 }
 

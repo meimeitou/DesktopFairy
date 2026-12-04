@@ -57,7 +57,7 @@ function summarizeWebFetch(output: unknown): string {
 
 function summarizeGrep(output: unknown): string {
   if (!isRecord(output)) return "";
-  const text = typeof output.output === "string" ? output.output : "";
+  const text = typeof output.output === "string" ? output.output : typeof output.content === "string" ? output.content : "";
   if (!text) return "(no matches)";
   const lines = text.split("\n").filter(Boolean).slice(0, 5);
   return lines.map((l) => truncate(l, API_SNIPPET_MAX)).join("\n");
@@ -127,6 +127,8 @@ function formatToolEvidence(msg: ChatMsg): string {
       detail = summarizeGrep(output);
       break;
     case "glob":
+    case "find":
+    case "ls":
       detail = summarizeGlob(output);
       break;
     case "read":

@@ -234,7 +234,10 @@ class BrowserAutomation {
     return { outcome: 'unknown', dialog: observed.dialog, verify: '原生对话框等待决定；使用 browser_act action=dialog 明确 accept/dismiss，不要重复原动作。' };
   }
   async page(wc, command, userGesture = false) {
-    const result = await wc.executeJavaScriptInIsolatedWorld(998, [{ code: pageScript(command) }], userGesture);
+    const cdp = [...this.tabs.values()].find((tab) => tab.wc === wc)?.cdp;
+    const result = cdp
+      ? await cdp.readPage(command, userGesture)
+      : await wc.executeJavaScriptInIsolatedWorld(998, [{ code: pageScript(command) }], userGesture);
     if (result?.browserError) throw Object.assign(new Error(result.browserError), { outcome: result.outcome || 'unknown' });
     return result;
   }
@@ -375,25 +378,40 @@ class BrowserAutomation {
           }
           if (args.action === 'scroll' && !['up', 'down', 'left', 'right'].includes(args.direction)) throw new Error('invalid_direction');
           const command = { kind: 'act', snapshotId: args.snapshotId, action: args.action, elementId: args.elementId, locator: args.locator, value: args.value, direction: args.direction, key: args.key };
+          if (args.locator || args.elementId) await tab.cdp?.assertElementSemantics(command);
+          if (deps.signal.aborted || Date.now() >= deadline || tab.wc !== wc || tab.generation !== generation) throw new Error('aborted_before_dispatch');
           const run = async () => {
-            if (['press', 'hover', 'upload', 'fill'].includes(args.action) && tab.cdp) return BrowserCdp.input(async () => {
-              if (deps.signal.aborted || Date.now() >= deadline || tab.wc !== wc || tab.generation !== generation) throw Object.assign(new Error('aborted_before_dispatch'), { outcome: 'not_applied' });
+            if (tab.cdp) return BrowserCdp.input(async () => {
+              const cdp = tab.cdp;
+              const canDispatch = () => !deps.signal.aborted && Date.now() < deadline && tab.wc === wc && tab.generation === generation;
+              if (!canDispatch()) throw Object.assign(new Error('aborted_before_dispatch'), { outcome: 'not_applied' });
+              if (args.action === 'select') {
+                effectPossible = true;
+                return cdp.select(command, canDispatch);
+              }
               await this.page(wc, { ...command, action: 'validate', forAction: args.action });
-              const token = randomUUID();
-              // Preparation can run page focus/scroll handlers too. A timeout
-              // after this boundary is uncertain even before the key is sent.
+              if (!canDispatch()) throw Object.assign(new Error('aborted_before_dispatch'), { outcome: 'not_applied' });
+              const token = args.action === 'upload' ? randomUUID() : undefined;
+              // Focus and scroll can trigger handlers before input is sent.
               effectPossible = true;
-              await tab.cdp.focus();
               try {
-              const point = await this.page(wc, { ...command, action: 'prepare', forAction: args.action, token }, true);
-              if (args.action === 'fill' && point.nativeFill === false) return this.page(wc, command, true);
-              effectPossible = true;
-              if (args.action === 'fill') await tab.cdp.fill(args.value);
-              if (args.action === 'press') await tab.cdp.press(args.key);
-              if (args.action === 'hover') await tab.cdp.hover(point);
-              if (args.action === 'upload') await tab.cdp.upload(token, args.files);
-              return { performed: args.action, outcome: 'applied' };
-              } finally { await tab.cdp.restoreFocus(); }
+                await cdp.focus();
+                if (!canDispatch()) throw new Error('aborted_before_input');
+                if (['click', 'scroll'].includes(args.action)) {
+                  await cdp.pointer(args.action, (point) => this.page(wc, { ...command, action: 'pointer', forAction: args.action, point }, true), canDispatch);
+                  return { performed: args.action, outcome: 'applied' };
+                }
+                const point = await this.page(wc, { ...command, action: 'prepare', forAction: args.action, token }, true);
+                if (args.action === 'upload') await cdp.upload(token, args.files, canDispatch);
+                else {
+                  if (!canDispatch()) throw new Error('aborted_before_input');
+                  if (args.action === 'fill' && point.nativeFill === false) return this.page(wc, command, true);
+                  if (args.action === 'fill') await cdp.fill(args.value, canDispatch);
+                  if (args.action === 'press') await cdp.press(args.key, canDispatch);
+                  if (args.action === 'hover') await cdp.hover(point, canDispatch);
+                }
+                return { performed: args.action, outcome: 'applied' };
+              } finally { await cdp.restoreFocus(); }
             });
             effectPossible = true;
             return this.page(wc, command, true);

@@ -72,10 +72,8 @@ describe("agent:tool:cancel IPC handler", () => {
     expect(controller.signal.aborted).toBe(true);
   });
 
-  it("falls through to MCP abort when registry misses", async () => {
+  it("returns false when no live tool matches", async () => {
     const call = captureHandler();
-    // 'mcp-x' is never registered here; mcpRuntimeService require throws
-    // under vitest (electron dep), the handler swallows it, ok stays false.
     const res = await call({ toolCallId: "mcp-x" });
     expect(res.ok).toBe(false);
   });

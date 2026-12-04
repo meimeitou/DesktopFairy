@@ -45,26 +45,33 @@ const params = () => ({ host: '127.0.0.1', port, user: 'user', authMethod: 'pass
 
 describe('withSftp connection lifecycle', () => {
   it('times out a stalled transfer and recycles the connection', async () => {
-    await expect(withSftp(params(), () => new Promise(() => {}), { timeoutMs: 80 }))
-      .rejects.toThrow('超时');
-    await new Promise((resolve) => setTimeout(resolve, 120));
-    expect(connections[0].ended).toBe(true);
+    let started = false;
+    await expect(withSftp(params(), (sftp) => new Promise((_resolve, reject) => {
+      started = true;
+      sftp.open('/fixture', 'r', (err) => { if (err) reject(err); });
+    }), { timeoutMs: 1_000 })).rejects.toThrow('超时');
+    expect(started).toBe(true);
+    await expect.poll(() => connections[0]?.ended).toBe(true);
   });
 
   it('abort tears the connection down while an operation is in flight', async () => {
     const controller = new AbortController();
-    const promise = withSftp(params(), () => new Promise(() => {}), { timeoutMs: 5_000, signal: controller.signal });
-    setTimeout(() => controller.abort(), 50);
-    await expect(promise).rejects.toThrow('取消');
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(connections[0].ended).toBe(true);
+    const started = Promise.withResolvers();
+    const transfer = withSftp(params(), () => {
+      started.resolve();
+      return new Promise(() => {});
+    }, { timeoutMs: 5_000, signal: controller.signal });
+    const rejection = expect(transfer).rejects.toThrow('取消');
+    await started.promise;
+    controller.abort();
+    await rejection;
+    await expect.poll(() => connections[0]?.ended).toBe(true);
   });
 
   it('closes a late connection that completes after the SFTP deadline', async () => {
     connectDelayMs = 60;
     await expect(withSftp(params(), () => 'unused', { timeoutMs: 20 })).rejects.toThrow('超时');
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    expect(connections[0].ended).toBe(true);
+    await expect.poll(() => connections[0]?.ended).toBe(true);
   });
 
   it('aborts before connecting when the signal is already aborted', async () => {

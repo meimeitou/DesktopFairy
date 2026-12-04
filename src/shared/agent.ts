@@ -1,6 +1,7 @@
 import environmentPolicy from "../../electron/agentEnvironmentPolicy.json";
 import {
   ALWAYS_ENABLED_TOOL_IDS,
+  LEGACY_TOOL_ID_MAP,
   getBuiltinToolCatalog,
   normalizeDisabledToolIds,
   type AgentBuiltinTool,
@@ -185,7 +186,8 @@ export const TERMINAL_DEFAULT_DISABLED_TOOL_IDS = [
   "read",
   "write",
   "edit",
-  "glob",
+  "find",
+  "ls",
   "grep",
 ];
 
@@ -270,7 +272,8 @@ export const HOST_DEFAULT_DISABLED_TOOL_IDS = [
   "read",
   "write",
   "edit",
-  "glob",
+  "find",
+  "ls",
   "grep",
 ];
 
@@ -524,11 +527,13 @@ export function getEnabledAgentBuiltinTools(
 ): AgentToolDescriptor[] {
   const approval = getEffectiveToolApprovalMode(agent);
   const card = getChatModeCard(agent.chatMode);
-  const disabled = new Set(agent.disabledToolIds);
+  const disabled = new Set(agent.disabledToolIds.map((id) => LEGACY_TOOL_ID_MAP[id] || id));
   const policy = AGENT_ENVIRONMENT_POLICY[context];
   if (agent.toolOverrides) {
     for (const id of policy.defaultDisabled) disabled.add(id);
-    for (const [id, enabled] of Object.entries(agent.toolOverrides)) {
+    for (const [key, enabled] of Object.entries(agent.toolOverrides)) {
+      const id = LEGACY_TOOL_ID_MAP[key] || key;
+      if (key !== id && Object.hasOwn(agent.toolOverrides, id)) continue;
       if (enabled) disabled.delete(id); else disabled.add(id);
     }
   }

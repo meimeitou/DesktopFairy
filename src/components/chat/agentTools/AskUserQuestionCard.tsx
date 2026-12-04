@@ -19,7 +19,7 @@ function questionChoiceOptions(q: QuestionItem) {
       value: opt.label,
       label: <span className="radio-option-label">{opt.label}{opt.description && <small className="radio-desc">{opt.description}</small>}</span>,
     })),
-    { value: OTHER_VALUE, label: <span className="radio-option-label">其他<small className="radio-desc">自行输入</small></span> },
+    ...(q.extensionDialog ? [] : [{ value: OTHER_VALUE, label: <span className="radio-option-label">其他<small className="radio-desc">自行输入</small></span> }]),
   ];
 }
 
@@ -31,7 +31,8 @@ interface Props {
 }
 
 export default function AskUserQuestionCard({ msg, sessionId, onAnswer, submitting = false }: Props) {
-  const questions = useMemo(() => parseAskUserQuestions(msg), [msg.toolArgs, msg.toolName]);
+  const { toolArgs, toolName } = msg;
+  const questions = useMemo(() => parseAskUserQuestions({ toolArgs, toolName }), [toolArgs, toolName]);
   const [draft, setDraft] = useState(() => readQuestionDraft(sessionId, msg.id));
   const [secretText, setSecretText] = useState<Record<string, string>>({});
   const [useDefaultSecret, setUseDefaultSecret] = useState<Record<string, boolean>>({});
@@ -42,30 +43,33 @@ export default function AskUserQuestionCard({ msg, sessionId, onAnswer, submitti
   const disabled = submitting || submitted || !answerReady;
   const page = Math.min(draft.page, Math.max(0, questions.length - 1));
   const q = questions[page];
+  const extensionDialog = q?.extensionDialog === true;
   const lastPage = page === questions.length - 1;
 
   const updateDraft = (patch: Partial<QuestionDraft>) => {
     const next = { ...draft, ...patch };
-    saveQuestionDraft(sessionId, msg.id, next);
+    if (!extensionDialog) saveQuestionDraft(sessionId, msg.id, next);
     setDraft(next);
   };
   const answered = (question: QuestionItem) => question.secret
     ? !!((question.secretDefaultLabel && useDefaultSecret[question.question]) || secretText[question.question]?.length)
-    : isQuestionAnswered(question, draft);
+    : (question.extensionDialog && !question.options.length) || isQuestionAnswered(question, draft);
   const canSubmit = answerReady && questions.length > 0 && questions.every(answered);
 
-  const handleSubmit = async () => {
-    if (!msg.toolApprovalId || !canSubmit || disabled || submitLock.current) return;
+  const handleSubmit = async (skip = false) => {
+    if (!msg.toolApprovalId || (!skip && !canSubmit) || disabled || submitLock.current) return;
     submitLock.current = true;
     setSubmitted(true);
-    const answers: AskUserAnswers = {};
-    for (const question of questions) {
-      const text = draft.otherText[question.question]?.trim() || "";
-      if (question.secret) {
+    const answers: AskUserAnswers = Object.create(null);
+    for (const question of skip ? [] : questions) {
+      const text = draft.otherText[question.question] || "";
+      if (question.extensionDialog) {
+        answers[question.question] = question.options.length ? (draft.selected[question.question]?.[0] ?? "") : text;
+      } else if (question.secret) {
         answers[question.question] = encodeSecretAnswer(question, secretText[question.question] || "", useDefaultSecret[question.question] === true);
       } else if (!question.options.length || draft.otherSelected[question.question]) {
         const picks = question.multiSelect ? (draft.selected[question.question] || []) : [];
-        answers[question.question] = [...picks, text].filter(Boolean).join(", ");
+        answers[question.question] = [...picks, text.trim()].filter(Boolean).join(", ");
       } else {
         answers[question.question] = (draft.selected[question.question] || []).join(", ");
       }
@@ -122,14 +126,17 @@ export default function AskUserQuestionCard({ msg, sessionId, onAnswer, submitti
                   <Radio direction="vertical" disabled={disabled}
                     value={draft.otherSelected[q.question] ? OTHER_VALUE : (draft.selected[q.question]?.[0] ?? "")}
                     options={questionChoiceOptions(q)}
-                    onChange={(value) => updateDraft({
-                      otherSelected: { ...draft.otherSelected, [q.question]: value === OTHER_VALUE },
-                      selected: { ...draft.selected, [q.question]: value === OTHER_VALUE ? [] : [value] },
-                    })} />
+                    onChange={(value) => {
+                      const other = !extensionDialog && value === OTHER_VALUE;
+                      updateDraft({
+                        otherSelected: { ...draft.otherSelected, [q.question]: other },
+                        selected: { ...draft.selected, [q.question]: other ? [] : [value] },
+                      });
+                    }} />
                 ))}
                 {(!q.options.length || draft.otherSelected[q.question]) && <Input
                   className="agent-tool-ask-other-input" type="text" aria-label={q.question}
-                  value={draft.otherText[q.question] || ""} disabled={disabled} placeholder="请输入你的回答…"
+                  value={draft.otherText[q.question] || ""} disabled={disabled} placeholder={q.placeholder || "请输入你的回答…"}
                   onChange={(e) => updateDraft({ otherText: { ...draft.otherText, [q.question]: e.target.value } })} />}
               </>
             )}
@@ -137,6 +144,7 @@ export default function AskUserQuestionCard({ msg, sessionId, onAnswer, submitti
         )}
       </div>
       <div className="agent-tool-ask-actions">
+        {extensionDialog && <Button variant="outline" size="sm" disabled={disabled} onClick={() => void handleSubmit(true)}>跳过</Button>}
         {page > 0 && <Button variant="outline" size="sm" disabled={disabled} onClick={() => updateDraft({ page: page - 1 })}>上一题</Button>}
         <Button variant="default" size="sm" disabled={disabled || !q || (lastPage ? !canSubmit : !answered(q))} onClick={advance}>
           {submitted || submitting ? "提交中…" : !answerReady ? "等待工具就绪…" : lastPage ? "提交回答" : "下一题"}

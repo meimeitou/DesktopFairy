@@ -32,6 +32,9 @@ export interface AgentStreamOpenResult {
 
 export interface AgentStreamOpenPayload {
   compact?: boolean;
+  continue?: boolean;
+  contextEpoch?: string;
+  rewindMessageId?: string;
   userMessage?: import("../../shared/chatMessages").ChatMsg;
   selectedHosts?: SelectedHost[];
   selectedSkillIds?: string[];
@@ -97,7 +100,7 @@ export function replayLegacyStreamEvents(
         handlers.onAgentInput?.(data as unknown as import("../../shared/agentInputs").AgentInputEvent);
         break;
       case "chat:stream:chunk":
-        handlers.onChatChunk?.(data as { requestId: string; partId?: string; delta?: string; reasoning?: string });
+        handlers.onChatChunk?.(data as { requestId: string; partId?: string; delta?: string; reasoning?: string; snapshot?: boolean });
         break;
       case "chat:stream:done":
         handlers.onChatDone?.(

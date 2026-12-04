@@ -181,6 +181,7 @@ export default function ChatPage({
   const [browserResume, setBrowserResume] = useState<{ topicId: string; tabId: string } | null>(null);
 
   const activeState = topicStates[activeTopicId ?? ""] ?? emptyTopicState();
+  const activeSessionReady = activeState.sessionReady;
   const { messages, input, attachments, streaming, invalidAttachmentPaths } =
     activeState;
 
@@ -675,29 +676,20 @@ export default function ChatPage({
     (value: string) => {
       const topicId = activeTopicIdRef.current;
       if (!topicId) return;
-      setTopicStates((prev) => ({
-        ...prev,
-        [topicId]: { ...(prev[topicId] ?? emptyTopicState()), input: value },
-      }));
+      patchTopicState(topicId, (state) => ({ ...state, input: value }));
       scheduleTopicSave(topicId);
     },
-    [scheduleTopicSave],
+    [patchTopicState, scheduleTopicSave],
   );
 
   const setActiveAttachments = useCallback(
     (value: ChatAttachment[]) => {
       const topicId = activeTopicIdRef.current;
       if (!topicId) return;
-      setTopicStates((prev) => ({
-        ...prev,
-        [topicId]: {
-          ...(prev[topicId] ?? emptyTopicState()),
-          attachments: value,
-        },
-      }));
+      patchTopicState(topicId, (state) => ({ ...state, attachments: value }));
       scheduleTopicSave(topicId);
     },
-    [scheduleTopicSave],
+    [patchTopicState, scheduleTopicSave],
   );
 
   useEffect(() => {
@@ -804,27 +796,25 @@ export default function ChatPage({
   });
 
   useEffect(() => {
-    if (!activeTopicId) return;
+    if (!activeTopicId || !activeSessionReady) return;
 
     void (async () => {
       const result = await attachManually(activeTopicId, (attached) => {
         if (attached.requestId) requestIdToTopicIdRef.current.set(attached.requestId, activeTopicId);
+        if (attached.attached && attached.status === "streaming" && attached.requestId) {
+          patchTopicState(activeTopicId, (state) => ({
+            ...state,
+            streaming: true,
+            requestId: attached.requestId!,
+            requestBackend: AGENT_BACKEND_KEY,
+          }), { forceReact: true });
+        }
       });
       if (
         result.attached &&
         result.status === "streaming" &&
         result.requestId
       ) {
-        patchTopicState(
-          activeTopicId,
-          (state) => ({
-            ...state,
-            streaming: true,
-            requestId: result.requestId!,
-            requestBackend: AGENT_BACKEND_KEY,
-          }),
-          { forceReact: true },
-        );
         syncStreamingFlag(activeTopicId, true);
       }
     })();
@@ -834,7 +824,7 @@ export default function ChatPage({
     };
     // attachManually / patchTopicState / syncStreamingFlag 恒稳定。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTopicId]);
+  }, [activeTopicId, activeSessionReady]);
 
   // Switching topics returns to that conversation's bottom.
   useEffect(() => {
@@ -1016,6 +1006,8 @@ export default function ChatPage({
         scrollToBottom();
         notifyLive2DScene("thinking");
         openAgentStream({
+          continue: true,
+          contextEpoch: state.messages.findLast((message) => message.type === 'clear')?.id,
           topicId,
           requestId,
           messages: payloadMessages,
@@ -1232,6 +1224,8 @@ export default function ChatPage({
         };
         try {
           const result = await openAgentStream({
+            contextEpoch: sendMessages.findLast((message) => message.type === 'clear')?.id,
+            rewindMessageId: options?.resendMessageId,
             compact: isCompactRequest,
             userMessage: isCompactRequest ? undefined : nextTopic.messages.slice().reverse().find((m) => m.role === 'user'),
             selectedSkillIds: invocation.selectedSkillIds,

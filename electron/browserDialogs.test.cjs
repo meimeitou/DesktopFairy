@@ -17,7 +17,14 @@ function dialogGuest(initialURL = 'https://example.com/onload-confirm') {
   protocol.isAttached = () => attached;
   protocol.attach = () => { attached = true; };
   protocol.detach = () => { attached = false; protocol.emit('detach'); };
-  protocol.sendCommand = async (method) => {
+  protocol.sendCommand = async (method, params) => {
+    if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'frame', loaderId: 'document' } } };
+    if (method === 'Page.createIsolatedWorld') return { executionContextId: 998 };
+    if (method === 'Runtime.evaluate' && params.contextId === 998) {
+      if (params.serializationOptions) return { result: { deepSerializedValue: { type: 'array', value: [] } } };
+      return { result: { value: await wc.executeJavaScriptInIsolatedWorld(998, [{ code: params.expression }]) } };
+    }
+
     if (method === 'Page.enable') pageEnabled = true;
     if (method === 'Page.handleJavaScriptDialog') {
       protocol.emit('message', {}, 'Page.javascriptDialogClosed', {});

@@ -53,6 +53,7 @@ export function getToolCommandLine(toolName: string, argsJson?: string): string 
   if (
     toolName === "ssh_read" ||
     toolName === "ssh_write" ||
+    toolName === "ssh_edit" ||
     toolName === "ssh_glob" ||
     toolName === "ssh_grep" ||
     toolName === "ssh_cwd"

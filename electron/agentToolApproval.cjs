@@ -64,24 +64,18 @@ function waitForUserAnswer({ answerId, signal }) {
       return;
     }
 
+    const onAbort = () => entry.resolve({ kind: 'aborted' });
     const entry = {
       resolve: (result) => {
         pendingAnswers.delete(answerId);
+        signal?.removeEventListener('abort', onAbort);
         resolve(result);
       },
     };
 
     pendingAnswers.set(answerId, entry);
 
-    if (signal) {
-      const onAbort = () => {
-        if (pendingAnswers.has(answerId)) {
-          pendingAnswers.delete(answerId);
-          resolve({ kind: 'aborted' });
-        }
-      };
-      signal.addEventListener('abort', onAbort, { once: true });
-    }
+    signal?.addEventListener('abort', onAbort, { once: true });
   });
 }
 
@@ -95,10 +89,7 @@ function dispatchToolApproval(approvalId, approved) {
 function dispatchUserAnswer(answerId, answers) {
   const entry = pendingAnswers.get(answerId);
   if (!entry) return false;
-  const normalized = {};
-  for (const [key, value] of Object.entries(answers)) {
-    normalized[String(key)] = String(value ?? '');
-  }
+  const normalized = Object.fromEntries(Object.entries(answers).map(([key, value]) => [key, String(value ?? '')]));
   entry.resolve({ kind: 'answered', answers: normalized });
   return true;
 }

@@ -19,7 +19,7 @@ export interface ChatMsg {
   rawText?: string;
   /** Model reasoning / chain-of-thought text (from `reasoning_content`). Display-only, never replayed to the model. */
   reasoning?: string;
-  /** Runtime-only: UIMessageChunk text part id that fills this bubble. Routing key while streaming. */
+  /** Request-scoped stream part ID used to restore text snapshots after reload. */
   partId?: string;
   type?: "clear" | "tool";
   error?: boolean;
@@ -165,8 +165,17 @@ export function applyStreamTextPart(
   messages: ChatMsg[],
   partId: string | undefined,
   delta: string,
+  snapshot = false,
 ): ChatMsg[] {
   if (!delta) return messages;
+  if (snapshot && partId) {
+    const index = messages.findIndex((message) => message.partId === partId);
+    if (index >= 0) {
+      const next = messages.slice();
+      next[index] = { ...next[index], content: delta };
+      return next;
+    }
+  }
   const last = messages[messages.length - 1];
   const lastIsPlain =
     !!last &&
@@ -207,6 +216,7 @@ export type AgentToolUpsertFields = {
   toolMessage?: string;
   toolResultPreview?: string;
   toolForce?: boolean;
+  restoredActive?: boolean;
 };
 
 /**
@@ -231,7 +241,9 @@ export function upsertAgentToolMessage(
             m.toolStatus === "awaiting_input"),
       );
   const prevTool = existingIdx >= 0 ? messages[existingIdx] : null;
-  const statusApplied = shouldApplyToolStatus(prevTool?.toolStatus, fields.toolStatus);
+  const recovered = fields.restoredActive && prevTool?.toolStatus === "error" &&
+    prevTool.toolMessage === "会话恢复时工具未完成";
+  const statusApplied = recovered || shouldApplyToolStatus(prevTool?.toolStatus, fields.toolStatus);
   const nextStatus = statusApplied ? fields.toolStatus : prevTool?.toolStatus;
   // If the incoming event's status is lower priority (rejected), it must not
   // overwrite toolName/toolArgs/toolApprovalId set by a higher-priority event
@@ -248,7 +260,7 @@ export function upsertAgentToolMessage(
     toolArgs: prevWins ? (prevTool.toolArgs ?? fields.toolArgs) : (fields.toolArgs ?? prevTool?.toolArgs),
     toolApprovalId: prevWins ? (prevTool.toolApprovalId ?? fields.toolApprovalId) : (fields.toolApprovalId ?? prevTool?.toolApprovalId),
     toolStatus: nextStatus,
-    toolMessage: fields.toolMessage ?? prevTool?.toolMessage,
+    toolMessage: recovered ? fields.toolMessage : fields.toolMessage ?? prevTool?.toolMessage,
     toolResultPreview: fields.toolResultPreview ?? prevTool?.toolResultPreview,
     toolForce: fields.toolForce ?? prevTool?.toolForce,
     timestamp: prevTool?.timestamp || Date.now(),
@@ -348,7 +360,7 @@ function isTerminalToolStatus(status: ChatMsg["toolStatus"] | undefined): boolea
 
 /**
  * Agent history as OpenAI-style assistant tool_calls + tool results
- * (converted to AI SDK ModelMessage[] in electron/ai/messages.cjs).
+ * (converted to Pi messages in electron/ai/piMessages.cjs).
  */
 export function buildAgentHistoryMessages(messages: ChatMsg[]): ApiMessage[] {
   const filtered = filterAfterContextClear(messages).filter(

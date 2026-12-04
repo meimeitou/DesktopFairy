@@ -53,41 +53,7 @@ function broadcastToTopic(manager, topicId, fallbackSender, channel, data) {
   }
 }
 
-/**
- * Wrap MCP execute so Stop/abort kills the in-flight MCP call.
- * @param {object} mcpRuntime
- * @param {object} ctx
- * @param {string} [ctx.topicId]
- * @param {AbortSignal} [ctx.signal]
- * @param {(topicId: string, callId: string) => void} [ctx.registerMcpCall]
- */
-function wrapMcpToolExecute(mcpRuntime, ctx = {}) {
-  const baseExecute = mcpRuntime?.executeMcpTool;
-  if (!baseExecute) return undefined;
-
-  const { abortTool } = require('../mcpRuntimeService.cjs');
-  const { topicId, signal, registerMcpCall } = ctx;
-
-  return async (openAiName, args, callId) => {
-    const toolCallId = callId || `mcp_${Date.now()}`;
-    if (topicId && registerMcpCall) registerMcpCall(topicId, toolCallId);
-
-    const onAbort = () => abortTool(toolCallId);
-    if (signal) {
-      if (signal.aborted) onAbort();
-      signal.addEventListener('abort', onAbort, { once: true });
-    }
-
-    try {
-      return await baseExecute(openAiName, args, toolCallId);
-    } finally {
-      signal?.removeEventListener('abort', onAbort);
-    }
-  };
-}
-
 module.exports = {
   broadcastToTopic,
   sendToWebContents,
-  wrapMcpToolExecute,
 };

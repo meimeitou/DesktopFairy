@@ -271,15 +271,13 @@ export default function HostChatPanel({
         // 避免后续把空会话回写、覆盖磁盘上的历史。
       }
 
-      const result = await attachManually(topicId, (attached) => {
-        if (attached.requestId) requestIdRef.current = attached.requestId;
-      });
       if (cancelled) return;
-      // requestIdRef 是 chunk/done 的路由判据，必须在回放之前就位，
-      // 否则关标签期间产生的事件会被全部丢弃。
-      if (result.attached && result.status === "streaming" && result.requestId) {
-        patchState((s) => ({ ...s, streaming: true, requestId: result.requestId! }));
-      }
+      await attachManually(topicId, (attached) => {
+        if (attached.requestId) requestIdRef.current = attached.requestId;
+        if (!cancelled && attached.attached && attached.status === "streaming" && attached.requestId) {
+          patchState((s) => ({ ...s, streaming: true, requestId: attached.requestId! }));
+        }
+      });
     })();
     return () => {
       cancelled = true;
@@ -530,6 +528,8 @@ export default function HostChatPanel({
       };
       try {
         const result = await openAgentStream({
+          contextEpoch: sendMessages.findLast((message) => message.type === 'clear')?.id,
+          rewindMessageId: options?.resendMessageId,
           compact: isCompactRequest,
           userMessage: isCompactRequest ? undefined : stateRef.current.messages.slice().reverse().find((m) => m.role === 'user'),
           selectedSkillIds: invocation.selectedSkillIds,
@@ -750,6 +750,8 @@ export default function HostChatPanel({
         scrollToBottom();
 
         openAgentStream({
+          continue: true,
+          contextEpoch: s.messages.findLast((message) => message.type === 'clear')?.id,
           selectedHosts: hostsForContinuation(s.messages),
           topicId,
           requestId,

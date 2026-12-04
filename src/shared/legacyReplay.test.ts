@@ -57,6 +57,26 @@ describe("legacyReplay cursor", () => {
     expect(unseenLegacyEvents(entry, fresh)).toHaveLength(1);
   });
 
+  it("restores pending approval when a new document reuses the delivered webContents", () => {
+    const entry = { status: "streaming" };
+    const wc = {};
+    const approval = {
+      channel: "agent:stream:tool",
+      data: { toolCallId: "tool", status: "awaiting_approval", approvalId: "approval" },
+    };
+    pushLegacyEvent(entry, approval);
+    markLegacyCursor(entry, wc);
+    const restored = { ...approval, data: { ...approval.data, restoredActive: true } };
+    expect(unseenLegacyEvents(entry, wc)).toEqual([restored]);
+    expect(unseenLegacyEvents(entry, {})).toEqual([restored]);
+
+    const settled = { channel: "agent:stream:tool", data: { toolCallId: "tool", status: "done" } };
+    pushLegacyEvent(entry, settled);
+    expect(unseenLegacyEvents(entry, wc)).toEqual([settled]);
+    markLegacyCursor(entry, wc);
+    expect(unseenLegacyEvents(entry, wc)).toEqual([]);
+  });
+
   it("adjusts the base when the buffer is capped", () => {
     const entry: Record<string, unknown> = {};
     const wc = {};
@@ -66,5 +86,20 @@ describe("legacyReplay cursor", () => {
     const unseen = unseenLegacyEvents(entry, wc);
     expect(unseen).toHaveLength(MAX_LEGACY_EVENTS);
     expect((unseen[0] as { i: number }).i).toBe(3);
+  });
+
+  it("replays one absolute text snapshot across the webContents delivery cursor", () => {
+    const entry = { status: "streaming" };
+    const wc = {};
+    const text = (delta: string) => ({
+      channel: "chat:stream:chunk",
+      data: { requestId: "request", partId: "part", delta },
+    });
+    pushLegacyEvent(entry, text("earlier "));
+    markLegacyCursor(entry, wc);
+    pushLegacyEvent(entry, text("later"));
+    const complete = { ...text("earlier later"), data: { ...text("earlier later").data, snapshot: true } };
+    expect(unseenLegacyEvents(entry, wc)).toEqual([complete]);
+    expect(unseenLegacyEvents(entry, {})).toEqual([complete]);
   });
 });

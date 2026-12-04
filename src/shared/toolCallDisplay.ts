@@ -20,11 +20,14 @@ const TOOL_LABELS: Record<string, string> = {
   write: "写入文件",
   edit: "编辑文件",
   glob: "查找文件",
+  find: "查找文件",
+  ls: "列出目录",
   grep: "搜索内容",
   WebFetch: "获取网页",
   WebSearch: "网页搜索",
   Task: "子任务",
   TodoWrite: "任务列表",
+  todo: "任务列表",
   Skill: "加载技能",
   Skills: "管理技能",
   McpManager: "管理 MCP",
@@ -44,11 +47,14 @@ const TOOL_ICONS: Record<string, LucideIcon> = {
   write: Pencil,
   edit: Pencil,
   glob: Search,
+  find: Search,
+  ls: Search,
   grep: Search,
   WebFetch: Globe,
   WebSearch: Globe,
   Task: Bot,
   TodoWrite: ListTodo,
+  todo: ListTodo,
   Skill: Target,
   Skills: Library,
   McpManager: Wrench,
@@ -82,7 +88,7 @@ function getToolCategory(name: string): ToolCategory {
   const n = normalizeToolName(name);
   if (n === "bash") return "shell";
   if (["read", "write", "edit"].includes(n)) return "file";
-  if (["glob", "grep"].includes(n)) return "search";
+  if (["glob", "find", "ls", "grep"].includes(n)) return "search";
   if (["WebFetch", "WebSearch"].includes(n)) return "web";
   return "other";
 }
@@ -232,7 +238,10 @@ export function formatToolSummary(toolName: string, argsJson?: string): string {
     case "read":
     case "write":
       return path ? truncate(path, 160) : "";
+    case "find":
+      return truncate([pattern, path].filter(Boolean).join(" · "), 160);
     case "glob":
+    case "ls":
       return path ? truncate(path, 120) : "";
     case "grep": {
       const grepPath = path;
@@ -245,6 +254,8 @@ export function formatToolSummary(toolName: string, argsJson?: string): string {
       return query ? truncate(query, 120) : "";
     case "Task":
       return description ? truncate(description, 120) : "";
+    case "todo":
+      return pickString(args, ["text", "action"]);
     case "TodoWrite":
       return "更新待办";
     case "Skill":

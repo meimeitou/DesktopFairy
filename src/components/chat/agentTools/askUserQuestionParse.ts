@@ -16,6 +16,8 @@ export interface QuestionItem {
   secret?: boolean;
   /** Main-generated choice; the saved password itself must never enter toolArgs. */
   secretDefaultLabel?: string;
+  extensionDialog?: boolean;
+  placeholder?: string;
   options: QuestionOption[];
 }
 
@@ -37,7 +39,7 @@ function normalizeOption(opt: unknown): QuestionOption | null {
   return { label: labelRaw.trim(), description };
 }
 
-export function parseAskUserQuestions(msg: ChatMsg): QuestionItem[] {
+export function parseAskUserQuestions(msg: Pick<ChatMsg, "toolName" | "toolArgs">): QuestionItem[] {
   const input = getToolInput(msg.toolName || "AskUserQuestion", msg.toolArgs);
   const raw = input.questions;
   if (!Array.isArray(raw)) return [];
@@ -58,6 +60,8 @@ export function parseAskUserQuestions(msg: ChatMsg): QuestionItem[] {
       header: typeof q.header === "string" ? q.header : undefined,
       multiSelect: q.multiSelect === true,
       secret: q.secret === true,
+      extensionDialog: q.extensionDialog === true,
+      placeholder: typeof q.placeholder === "string" ? q.placeholder : undefined,
       secretDefaultLabel: q.secret === true && typeof q.secretDefaultLabel === "string" && q.secretDefaultLabel.trim()
         ? q.secretDefaultLabel.trim() : undefined,
       options,

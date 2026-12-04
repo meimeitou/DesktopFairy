@@ -158,7 +158,7 @@ export default function WebSearchSettingsSection({
         </div>
       )}
 
-      {cfg.provider === "searxng" ? (
+      {cfg.provider !== "duckduckgo" && (cfg.provider === "searxng" ? (
         <ApiUrlField
           label="实例 URL"
           value={cfg.searxngUrl || ""}
@@ -174,24 +174,17 @@ export default function WebSearchSettingsSection({
           defaultValue={meta.defaultApiUrl}
           placeholder={meta.apiUrlPlaceholder}
           onChange={(v) => {
-            if (cfg.provider === "duckduckgo") {
-              updateCfg({ duckduckgoApiUrl: v });
-            } else {
-              updateCfg({
-                [getApiUrlFieldName(cfg.provider)]: v,
-              } as Partial<WebSearchConfig>);
-            }
+            updateCfg({ [getApiUrlFieldName(cfg.provider)]: v } as Partial<WebSearchConfig>);
           }}
           onReset={() => {
-            if (cfg.provider === "duckduckgo") {
-              updateCfg({ duckduckgoApiUrl: meta.defaultApiUrl });
-            } else {
-              updateCfg({
-                [getApiUrlFieldName(cfg.provider)]: meta.defaultApiUrl,
-              } as Partial<WebSearchConfig>);
-            }
+            updateCfg({ [getApiUrlFieldName(cfg.provider)]: meta.defaultApiUrl } as Partial<WebSearchConfig>);
           }}
         />
+      ))}
+      {cfg.provider === "duckduckgo" && cfg.duckduckgoApiUrl !== meta.defaultApiUrl && (
+        <Button variant="outline" size="sm" onClick={() => updateCfg({ duckduckgoApiUrl: meta.defaultApiUrl })}>
+          恢复 DuckDuckGo 默认端点
+        </Button>
       )}
     </section>
   );
@@ -244,12 +237,8 @@ function getApiKeyFieldName(id: WebSearchProviderId): keyof WebSearchConfig {
   switch (id) {
     case "tavily":
       return "tavilyApiKey";
-    case "serpapi":
-      return "serpapiApiKey";
     case "brave":
       return "braveApiKey";
-    case "zhipu":
-      return "zhipuApiKey";
     default:
       return "tavilyApiKey";
   }
@@ -259,12 +248,8 @@ function getApiUrlFieldName(id: WebSearchProviderId): keyof WebSearchConfig {
   switch (id) {
     case "tavily":
       return "tavilyApiUrl";
-    case "serpapi":
-      return "serpapiApiUrl";
     case "brave":
       return "braveApiUrl";
-    case "zhipu":
-      return "zhipuApiUrl";
     default:
       return "tavilyApiUrl";
   }

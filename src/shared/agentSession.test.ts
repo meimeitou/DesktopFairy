@@ -230,6 +230,29 @@ describe("applyError", () => {
 });
 
 describe("applyToolEvent", () => {
+  it("restores an interrupted-looking approval only from a live tool snapshot", () => {
+    const state = {
+      ...emptyAgentSessionState(),
+      messages: [{
+        id: "card",
+        role: "assistant",
+        type: "tool",
+        content: "",
+        toolCallId: "call",
+        toolStatus: "error",
+        toolMessage: "会话恢复时工具未完成",
+      } satisfies ChatMsg],
+    };
+    const approval = {
+      requestId: "request", toolCallId: "call", toolName: "hello", approvalId: "approval",
+      status: "awaiting_approval" as const,
+    };
+    expect(applyToolEvent(state, approval).messages[0].toolStatus).toBe("error");
+    const restored = applyToolEvent(state, { ...approval, restoredActive: true }).messages[0];
+    expect(restored).toMatchObject({ toolStatus: "awaiting_approval", toolApprovalId: "approval" });
+    expect(restored.toolMessage).toBeUndefined();
+  });
+
   it("inserts a tool row before the trailing placeholder", () => {
     const state = beginSend(emptyAgentSessionState(), {
       requestId: "r1",
@@ -248,6 +271,19 @@ describe("applyToolEvent", () => {
     expect(next.messages.map((m) => m.role)).toEqual(["user", "assistant", "assistant"]);
     expect(next.messages[1].type).toBe("tool");
   });
+});
+
+it("replaces a recovered text part in its original position", () => {
+  const state = {
+    ...emptyAgentSessionState(),
+    messages: [
+      { id: "saved", role: "assistant", content: "before", partId: "part" } satisfies ChatMsg,
+      userMsg("follow-up"),
+    ],
+  };
+  const next = applyChunks(state, [{ partId: "part", text: "before and after", snapshot: true }], "");
+  expect(next.messages).toHaveLength(2);
+  expect(next.messages[0]).toMatchObject({ id: "saved", content: "before and after" });
 });
 
 describe("applyCitations / applyKnowledgeError", () => {

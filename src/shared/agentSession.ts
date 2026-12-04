@@ -63,6 +63,7 @@ export interface ChatChunkEvent {
   checkpoint?: ContextCheckpoint;
   requestId: string;
   partId?: string;
+  snapshot?: boolean;
   delta?: string;
   reasoning?: string;
 }
@@ -91,6 +92,7 @@ export interface AgentToolEvent {
   message?: string;
   resultPreview?: string;
   force?: boolean;
+  restoredActive?: boolean;
 }
 
 export interface CitationsEvent {
@@ -220,13 +222,13 @@ export function beginContinue(
 /** 流式文本增量（已由 chunkBuffer 合帧后的 parts）。 */
 export function applyChunks(
   state: AgentSessionState,
-  parts: Array<{ partId?: string; text: string }>,
+  parts: Array<{ partId?: string; text: string; snapshot?: boolean }>,
   reasoning: string,
 ): AgentSessionState {
   if (parts.length === 0 && !reasoning) return state;
   let messages = state.messages;
   for (const part of parts) {
-    messages = applyStreamTextPart(messages, part.partId, part.text);
+    messages = applyStreamTextPart(messages, part.partId, part.text, part.snapshot);
   }
   if (reasoning) {
     // 与流式期间 tool 轮次对齐：reasoning 归到第一条 assistant 回复。
@@ -346,6 +348,7 @@ export function applyToolEvent(
       toolMessage: event.message,
       toolResultPreview: event.resultPreview,
       toolForce: event.force,
+      restoredActive: event.restoredActive,
     }),
   };
 }

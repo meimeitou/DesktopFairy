@@ -9,8 +9,8 @@ import {
 
 describe('webSearch', () => {
   describe('WEB_SEARCH_PROVIDERS', () => {
-    it('should have 6 providers', () => {
-      expect(WEB_SEARCH_PROVIDERS).toHaveLength(6)
+    it('should have 4 providers', () => {
+      expect(WEB_SEARCH_PROVIDERS).toHaveLength(4)
     })
 
     it('should include all expected provider ids', () => {
@@ -18,10 +18,8 @@ describe('webSearch', () => {
       expect(ids).toEqual([
         'duckduckgo',
         'tavily',
-        'serpapi',
         'brave',
         'searxng',
-        'zhipu',
       ])
     })
 
@@ -49,9 +47,7 @@ describe('webSearch', () => {
 
     it('should have all API keys as empty strings', () => {
       expect(DEFAULT_WEB_SEARCH_CONFIG.tavilyApiKey).toBe('')
-      expect(DEFAULT_WEB_SEARCH_CONFIG.serpapiApiKey).toBe('')
       expect(DEFAULT_WEB_SEARCH_CONFIG.braveApiKey).toBe('')
-      expect(DEFAULT_WEB_SEARCH_CONFIG.zhipuApiKey).toBe('')
     })
   })
 
@@ -60,11 +56,6 @@ describe('webSearch', () => {
       const meta = getWebSearchProviderMeta('duckduckgo')
       expect(meta.id).toBe('duckduckgo')
       expect(meta.label).toBeTruthy()
-    })
-
-    it('should return correct meta for zhipu', () => {
-      const meta = getWebSearchProviderMeta('zhipu')
-      expect(meta.id).toBe('zhipu')
     })
 
     it('should return first provider for unknown id', () => {
@@ -127,15 +118,15 @@ describe('webSearch', () => {
 
     it('should handle complete config with all fields', () => {
       const input = {
-        provider: 'zhipu',
-        zhipuApiKey: 'test-key',
-        zhipuApiUrl: 'https://custom.zhipu.cn/api',
+        provider: 'brave',
+        braveApiKey: 'test-key',
+        braveApiUrl: 'https://custom.brave.cn/api',
         tavilyApiKey: 'other-key',
       }
       const result = normalizeWebSearchConfig(input)
-      expect(result.provider).toBe('zhipu')
-      expect(result.zhipuApiKey).toBe('test-key')
-      expect(result.zhipuApiUrl).toBe('https://custom.zhipu.cn/api')
+      expect(result.provider).toBe('brave')
+      expect(result.braveApiKey).toBe('test-key')
+      expect(result.braveApiUrl).toBe('https://custom.brave.cn/api')
       expect(result.tavilyApiKey).toBe('other-key')
     })
   })

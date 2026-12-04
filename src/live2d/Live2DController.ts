@@ -8,7 +8,7 @@ import { CubismWebGLOffscreenManager } from '@framework/rendering/cubismoffscree
 
 import { Live2DModel } from './Live2DModel';
 import { TextureManager } from './TextureManager';
-import { updateTime } from './pal';
+import { createLive2DFrameClock } from './frameClock';
 import { MotionGroupIdle, PriorityForce } from './define';
 import { InvalidMotionQueueEntryHandleValue } from '@framework/motion/cubismmotionqueuemanager';
 import {
@@ -24,6 +24,7 @@ export class Live2DController {
   private _textureManager: TextureManager | null = null;
   private _model: Live2DModel | null = null;
   private _rafId: number | null = null;
+  private _frameTimer: ReturnType<typeof setTimeout> | null = null;
   private _running = false;
   private _resizeObserver: ResizeObserver | null = null;
   private _scale = 1.0;
@@ -42,8 +43,7 @@ export class Live2DController {
    * (e.g. "/models/Hiyori/Hiyori.model3.json"), then call run() to start
    * the render loop.
    *
-   * Returns a Promise that resolves when the model is fully loaded and
-   * rendering has begun.  Throws on any load failure.
+   * Returns once the model is loaded. The window starts rendering when visible.
    */
   async initialize(modelUrl: string): Promise<void> {
     // Create the abort controller first so release() can always cancel
@@ -104,9 +104,6 @@ export class Live2DController {
     // ── Resize observer ─────────────────────────────────────────────────────
     this._resizeObserver = new ResizeObserver(() => this._resizeCanvas());
     this._resizeObserver.observe(this._canvas);
-
-    // ── Start render loop ───────────────────────────────────────────────────
-    this.run();
   }
 
   setScale(scale: number): void {
@@ -132,16 +129,34 @@ export class Live2DController {
       cancelAnimationFrame(this._rafId);
       this._rafId = null;
     }
+    if (this._frameTimer !== null) {
+      clearTimeout(this._frameTimer);
+      this._frameTimer = null;
+    }
   }
 
   /** Start (or resume) the requestAnimationFrame render loop. */
   run(): void {
-    if (this._released || !this._gl || this._running) return;
+    if (this._released || !this._gl || !this._model?.isLoaded || this._running) return;
     this._running = true;
-    const loop = () => {
+    const frameTime = createLive2DFrameClock();
+    const requestDraw = () => {
+      this._frameTimer = null;
+      this._rafId = requestAnimationFrame(loop);
+    };
+    const scheduleDraw = () => {
+      const delay = frameTime.delayUntilDrawRequest(performance.now());
+      if (delay > 1) this._frameTimer = setTimeout(requestDraw, delay);
+      else requestDraw();
+    };
+    const loop = (timestamp: number) => {
+      this._rafId = null;
       if (!this._running) return;
-
-      updateTime();
+      const dt = frameTime.advance(timestamp);
+      if (dt === null) {
+        scheduleDraw();
+        return;
+      }
 
       const gl = this._gl!;
       const canvas = this._canvas;
@@ -180,16 +195,15 @@ export class Live2DController {
           );
         }
 
-        this._model.update();
+        this._model.update(dt);
         this._model.draw(projection);
 
         CubismWebGLOffscreenManager.getInstance().endFrameProcess(gl);
         CubismWebGLOffscreenManager.getInstance().releaseStaleRenderTextures(gl);
       }
-
-      this._rafId = requestAnimationFrame(loop);
+      scheduleDraw();
     };
-    this._rafId = requestAnimationFrame(loop);
+    requestDraw();
   }
 
   /** Stop the render loop and free all resources. Idempotent. */

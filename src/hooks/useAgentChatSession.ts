@@ -97,6 +97,12 @@ export function useAgentChatSession(options: UseAgentChatSessionOptions) {
     const handleChunk = (event: ChatChunkEvent) => {
       const key = optionsRef.current.resolveKey(event.requestId);
       if (!key) return;
+      if (event.snapshot && event.delta) {
+        chunkBuffer.flushRequest(event.requestId);
+        optionsRef.current.patchState(key, (prev) =>
+          applyChunks(prev, [{ partId: event.partId, text: event.delta!, snapshot: true }], ""));
+        return;
+      }
       if (event.checkpoint) {
         chunkBuffer.flushRequest(event.requestId);
         optionsRef.current.patchState(key, (prev) => applyContextCheckpoint(prev, event.checkpoint!));

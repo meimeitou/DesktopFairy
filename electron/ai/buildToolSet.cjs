@@ -1,6 +1,5 @@
 const debug = require('node:util').debuglog('desktopfairy-context');
 const { estimateTokens } = require('./contextTokens.cjs');
-const { tool, jsonSchema } = require('ai');
 const agentTools = require('../agentTools.cjs');
 const { boundToolOutput } = require('./toolResultStore.cjs');
 const READ_TOOL_RESULT_DEFINITION = {
@@ -49,7 +48,7 @@ function mergeSignals(streamSignal, toolSignal) {
 }
 
 /**
- * Build AI SDK ToolSet from OpenAI function definitions + DesktopFairy executor deps.
+ * Build executable tool contracts from DesktopFairy function definitions.
  * @param {Array<{ type: string, function: { name, description, parameters } }>} definitions
  * @param {object} deps - passed through to executeAgentTool
  */
@@ -60,11 +59,12 @@ function buildToolSet(definitions, deps) {
     const fn = def?.function;
     if (!fn?.name || (deps.resultStore && RESULT_TOOL_DEFINITIONS.some((item) => item.function.name === fn.name))) continue;
     const toolName = fn.name;
-    const parameters = fn.parameters || { type: 'object', properties: {} };
+    const nativeTool = deps.nativeTools?.get(toolName);
+    const parameters = nativeTool?.parameters || fn.parameters || { type: 'object', properties: {} };
 
-    tools[toolName] = tool({
-      description: fn.description || toolName,
-      inputSchema: jsonSchema(parameters),
+    tools[toolName] = {
+      description: nativeTool?.description || fn.description || toolName,
+      inputSchema: parameters,
       execute: async (args, { toolCallId, abortSignal }) => {
         // Per-tool cancel (renderer 取消按钮): aborting this controller fires
         // the merged signal; executors return an aborted result and we throw
@@ -87,6 +87,7 @@ function buildToolSet(definitions, deps) {
           const mergedDeps = {
             ...deps,
             signal: mergedSignal,
+            nativeTool,
           };
           const result = await agentTools.executeAgentTool(toolCall, mergedDeps);
           if (result.aborted || mergedSignal.aborted) {
@@ -101,6 +102,7 @@ function buildToolSet(definitions, deps) {
           if (result.denied) {
             return { ok: false, error: 'User denied tool execution' };
           }
+          if (result.nativeResult) return result.nativeResult;
           const text = result.resultText || '';
           let output;
           try {
@@ -121,12 +123,12 @@ function buildToolSet(definitions, deps) {
           unregisterToolAbort(toolCallId);
         }
       },
-    });
+    };
   }
   if (deps.resultStore) {
-    tools.read_tool_result = tool({
+    tools.read_tool_result = {
       description: READ_TOOL_RESULT_DEFINITION.function.description,
-      inputSchema: jsonSchema(READ_TOOL_RESULT_DEFINITION.function.parameters),
+      inputSchema: READ_TOOL_RESULT_DEFINITION.function.parameters,
       execute: async ({ resultId, offset, maxTokens }, { abortSignal }) => {
         abortSignal?.throwIfAborted();
         const page = await deps.resultStore.read(resultId, {
@@ -135,19 +137,20 @@ function buildToolSet(definitions, deps) {
         abortSignal?.throwIfAborted();
         return page;
       },
-    });
-    tools.search_tool_result = tool({
+    };
+    tools.search_tool_result = {
       description: SEARCH_TOOL_RESULT_DEFINITION.function.description,
-      inputSchema: jsonSchema(SEARCH_TOOL_RESULT_DEFINITION.function.parameters),
+      inputSchema: SEARCH_TOOL_RESULT_DEFINITION.function.parameters,
       execute: async ({ resultId, query, maxTokens }, { abortSignal }) => {
         abortSignal?.throwIfAborted();
         const result = await deps.resultStore.search(resultId, {
           query, maxTokens: Math.min(maxTokens || 2000, Math.max(64, outputBudget - 240)),
+          signal: abortSignal,
         });
         abortSignal?.throwIfAborted();
         return boundToolOutput(result, deps.resultStore, outputBudget);
       },
-    });
+    };
   }
   return tools;
 }

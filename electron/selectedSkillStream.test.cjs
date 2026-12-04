@@ -14,6 +14,7 @@ let snapshot;
 let restore;
 let mcpOverride;
 let activeMcpIds;
+let activeStreams;
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-stream-'));
   handlers = {};
@@ -23,12 +24,14 @@ beforeEach(() => {
   snapshot = { sshHosts: [] };
   mcpOverride = undefined;
   activeMcpIds = new Set(['default', 'dns', 'logs']);
+  activeStreams = new Map();
   const diskConfig = { id: 'agent', enabledSkillIds: ['automatic'], mcpServerIds: ['default'], maxTurns: 4 };
   const originalLoad = Module._load;
   const entry = require.resolve('./aiStreamService.cjs');
   const oldEntry = require.cache[entry];
   const stubs = {
     './ai/streamManager/AiStreamManager.cjs': { manager: {
+      activeStreams,
       startStream: (args) => { starts.push(args); return { mode: 'started', requestId: args.requestId }; },
       attach: () => {},
     } },
@@ -120,4 +123,14 @@ it('rejects invalid host selection before starting model or tools', async () => 
   expect(contexts[1].selectedHosts).toEqual([]);
   expect((await send(undefined, [host], 'ordinary-chat')).mode).toBe('invalid_hosts');
   expect(starts).toHaveLength(2);
+});
+
+it('preserves an active stream if another request starts during skill preflight', async () => {
+  const loaded = Promise.withResolvers();
+  skillService.loadSelectedSkills = () => loaded.promise;
+  const result = send(['manual']);
+  activeStreams.set('terminal:preview', { status: 'streaming', requestId: 'winner' });
+  loaded.resolve({ ids: ['manual'], errors: {}, prompt: 'Instructions' });
+  expect(await result).toEqual({ mode: 'blocked', requestId: 'winner' });
+  expect(starts).toHaveLength(0);
 });

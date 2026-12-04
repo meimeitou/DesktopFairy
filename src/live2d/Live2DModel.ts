@@ -42,7 +42,7 @@ import {
   ShaderPath,
   MotionGroupIdle,
 } from './define';
-import { getDeltaTime, printMessage } from './pal';
+import { printMessage } from './pal';
 
 export class Live2DModel extends CubismUserModel {
   // ── internal state ─────────────────────────────────────────────────────────
@@ -160,10 +160,9 @@ export class Live2DModel extends CubismUserModel {
 
   // ── per-frame update & draw ───────────────────────────────────────────────
 
-  update(): void {
+  update(dt: number): void {
     if (!this._loaded) return;
 
-    const dt = getDeltaTime();
     this._userTimeSeconds += dt;
 
     this._model.loadParameters();

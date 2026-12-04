@@ -1,13 +1,14 @@
 const fs = require('fs');
 const path = require('path');
 const { app } = require('electron');
-const { buildSkillsPrompt } = require('./agentSkillService.cjs');
-const { testWebSearchConfig } = require('./agentBuiltinExecutors.cjs');
+const { testWebSearchConfig } = require('./ai/piWebTools.cjs');
 const { getChatModeSuffix } = require('./agentBuiltinCatalog.cjs');
 const { normalizeWebSearchConfig } = require('./webSearchProviders.cjs');
 const { formatSystemDateLine } = require('./systemDate.cjs');
 
 function getCurrentWebSearchConfig() {
+  const current = require('./settingsSnapshot.cjs').getSnapshot()?.webSearch;
+  if (current) return normalizeWebSearchConfig(current);
   try {
     const settingsPath = path.join(app.getPath('userData'), 'da_settings.json');
     const raw = fs.readFileSync(settingsPath, 'utf8');
@@ -43,10 +44,10 @@ function buildToolListPrompt(enabledToolNames, context) {
   let names = enabledToolNames;
   if (!Array.isArray(names) || names.length === 0) {
     names = (context === 'terminal'
-      ? 'read/write/edit/Terminal/glob/grep/WebSearch/WebFetch/Skills'
+      ? 'Terminal/WebSearch/WebFetch/Skills'
       : context === 'terminal-local'
-      ? 'read/write/edit/bash/glob/grep/ssh_exec/ssh_hosts/WebSearch/WebFetch/Skills'
-      : 'read/write/edit/bash/glob/grep/WebSearch/WebFetch/Skills'
+      ? 'read/write/edit/bash/find/ls/grep/ssh_exec/ssh_hosts/WebSearch/WebFetch/Skills'
+      : 'read/write/edit/bash/find/ls/grep/WebSearch/WebFetch/Skills'
     ).split('/');
   }
   const visible = names.filter((n) => !TOOLS_WITH_OWN_SECTION.has(n));
@@ -102,8 +103,9 @@ function buildAgentSystemPrompt(agentConfig, context = 'local', terminalState = 
   if (agentConfig?.user?.trim()) {
     parts.push('# 用户档案\n\n' + agentConfig.user.trim());
   }
-  const skillsBlock = buildSkillsPrompt(agentConfig?.enabledSkillIds);
-  if (skillsBlock) parts.push(skillsBlock);
+  if (enabledToolNames.includes('Skills')) {
+    parts.push('## 技能\n\n用 Skills 管理已安装技能。只有已启用的技能可按需加载。安装或删除技能须经用户批准。');
+  }
   const toolList = buildToolListPrompt(enabledToolNames, context);
   if (toolList) {
     parts.push(
@@ -145,7 +147,7 @@ function buildAgentSystemPrompt(agentConfig, context = 'local', terminalState = 
   );
   if (enabledToolNames.includes('WebSearch') || enabledToolNames.includes('WebFetch')) {
     parts.push(
-      '## 网络来源引用\n\n搜索片段用于筛选来源。需要验证结论时，传具体问题给 WebFetch；已保存的资料可用 search_tool_result 定位和 read_tool_result 补读。\n\n本轮使用了网络搜索/抓取时，回复正文中在对应结论后标注来源序号（如「……发布于 2024 年[1]」）。序号与本轮 WebSearch/WebFetch 结果的出现顺序一致（第 1 次调用的第 1 条结果为 [1]，依次累加）。界面会在回复下方按同一顺序生成可点击的来源列表，你**不要**自己罗列 URL 或链接，只写 [n] 序号即可。没有使用网络工具时不要标序号。'
+      '## 网络来源引用\n\n搜索片段用于筛选来源。需要验证结论时，用 WebFetch 获取页面原文；已保存的资料可用 search_tool_result 定位和 read_tool_result 补读。\n\n本轮使用了网络搜索/抓取时，回复正文中在对应结论后标注来源序号（如「……发布于 2024 年[1]」）。序号与本轮 WebSearch/WebFetch 结果的出现顺序一致（第 1 次调用的第 1 条结果为 [1]，依次累加）。界面会在回复下方按同一顺序生成可点击的来源列表，你**不要**自己罗列 URL 或链接，只写 [n] 序号即可。没有使用网络工具时不要标序号。'
     );
   }
   if (enabledToolNames.includes('AskUserQuestion')) {

@@ -1,5 +1,5 @@
 const inputRuntime = require('./ai/agentInputRuntime.cjs');
-const { toCoreMessages } = require('./ai/messages.cjs');
+const { toPiUserContent } = require('./ai/piMessages.cjs');
 const { manager } = require('./ai/streamManager/AiStreamManager.cjs');
 const { createChunkBridge } = require('./ai/chunkBridge.cjs');
 const { broadcastToTopic, sendToWebContents } = require('./ai/topicBroadcast.cjs');
@@ -32,6 +32,7 @@ function registerAiStreamHandlers(ipcMain, deps) {
       const topicId = `terminal:${tabId}`;
       manager.abort(topicId);
       inputRuntime.queue.clear(topicId);
+      require('./ai/piSessionHistory.cjs').deletePiSession(topicId);
       require('./sudoPasswordCache.cjs').clearTopic(topicId);
     }
   });
@@ -52,7 +53,7 @@ function registerAiStreamHandlers(ipcMain, deps) {
     const entry = manager.activeStreams.get(topicId);
     if (!entry || entry.requestId !== requestId || entry.status !== 'streaming' ||
         entry.controller.signal.aborted || entry.acceptingInput === false) return { mode: 'inactive' };
-    toCoreMessages([input?.apiMessage]);
+    toPiUserContent(input?.apiMessage?.content);
     inputRuntime.queue.enqueue(topicId, input);
     return { mode: 'queued', ...publishInputs(topicId, event.sender) };
   });
@@ -108,10 +109,14 @@ function registerAiStreamHandlers(ipcMain, deps) {
     if (Object.keys(selected.errors).length) {
       return { mode: 'invalid_hosts', requestId, hostErrors: selected.errors };
     }
-    const selectedSkills = require('./agentSkillService.cjs').loadSelectedSkills(payload?.selectedSkillIds);
+    const selectedSkills = await require('./agentSkillService.cjs').loadSelectedSkills(payload?.selectedSkillIds);
     if (Object.keys(selectedSkills.errors).length) {
       return { mode: 'invalid_skills', requestId, skillErrors: selectedSkills.errors };
     }
+    // Another request can claim this topic while the skill preflight loads Pi.
+    const active = manager.activeStreams?.get(topicId);
+    if (active?.status === 'streaming') return { mode: 'blocked', requestId: active.requestId };
+
     const agentConfig = {
       ...resolved.agentConfig,
       mcpServerIds: [...(deps.getTopicMcpServerIds?.(topicId)
@@ -145,14 +150,21 @@ function registerAiStreamHandlers(ipcMain, deps) {
     // guard can run before the pop — a stale ID in the queue must not cause the
     // user's latest message to be silently dropped from both apiMessages and the queue.
     const lastApiMsg = apiMessages.at(-1);
+    let queuedInitialInput = false;
     if (inputRuntime.queue.pending(topicId).length && payload.userMessage && lastApiMsg?.role === 'user' &&
         !inputRuntime.queue.pending(topicId).some((r) => r.message.id === payload.userMessage.id)) {
       apiMessages.pop();
+      queuedInitialInput = true;
       inputRuntime.queue.enqueue(topicId, { message: payload.userMessage, apiMessage: lastApiMsg });
       publishInputs(topicId, sender);
     }
     const streamCtx = {
       compact: payload.compact === true,
+      continueRun: payload.continue === true,
+      contextEpoch: typeof payload.contextEpoch === 'string' ? payload.contextEpoch : '',
+      rewindMessageId: typeof payload.rewindMessageId === 'string' ? payload.rewindMessageId : undefined,
+      userMessageId: payload.userMessage?.id,
+      queuedInitialInput,
       manager,
       topicId,
       requestId,
@@ -160,6 +172,7 @@ function registerAiStreamHandlers(ipcMain, deps) {
       sender,
       agentConfig,
       selectedSkillsPrompt: selectedSkills.prompt,
+      selectedSkillIds: selectedSkills.ids,
       selectedHosts: selected.hosts,
       apiConfig,
       apiMessages,
@@ -172,7 +185,6 @@ function registerAiStreamHandlers(ipcMain, deps) {
       parentWindow,
       hostConversationService: deps.hostConversationService,
       protectedDir: deps.protectedDir,
-      mcpRuntime: null,
     };
 
     streamCtx.inputs = {
@@ -180,7 +192,9 @@ function registerAiStreamHandlers(ipcMain, deps) {
       consume: () => {
         const items = inputRuntime.queue.consume(topicId, requestId, { selectedHosts: selected.hosts, selectedSkillIds: selectedSkills.ids });
         if (items.length) publishInputs(topicId, sender);
-        return { items: items.map((row) => row.message), messages: toCoreMessages(items.map((row) => row.apiMessage)) };
+        return { items: items.map((row) => row.message), messages: items.map((row) => ({
+          role: 'user', content: toPiUserContent(row.apiMessage.content), timestamp: row.message.timestamp,
+        })) };
       },
       seal: () => {
         const entry = manager.activeStreams?.get(topicId);
@@ -201,12 +215,12 @@ function registerAiStreamHandlers(ipcMain, deps) {
         legacySend('chat:stream:done', {
           requestId,
           isCompact: streamCtx.compact,
+          aborted: donePayload.status === 'aborted' || undefined,
           maxTurnsReached: donePayload.maxTurnsReached || undefined,
           tools: bridge.getToolSnapshot(),
           usage: donePayload.usage || undefined,
         });
         topicAgentState.delete(topicId);
-        streamCtx.mcpRuntime?.dispose?.();
       },
       onError: (errPayload) => {
         if (errPayload.aborted) {
@@ -220,7 +234,6 @@ function registerAiStreamHandlers(ipcMain, deps) {
           legacySend('chat:stream:error', { requestId, message: errPayload.message });
         }
         topicAgentState.delete(topicId);
-        streamCtx.mcpRuntime?.dispose?.();
       },
     });
 

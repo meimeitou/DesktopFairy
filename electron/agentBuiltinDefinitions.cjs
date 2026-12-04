@@ -16,91 +16,6 @@ const TOOL_LABELS = Object.fromEntries(CLAUDE_CODE_BUILTIN_TOOLS.map((t) => [t.i
 function getOpenAiToolParameters(toolId) {
   if (toolId.startsWith('browser_')) return require('./browserToolDefinitions.cjs').parameters(toolId);
   switch (toolId) {
-    case 'read':
-      return {
-        type: 'object',
-        properties: {
-          path: {
-            type: 'string',
-            description:
-              'File or directory path, optionally with trailing line selectors: :50, :50-100, :50+20, :5-16,40-80, :raw, :50-100:raw',
-          },
-        },
-        required: ['path'],
-      };
-    case 'write':
-      return {
-        type: 'object',
-        properties: {
-          path: { type: 'string' },
-          content: { type: 'string' },
-        },
-        required: ['path', 'content'],
-      };
-    case 'edit':
-      return {
-        type: 'object',
-        properties: {
-          input: {
-            type: 'string',
-            description: 'One or more [PATH#TAG] hashline patch sections',
-          },
-        },
-        required: ['input'],
-      };
-    case 'bash':
-      return {
-        type: 'object',
-        properties: {
-          command: { type: 'string' },
-          timeout: {
-            type: 'number',
-            description: 'Seconds. Default 300; 0 disables; clamped 1..3600',
-          },
-          cwd: {
-            type: 'string',
-            description:
-              'Working directory (must exist). Leading \'cd <path> &&\' is rewritten into cwd',
-          },
-          env: {
-            type: 'object',
-            additionalProperties: { type: 'string' },
-          },
-        },
-        required: ['command'],
-      };
-    case 'grep':
-      return {
-        type: 'object',
-        properties: {
-          pattern: { type: 'string' },
-          path: {
-            type: 'string',
-            description:
-              'File, directory, glob-like path, or \';\'-separated list. Default \'.\'',
-          },
-          case: { type: 'boolean', description: 'Case-sensitive (default true)' },
-          gitignore: { type: 'boolean', description: 'Respect .gitignore (default true)' },
-          skip: {
-            type: 'number',
-            description: 'File-page offset for multi-file results',
-          },
-        },
-        required: ['pattern'],
-      };
-    case 'glob':
-      return {
-        type: 'object',
-        properties: {
-          path: {
-            type: 'string',
-            description: 'Glob, file, directory, or \';\'-separated list. Default \'.\'',
-          },
-          hidden: { type: 'boolean' },
-          gitignore: { type: 'boolean' },
-          limit: { type: 'number', description: 'Max paths (default/max 200)' },
-        },
-      };
     case 'WebSearch':
       return {
         type: 'object',
@@ -121,31 +36,9 @@ function getOpenAiToolParameters(toolId) {
             items: { type: 'string' },
             description: 'One or more URLs to fetch',
           },
-          prompt: { type: 'string', description: 'Optional question about the page. Returns matching excerpts with character offsets when available. Use search_tool_result or read_tool_result with resultId for extracted text, or rawResultId for the original response.' },
+          prompt: { type: 'string', description: 'Optional question about the page. Returns matching excerpts with character offsets when available. Use search_tool_result or read_tool_result with resultId for extracted text.' },
         },
         required: [],
-      };
-    case 'TodoWrite':
-      return {
-        type: 'object',
-        properties: {
-          todos: {
-            type: 'array',
-            items: {
-              type: 'object',
-              properties: {
-                content: { type: 'string' },
-                status: {
-                  type: 'string',
-                  enum: ['pending', 'in_progress', 'completed'],
-                },
-                activeForm: { type: 'string' },
-              },
-              required: ['content', 'status', 'activeForm'],
-            },
-          },
-        },
-        required: ['todos'],
       };
     case 'Skills':
       return {
@@ -155,13 +48,13 @@ function getOpenAiToolParameters(toolId) {
             type: 'string',
             enum: ['load', 'list', 'search', 'install', 'remove', 'init', 'register'],
           },
-          skill: { type: 'string', description: 'Skill id for action=load' },
+          skill: { type: 'string', description: 'Skill id, name, or the absolute SKILL.md path from the catalog for action=load' },
           args: {
             type: 'string',
             description: 'Optional invocation context for action=load',
           },
           query: { type: 'string' },
-          identifier: { type: 'string' },
+          identifier: { type: 'string', description: 'Marketplace identifier from search, usually owner/repo@skill' },
           name: { type: 'string' },
         },
         required: ['action'],
@@ -227,6 +120,8 @@ function getOpenAiToolParameters(toolId) {
         type: 'object',
         properties: {
           path: { type: 'string', description: '远程文件路径（可相对当前 cwd）' },
+          offset: { type: 'integer', minimum: 1, description: '起始行，从 1 开始' },
+          limit: { type: 'integer', minimum: 1, description: '最大行数，目录场景为最大条目数' },
           hostId: { type: 'string', description: '已确认目标在 ssh_hosts(list) 中的真实 id；用户的简称、部分 IP 或用途描述须先筛选并确认，不得直接作为 hostId。缺省为对话所属主机' },
         },
         required: ['path'],
@@ -236,8 +131,8 @@ function getOpenAiToolParameters(toolId) {
         type: 'object',
         properties: {
           path: { type: 'string', description: '搜索根目录（缺省为当前 cwd）' },
+          pattern: { type: 'string', description: '匹配相对路径的 glob，默认 **/*' },
           hidden: { type: 'boolean', description: '是否包含点文件（默认 false）' },
-          gitignore: { type: 'boolean', description: '兼容参数：远端不解析 .gitignore，仅应用内置排除集' },
           limit: { type: 'number', description: '最大返回条数' },
           hostId: { type: 'string', description: '已确认目标在 ssh_hosts(list) 中的真实 id；用户的简称、部分 IP 或用途描述须先筛选并确认，不得直接作为 hostId。缺省为对话所属主机' },
         },
@@ -246,11 +141,12 @@ function getOpenAiToolParameters(toolId) {
       return {
         type: 'object',
         properties: {
-          pattern: { type: 'string', description: 'JS 正则表达式' },
+          pattern: { type: 'string', description: 'ripgrep 正则表达式' },
           path: { type: 'string', description: '搜索根目录（缺省为当前 cwd）' },
+          literal: { type: 'boolean', description: '按字面匹配文本（默认 false）' },
+          limit: { type: 'integer', minimum: 1, description: '单次最多返回的匹配行数' },
           case: { type: 'boolean', description: '是否区分大小写（默认 true）' },
-          gitignore: { type: 'boolean', description: '兼容参数：远端不解析 .gitignore，仅应用内置排除集' },
-          skip: { type: 'number', description: '跳过前 N 条匹配，用于分页' },
+          skip: { type: 'number', description: '文件分页索引，从 0 开始' },
           hostId: { type: 'string', description: '已确认目标在 ssh_hosts(list) 中的真实 id；用户的简称、部分 IP 或用途描述须先筛选并确认，不得直接作为 hostId。缺省为对话所属主机' },
         },
         required: ['pattern'],
@@ -269,10 +165,18 @@ function getOpenAiToolParameters(toolId) {
       return {
         type: 'object',
         properties: {
-          input: { type: 'string', description: 'hashline patch 文本（[file#TAG] 头 + PUT/CUT 操作）' },
+          path: { type: 'string', description: '远程文件路径（可相对当前 cwd）' },
+          edits: { type: 'array', minItems: 1, items: {
+            type: 'object',
+            properties: {
+              oldText: { type: 'string', description: '要替换的原文，必须精确且唯一匹配' },
+              newText: { type: 'string', description: '替换后的文本' },
+            },
+            required: ['oldText', 'newText'],
+          } },
           hostId: { type: 'string', description: '已确认目标在 ssh_hosts(list) 中的真实 id；用户的简称、部分 IP 或用途描述须先筛选并确认，不得直接作为 hostId。缺省为对话所属主机' },
         },
-        required: ['input'],
+        required: ['path', 'edits'],
       };
     case 'ssh_cwd':
       return {

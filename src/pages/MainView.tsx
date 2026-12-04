@@ -1,4 +1,3 @@
-import { Button } from "@cherrystudio/ui";
 import { MessageSquare, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -129,9 +128,11 @@ export default function MainView() {
 
       {isHovered && (
         <div className="hover-overlay">
-          <Button variant="default" size="sm" className="hover-chat-btn" title="开始聊天" onClick={() => api.invoke("open_chat_window")}><MessageSquare size={12} />
-            开始聊天
-          </Button>
+          <button type="button" className="hover-chat-btn" aria-label="开始聊天" title="开始聊天"
+            onClick={() => api.invoke("open_chat_window")}>
+            <MessageSquare size={16} aria-hidden />
+            <span>开始聊天</span>
+          </button>
         </div>
       )}
     </div>

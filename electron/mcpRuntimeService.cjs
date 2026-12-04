@@ -1,5 +1,4 @@
 const { app, BrowserWindow, net } = require('electron');
-const crypto = require('crypto');
 
 // Lazy-loaded MCP SDK modules (ESM, loaded via dynamic import).
 let sdkModules = null;
@@ -36,7 +35,6 @@ function getMcpServerService() {
 }
 
 const MCP_CONNECT_TIMEOUT_MS = 180_000;
-const DEFAULT_TOOL_TIMEOUT_MS = 60_000;
 const LOG_BUFFER_LIMIT = 200;
 
 class ServerLogBuffer {
@@ -71,7 +69,6 @@ class ServerLogBuffer {
 
 const clients = new Map(); // serverKey -> { client, server }
 const pendingClients = new Map(); // serverKey -> Promise<Client>
-const activeToolCalls = new Map(); // callId -> AbortController
 const statusMap = new Map(); // serverId -> { state, lastError, checkedAt }
 const serverLogs = new ServerLogBuffer();
 
@@ -120,7 +117,14 @@ function emitLog(server, entry) {
   broadcast('mcp:servers:log', { serverId: server.id, ...entry });
 }
 
-async function initTransport(server) {
+async function initTransport(server, requestSignal = () => undefined) {
+  const networkFetch = (url, init = {}) => {
+    const signals = [init.signal, requestSignal()].filter(Boolean);
+    return net.fetch(typeof url === 'string' ? url : url.toString(), {
+      ...init,
+      ...(signals.length ? { signal: AbortSignal.any(signals) } : {}),
+    });
+  };
   const sdk = await loadSdk();
 
   if (server.type === 'stdio' || (!server.type && server.command)) {
@@ -148,15 +152,16 @@ async function initTransport(server) {
 
     if (server.type === 'streamableHttp') {
       return new sdk.StreamableHTTPClientTransport(url, {
-        fetch: async (fetchUrl, init) => net.fetch(typeof fetchUrl === 'string' ? fetchUrl : fetchUrl.toString(), init),
+        fetch: networkFetch,
         requestInit: { headers },
       });
     }
 
     // Default remote transport is SSE.
     return new sdk.SSEClientTransport(url, {
+      fetch: networkFetch,
       eventSourceInit: {
-        fetch: async (fetchUrl, init) => net.fetch(typeof fetchUrl === 'string' ? fetchUrl : fetchUrl.toString(), init),
+        fetch: networkFetch,
       },
       requestInit: { headers },
     });
@@ -268,60 +273,6 @@ async function closeClientsForServerId(serverId) {
   await Promise.allSettled(keys.map((key) => closeClient(key)));
 }
 
-async function callTool({ serverId, name, args, callId }) {
-  const { getServerById } = getMcpServerService();
-  const server = await getServerById(serverId);
-  if (!server) throw new Error(`MCP server ${serverId} not found`);
-
-  const client = await getOrCreateClient(server);
-  const toolCallId = callId || crypto.randomUUID();
-  const abortController = new AbortController();
-  activeToolCalls.set(toolCallId, abortController);
-
-  const timeout = server.timeout ? Math.max(1000, server.timeout * 1000) : DEFAULT_TOOL_TIMEOUT_MS;
-  const callOptions = {
-    onprogress: (progress) => {
-      const ratio = progress.total ? progress.progress / progress.total : 0;
-      broadcast('mcp:tool:progress', { callId: toolCallId, progress: ratio });
-    },
-    timeout,
-    signal: abortController.signal,
-  };
-  if (server.longRunning) {
-    callOptions.resetTimeoutOnProgress = true;
-    callOptions.maxTotalTimeout = 10 * 60 * 1000;
-  }
-
-  try {
-    emitLog(server, { timestamp: Date.now(), level: 'info', message: `Calling tool: ${name}`, source: 'client' });
-    const result = await client.callTool(
-      { name, arguments: args || {} },
-      undefined,
-      callOptions,
-    );
-    emitLog(server, { timestamp: Date.now(), level: 'info', message: `Tool completed: ${name}`, source: 'client' });
-    return result;
-  } catch (error) {
-    emitLog(server, {
-      timestamp: Date.now(),
-      level: 'error',
-      message: `Tool failed: ${name} - ${error instanceof Error ? error.message : String(error)}`,
-      source: 'client',
-    });
-    throw error;
-  } finally {
-    activeToolCalls.delete(toolCallId);
-  }
-}
-
-function abortTool(callId) {
-  const controller = activeToolCalls.get(callId);
-  if (!controller) return false;
-  controller.abort();
-  activeToolCalls.delete(callId);
-  return true;
-}
-
 async function checkConnectivity(serverId) {
   const { getServerById } = getMcpServerService();
   const server = await getServerById(serverId);
@@ -344,6 +295,7 @@ async function stopServer(serverId) {
   const { getServerById } = getMcpServerService();
   const server = await getServerById(serverId);
   if (!server) return;
+  require('./ai/piMcp.cjs').invalidatePiMcpServer(server.id);
   emitStatus(server.id, 'disabled');
   emitLog(server, { timestamp: Date.now(), level: 'info', message: 'Server stopped', source: 'client' });
   await closeClientsForServerId(server.id);
@@ -391,7 +343,6 @@ async function disposeAll() {
   const keys = Array.from(clients.keys());
   await Promise.allSettled(keys.map((key) => closeClient(key)));
   pendingClients.clear();
-  activeToolCalls.clear();
   statusMap.clear();
   serverLogs.clear();
 }
@@ -418,17 +369,15 @@ function registerMcpRuntimeHandlers(ipcMain) {
     return getServerLogs(String(id));
   });
 
-  ipcMain.handle('mcp:servers:abort_tool', async (_event, { callId }) => {
-    if (!callId) throw new Error('callId required');
-    return abortTool(String(callId));
-  });
+
 }
 
 module.exports = {
   registerMcpRuntimeHandlers,
   getOrCreateClient,
-  callTool,
-  abortTool,
+  initTransport,
+  emitStatus,
+  emitLog,
   checkConnectivity,
   stopServer,
   restartServer,

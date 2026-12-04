@@ -56,12 +56,14 @@ function upsertServer(server) {
   if (idx >= 0) servers[idx] = { ...servers[idx], ...server };
   else servers.push(server);
   persistServers(servers);
+  require('./ai/piMcp.cjs').invalidatePiMcpServer(server.id);
   return server;
 }
 
 function deleteServer(id) {
   const servers = listServers().filter((s) => s.id !== id);
   persistServers(servers);
+  require('./ai/piMcp.cjs').invalidatePiMcpServer(id);
 }
 
 function getServerById(id) {

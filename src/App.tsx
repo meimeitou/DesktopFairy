@@ -1,4 +1,3 @@
-import { ToastProvider, ToastViewport } from "@cherrystudio/ui";
 import { lazy, Suspense } from "react";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { installSettingsSyncListener } from "./shared/settingsStore";
@@ -48,12 +47,9 @@ function App() {
   }
 
   return (
-    <ToastProvider>
-      <ErrorBoundary>
-        <Suspense fallback={null}>{child}</Suspense>
-      </ErrorBoundary>
-      <ToastViewport />
-    </ToastProvider>
+    <ErrorBoundary>
+      <Suspense fallback={null}>{child}</Suspense>
+    </ErrorBoundary>
   );
 }
 

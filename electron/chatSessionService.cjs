@@ -92,6 +92,7 @@ function normalizeChatMessage(raw) {
     id: m.id,
     role: m.role,
     content: m.content,
+    partId: typeof m.partId === 'string' ? m.partId : undefined,
     selectedHosts: normalizeSelectedHosts(m.selectedHosts),
     attachments: Array.isArray(m.attachments) ? m.attachments : undefined,
     agentInputContent: m.agentInputContent,
@@ -202,6 +203,7 @@ function registerChatSessionHandlers({
   sessionsDir,
   toolResultsDir,
   chatLogsDir,
+  deleteAgentSession,
   getAbortHandler,
   getSshHosts,
   getTerminalAgentId = () => "terminal-assistant",
@@ -279,6 +281,11 @@ function registerChatSessionHandlers({
       if (fs.existsSync(sessionFile)) fs.unlinkSync(sessionFile);
     } catch (e) {
       console.warn('Failed to delete session file:', topicId, e);
+    }
+    try {
+      deleteAgentSession?.(topicId);
+    } catch (e) {
+      console.warn('Failed to delete Pi session:', topicId, e);
     }
     try {
       if (toolResultsDir) {

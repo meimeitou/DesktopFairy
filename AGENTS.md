@@ -66,46 +66,13 @@ Settings live in `localStorage` key `da_settings` in the renderer. Calling `sett
 
 Startup: disk file is read first (via `settings:load:sync`), falls back to localStorage.
 
-## Agent Runtime (AI SDK)
+## Agent Runtime
 
-智能体模式走 **AI SDK `ToolLoopAgent`** 多轮工具循环，不再使用手写 SSE turn loop。
+本地聊天、终端抽屉与主机面板通过 `ai:stream_open` 使用 Pi Coding Agent。查看 [会话、路由与重连](docs/arch.md) 了解模型上下文、工具审批和流事件。
 
-```text
-ChatPage / TerminalAgentDrawer
-  → openAgentStream (ai:stream_open)
-  → AiStreamManager.startStream (后台执行)
-  → AiService.streamText → ToolLoopAgent
-  → chunkBridge → chat:stream:chunk / agent:stream:tool
-  → chat:stream:done（含 tools snapshot）
-
-普通对话: chat:send 不变（无系统提示词、无工具）。
-```
-
-**关键模块**（`electron/ai/`）：
-
-| 文件 | 作用 |
-| ---- | ---- |
-| `AiService.cjs` | `streamText()` 包装 `ToolLoopAgent` |
-| `providerModel.cjs` | apiConfig → AI SDK model（官方 OpenAI 用 `.chat()`，第三方用 `createOpenAICompatible`） |
-| `messages.cjs` | OpenAI 消息 → AI SDK `CoreMessage[]` |
-| `buildToolSet.cjs` | OpenAI function defs → AI SDK `tool()`，桥接 `executeAgentTool` |
-| `chunkBridge.cjs` | `UIMessageChunk` → 既有 `chat:stream:*` / `agent:stream:tool` IPC |
-| `agentStreamShared.cjs` | 共享 `buildAgentToolDeps`（MCP abort、审批 bypass、suppressToolDoneEvent） |
-| `topicBroadcast.cjs` | 向 topic 所有 attach 的 webContents 广播 legacy 流事件 |
-| `streamManager/AiStreamManager.cjs` | topic 级流生命周期、attach/detach、grace、MCP callId 登记 |
-| `aiStreamService.cjs` | `ai:stream_*` IPC 注册 |
-
-**Renderer 传输层**：`src/services/aiTransport/IpcChatTransport.ts` — `openAgentStream`、`attachTopicStream`、`replayLegacyStreamEvents`、`abortTopicStream`。
-
-**智能体会话状态机**：`src/shared/agentSession.ts` — chunk/done/error/tool/compact 的全部状态转移（纯函数，vitest 直接测）。聊天页、终端抽屉、主机面板三个界面经 `src/hooks/useAgentChatSession.ts`（IPC 订阅 + requestId→会话路由 + attach 回放）共用它；新增聊天面时不要手写流编排，接这个 hook。
-
-**关窗重连**：`ai:stream_attach` 返回 `legacyEvents`，renderer 回放错过的 `chat:stream:*` 事件；进行中流通过 `broadcastToTopic` 推送到所有已 attach 窗口。
-
-**同 topic 并发**：`ai:stream_open` 若 topic 已在 streaming 返回 `{ mode: 'blocked' }`；UI 应在发送前检查 `streaming` 状态。
-
-**Stop / 删除 topic**：同时调用 `abortTopicStream(topicId, requestId)` 与 `agent:abort`（后者按 requestId 兜底）。MCP 工具通过 `registerMcpCall` + `abortSignal` → `abortTool(callId)` 终止子进程。
-
-**工具事件双路**：审批类（`awaiting_approval` / `running` / `denied`）由 `executeAgentTool` 发 `agent:stream:tool`；完成/错误由 `chunkBridge` 从 AI SDK chunk 发出（`suppressToolDoneEvent` 避免重复 `done`）。
+- 主进程通过 `piAgent.cjs` 订阅 Pi 会话事件，`AiStreamManager` 按 topic 管理请求生命周期。每个 topic 的 Pi JSONL 是模型上下文来源，聊天视图和待发送队列存放在 `userData/pi-chat/`。
+- 新增聊天面时复用 `useAgentChatSession.ts` 与 `src/shared/agentSession.ts`。关窗重连通过 `ai:stream_attach` 回放，发送前检查同 topic 的 `streaming`。
+- Stop / 删除 topic 取消当前请求和审批。内置工具以 `executeAgentTool` 为执行入口，Pi 扩展工具通过 `tool_call` 接入审批。完成事件由 chunk bridge 发出。
 
 ## Agent System Prompt
 
@@ -114,7 +81,6 @@ Prompt assembly order: `soul` → `user` (wrapped under `# 用户档案` header)
 
 - **`soul`** (SOUL.md): agent's purpose, personality, execution rules. Migrated from legacy `instructions` field by `normalizeAgentConfig`.
 - **`user`** (USER.md): user's profile, preferences, habits. Injected only when non-empty.
-- **Non-agent mode** (`chat:send`): no system prompt is injected at all. Messages forwarded verbatim.
 
 ## Chat Context
 

@@ -1,6 +1,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { createHash } = require('node:crypto');
 const { app } = require('electron');
 
 const VERSION_FILE = '.version';
@@ -36,17 +37,19 @@ async function installBuiltinSkills() {
     if (!entry.isDirectory()) continue;
     const destPath = path.join(globalSkillsPath, entry.name);
     const srcPath = path.join(resourceSkillsPath, entry.name);
+    const instructions = await fs.promises.readFile(path.join(srcPath, 'SKILL.md'));
+    const revision = appVersion + ':' + createHash('sha256').update(instructions).digest('hex');
     let upToDate = false;
     try {
       const v = (await fs.promises.readFile(path.join(destPath, VERSION_FILE), 'utf8')).trim();
-      upToDate = v === appVersion;
+      upToDate = v === revision;
     } catch {
       upToDate = false;
     }
     if (!upToDate) {
       await fs.promises.mkdir(destPath, { recursive: true });
       await fs.promises.cp(srcPath, destPath, { recursive: true });
-      await fs.promises.writeFile(path.join(destPath, VERSION_FILE), appVersion, 'utf8');
+      await fs.promises.writeFile(path.join(destPath, VERSION_FILE), revision, 'utf8');
       installed++;
     }
   }

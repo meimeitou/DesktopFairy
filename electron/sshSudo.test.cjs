@@ -100,8 +100,7 @@ describe('SSH sudo authentication', () => {
   it('closes a connection that completes after the connection timeout', async () => {
     connectDelayMs = 60;
     await expect(execOnSavedHost({ host: '127.0.0.1', port, user: 'user', authMethod: 'password', password: 'pw' }, 'id', 20)).rejects.toThrow('超时');
-    await new Promise((resolve) => setTimeout(resolve, 120));
-    expect(connections[0].ended).toBe(true);
+    await expect.poll(() => connections[0]?.ended).toBe(true);
     expect(commands).toEqual([]);
   });
   it('isolates and expires cache entries', () => {
