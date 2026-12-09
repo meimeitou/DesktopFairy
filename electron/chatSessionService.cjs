@@ -1,3 +1,4 @@
+const { atomicWrite } = require('./terminalAssistantMigration.cjs');
 const { normalizeSelectedHosts } = require('./hostSelection.cjs');
 const fs = require('fs');
 const path = require('path');
@@ -196,6 +197,14 @@ function processSessionForSave(session, topicId, toolResultsDir) {
   };
 }
 
+const topicIdPattern = /^[A-Za-z0-9_-]{1,128}$/;
+const terminalTopicPattern = /^terminal:([A-Za-z0-9_-]{1,128})$/;
+
+function terminalChatSessionPath(directory, topicId) {
+  const match = terminalTopicPattern.exec(topicId);
+  return match ? path.join(directory, 'terminal', `${match[1]}.json`) : null;
+}
+
 function registerChatSessionHandlers({
   ipcMain,
   sessionPath,
@@ -210,7 +219,7 @@ function registerChatSessionHandlers({
 }) {
   const PERSONAL_ASSISTANT_ID = 'personal-assistant';
   const HOST_ASSISTANT_ID = 'host-assistant';
-  const CHAT_MODES = new Set(['normal', 'plan', 'full-auto']);
+  const CHAT_MODES = new Set(['normal', 'smart', 'plan', 'full-auto']);
 
   /** Backfill agentId/chatMode on disk; returns store (mutated in place when changed). */
   function normalizeTopicsStore(store) {
@@ -263,7 +272,7 @@ function registerChatSessionHandlers({
 
   function getSessionFilePath(topicId) {
     if (!topicId) return sessionPath();
-    return path.join(sessionsDir(), `${topicId}.json`);
+    return terminalChatSessionPath(sessionsDir(), topicId) || path.join(sessionsDir(), `${topicId}.json`);
   }
 
   /** Abort any live stream for a topic and drop its session/tool-result/log files. */
@@ -339,23 +348,41 @@ function registerChatSessionHandlers({
     writeJson(topicsIndexPath(), store);
   }
 
-  ipcMain.handle('chat:session:load', async (_event, topicId) => {
-    const filePath = getSessionFilePath(topicId);
-    const raw = readJsonOrEmpty(filePath, emptySession);
-    const session = normalizeSession(raw);
-    const known = new Set(session.messages.map((m) => m.id));
-    const { queue } = require('./ai/agentInputRuntime.cjs');
-    // Recover consumed inputs that were not yet included in a renderer save before exit.
-    for (const row of typeof topicId === 'string' ? queue.snapshot(topicId) : []) {
-      if (row.status === 'injected' && !row.saved && !known.has(row.message.id)) session.messages.push(row.message);
+  function acknowledgeSavedInputs(topicId, messageIds) {
+    try {
+      require('./ai/agentInputRuntime.cjs').queue.acknowledge(topicId, messageIds);
+    } catch (error) {
+      // The chat is already durable. A later load or save can retry compaction.
+      console.warn('Failed to acknowledge saved chat inputs:', error.message);
     }
-    return session;
+  }
+
+  ipcMain.handle('chat:session:load', async (_event, topicId) => {
+    if (topicId && (typeof topicId !== 'string' ||
+      (!topicIdPattern.test(topicId) && !terminalTopicPattern.test(topicId)))) return emptySession();
+    const filePath = getSessionFilePath(topicId);
+    const raw = readJsonOrEmpty(filePath, () => null);
+    const session = normalizeSession(raw);
+    const recoveredInputIds = [];
+    const known = new Set(session.messages.map((m) => m.id));
+    if (typeof topicId === 'string') {
+      acknowledgeSavedInputs(topicId, known);
+      const { queue } = require('./ai/agentInputRuntime.cjs');
+      // Recover consumed inputs that were not yet included in a renderer save before exit.
+      for (const row of queue.snapshot(topicId)) {
+        if (row.status !== 'injected' || known.has(row.message.id)) continue;
+        session.messages.push(row.message);
+        recoveredInputIds.push(row.message.id);
+      }
+    }
+    return terminalTopicPattern.test(topicId) ? { ...session, stored: raw !== null, recoveredInputIds } : session;
   });
 
   ipcMain.handle('chat:session:save', async (_event, { topicId, session }) => {
     // topicId 会参与拼路径：只接受 genId 产生的形状（uuid / topic-<ts>-<rand>），
     // 避免索引读不出来时（下面的存活检查被跳过）被 `../` 穿越到任意 .json。
-    if (typeof topicId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(topicId)) {
+    const terminal = typeof topicId === 'string' && terminalTopicPattern.test(topicId);
+    if (typeof topicId !== 'string' || (!terminal && !topicIdPattern.test(topicId))) {
       return { ok: false, error: 'Invalid topicId' };
     }
     // 会话已被删除时不要再落盘：面板卸载/流结束的延迟保存会把
@@ -363,11 +390,13 @@ function registerChatSessionHandlers({
     // 注意只在索引「读得到且确实是缺这个 topic」时才拒绝——索引损坏时若也拒绝，
     // 之后所有会话都会静默写不进去（渲染层忽略返回值）。
     let store = null;
-    try {
-      store = JSON.parse(fs.readFileSync(topicsIndexPath(), 'utf8'));
-    } catch (e) {
-      if (e && e.code !== 'ENOENT') {
-        console.warn('Topics index unreadable, skipping liveness check:', e.message);
+    if (!terminal) {
+      try {
+        store = JSON.parse(fs.readFileSync(topicsIndexPath(), 'utf8'));
+      } catch (e) {
+        if (e && e.code !== 'ENOENT') {
+          console.warn('Topics index unreadable, skipping liveness check:', e.message);
+        }
       }
     }
     if (store && Array.isArray(store.topics)) {
@@ -375,10 +404,15 @@ function registerChatSessionHandlers({
       if (!alive) return { ok: false, error: 'Topic not found' };
     }
     const filePath = getSessionFilePath(topicId);
-    const processed = processSessionForSave(session, topicId, toolResultsDir);
-    const result = writeJson(filePath, processed);
-    if (result.ok) require('./ai/agentInputRuntime.cjs').queue.acknowledge(topicId, processed.messages.map((m) => m.id));
-    return result;
+    const processed = processSessionForSave(session, topicId, terminal ? null : toolResultsDir);
+    try {
+      atomicWrite(filePath, processed);
+    } catch (error) {
+      console.warn('Failed to save chat session:', error.message);
+      return { ok: false };
+    }
+    acknowledgeSavedInputs(topicId, processed.messages.map((m) => m.id));
+    return { ok: true };
   });
 
   ipcMain.handle('chat:tool-result:read', async (_event, { topicId, toolCallId, ref }) => {
@@ -831,6 +865,7 @@ function hostFingerprint(host) {
 }
 
 module.exports = {
+  terminalChatSessionPath,
   registerChatSessionHandlers,
   normalizeSession,
   processSessionForSave,

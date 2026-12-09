@@ -4,14 +4,12 @@ import { useEffect, useState } from "react";
 import type { AppSettings } from "../../../shared/settings";
 import McpServersPanel from "./mcp/McpServersPanel";
 import SkillsPanel from "./skills/SkillsPanel";
-import PiExtensionsPanel from "./PiExtensionsPanel";
 
-type ToolsSection = "mcp" | "skills" | "pi";
+type ToolsSection = "mcp" | "skills";
 
 const SECTIONS: { id: ToolsSection; label: string }[] = [
   { id: "mcp", label: "MCP 服务器" },
   { id: "skills", label: "技能" },
-  { id: "pi", label: "Pi 扩展" },
 ];
 
 interface Props {
@@ -39,10 +37,8 @@ export default function ToolsSettingsSection({ settings }: Props) {
       <div className="agent-section-body" key={section}>
         {section === "mcp" ? (
           <McpServersPanel settings={settings} />
-        ) : section === "skills" ? (
-          <SkillsPanel settings={settings} />
         ) : (
-          <PiExtensionsPanel settings={settings} />
+          <SkillsPanel settings={settings} />
         )}
       </div>
     </div>

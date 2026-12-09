@@ -2,11 +2,16 @@ const fs = require('fs');
 const { migrateTerminalFiles } = require('./terminalAssistantMigration.cjs');
 const { backfillBuiltinAgents } = require('./settingsBackfill.cjs');
 
-function initializeStartupSettings(settingsFile, topicsFile) {
+function initializeStartupSettings(settingsFile, topicsFile, {
+  readSettings = (file) => JSON.parse(fs.readFileSync(file, 'utf8')),
+  redactSettings,
+} = {}) {
   let migrationError = null;
-  try { migrateTerminalFiles(settingsFile, topicsFile); } catch (error) { migrationError = error; }
+  try { migrateTerminalFiles(settingsFile, topicsFile, redactSettings); } catch (error) { migrationError = error; }
   let disk = {};
-  try { disk = JSON.parse(fs.readFileSync(settingsFile, 'utf8')); } catch { /* defaults in memory */ }
+  try { disk = readSettings(settingsFile); } catch (error) {
+    if (error.code !== 'ENOENT') migrationError ||= error;
+  }
   return { settings: backfillBuiltinAgents(disk || {}), migrationError };
 }
 

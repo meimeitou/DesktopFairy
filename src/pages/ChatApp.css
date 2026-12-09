@@ -64,9 +64,21 @@ html.chat-window-shell body {
   height: 100%;
 }
 
+.chat-browser-toggle,
 .chat-window-close {
   flex-shrink: 0;
   -webkit-app-region: no-drag;
+}
+
+.chat-browser-toggle {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: var(--bone-500);
+}
+
+.chat-browser-toggle[aria-pressed="true"] {
+  color: var(--bone-100);
 }
 
 .chat-app-workspace {

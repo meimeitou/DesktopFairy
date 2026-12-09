@@ -27,6 +27,7 @@ describe("tools settings smoke", () => {
     );
     expect(html).toContain("MCP 服务器");
     expect(html).toContain("技能");
+    expect(html).not.toContain("Pi 扩展");
     expect(html).toContain("正在加载 MCP 服务器");
   });
 

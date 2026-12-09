@@ -1,5 +1,6 @@
 const inputRuntime = require('./ai/agentInputRuntime.cjs');
 const { toPiUserContent } = require('./ai/piMessages.cjs');
+const { normalizeTerminalContext, withTerminalContext, acceptTerminalSnapshot } = require('./ai/terminalContext.cjs');
 const { manager } = require('./ai/streamManager/AiStreamManager.cjs');
 const { createChunkBridge } = require('./ai/chunkBridge.cjs');
 const { broadcastToTopic, sendToWebContents } = require('./ai/topicBroadcast.cjs');
@@ -7,9 +8,11 @@ const {
   createAgentTextStream,
 } = require('./ai/prepareAgentStream.cjs');
 const settingsSnapshot = require('./settingsSnapshot.cjs');
+const { getConfiguredDecisionModel } = require('./decisionModelRouting.mjs');
 
 function registerAiStreamHandlers(ipcMain, deps) {
   const { getWindows, getParentWindow } = deps;
+  ipcMain.handle('terminal:context:reply', (event, payload) => acceptTerminalSnapshot(event.sender, payload));
 
   function assertHttpUrl(raw) {
     let u;
@@ -29,6 +32,10 @@ function registerAiStreamHandlers(ipcMain, deps) {
       const topicId = `terminal:${tabId}`;
       manager.abort(topicId);
       inputRuntime.queue.clear(topicId);
+      const { terminalChatSessionPath } = require('./chatSessionService.cjs');
+      const { piChatPath } = require('./ai/piChatPaths.cjs');
+      const sessionFile = terminalChatSessionPath(piChatPath('views'), topicId);
+      if (sessionFile) require('node:fs').rmSync(sessionFile, { force: true });
       require('./ai/piSessionHistory.cjs').deletePiSession(topicId);
       require('./sudoPasswordCache.cjs').clearTopic(topicId);
     }
@@ -51,7 +58,12 @@ function registerAiStreamHandlers(ipcMain, deps) {
     if (!entry || entry.requestId !== requestId || entry.status !== 'streaming' ||
         entry.controller.signal.aborted || entry.acceptingInput === false) return { mode: 'inactive' };
     toPiUserContent(input?.apiMessage?.content);
-    inputRuntime.queue.enqueue(topicId, input);
+    const terminalContext = normalizeTerminalContext(input.terminalContext, entry.terminalSessionId);
+    if (terminalContext) {
+      const service = terminalContext.sessionId.startsWith('ssh_') ? require('./sshService.cjs') : require('./ptyService.cjs');
+      service.getOwnedSession(terminalContext.sessionId, event.sender);
+    }
+    inputRuntime.queue.enqueue(topicId, { ...input, terminalContext });
     return { mode: 'queued', ...publishInputs(topicId, event.sender) };
   });
   ipcMain.handle('ai:stream_withdraw', (event, { topicId, messageId } = {}) => {
@@ -114,9 +126,11 @@ function registerAiStreamHandlers(ipcMain, deps) {
     const active = manager.activeStreams?.get(topicId);
     if (active?.status === 'streaming') return { mode: 'blocked', requestId: active.requestId };
 
+    const requestedMode = resolved.agentConfig.chatMode;
+    const smartConfigured = requestedMode === 'smart' && getConfiguredDecisionModel(settingsSnapshot.getSnapshot());
     const agentConfig = {
       ...resolved.agentConfig,
-      chatMode: ['plan', 'full-auto'].includes(resolved.agentConfig.chatMode) ? resolved.agentConfig.chatMode : 'normal',
+      chatMode: smartConfigured || ['plan', 'full-auto'].includes(requestedMode) ? requestedMode : 'normal',
       mcpServerIds: [...(deps.getTopicMcpServerIds?.(topicId)
         ?? deps.hostConversationService?.getTopic(topicId)?.mcpServerIds
         ?? resolved.agentConfig.mcpServerIds ?? [])],
@@ -148,13 +162,22 @@ function registerAiStreamHandlers(ipcMain, deps) {
     // guard can run before the pop — a stale ID in the queue must not cause the
     // user's latest message to be silently dropped from both apiMessages and the queue.
     const lastApiMsg = apiMessages.at(-1);
+    const boundTerminalId = topicId.startsWith('terminal:') && !selected.hosts.length && !payload.compact
+      ? terminalSessionId : undefined;
+    const terminalContext = normalizeTerminalContext(payload.terminalContext, boundTerminalId);
+    if (terminalContext) {
+      const service = boundTerminalId.startsWith('ssh_') ? require('./sshService.cjs') : require('./ptyService.cjs');
+      service.getOwnedSession(boundTerminalId, sender);
+    }
     let queuedInitialInput = false;
     if (inputRuntime.queue.pending(topicId).length && payload.userMessage && lastApiMsg?.role === 'user' &&
         !inputRuntime.queue.pending(topicId).some((r) => r.message.id === payload.userMessage.id)) {
       apiMessages.pop();
       queuedInitialInput = true;
-      inputRuntime.queue.enqueue(topicId, { message: payload.userMessage, apiMessage: lastApiMsg });
+      inputRuntime.queue.enqueue(topicId, { message: payload.userMessage, apiMessage: lastApiMsg, terminalContext });
       publishInputs(topicId, sender);
+    } else if (!payload.continue && terminalContext && lastApiMsg?.role === 'user') {
+      apiMessages[apiMessages.length - 1] = withTerminalContext(lastApiMsg, terminalContext, boundTerminalId);
     }
     const streamCtx = {
       compact: payload.compact === true,
@@ -168,6 +191,8 @@ function registerAiStreamHandlers(ipcMain, deps) {
       requestId,
       terminalSessionId,
       sender,
+      terminalContext,
+      terminalContextEnabled: boundTerminalId && payload.terminalContextEnabled === true,
       agentConfig,
       selectedSkillsPrompt: selectedSkills.prompt,
       selectedSkillIds: selectedSkills.ids,
@@ -190,7 +215,9 @@ function registerAiStreamHandlers(ipcMain, deps) {
         const items = inputRuntime.queue.consume(topicId, requestId, { selectedHosts: selected.hosts, selectedSkillIds: selectedSkills.ids });
         if (items.length) publishInputs(topicId, sender);
         return { items: items.map((row) => row.message), messages: items.map((row) => ({
-          role: 'user', content: toPiUserContent(row.apiMessage.content), timestamp: row.message.timestamp,
+          role: 'user',
+          content: toPiUserContent(withTerminalContext(row.apiMessage, row.terminalContext, boundTerminalId).content),
+          timestamp: row.message.timestamp,
         })) };
       },
       seal: () => {
@@ -202,6 +229,7 @@ function registerAiStreamHandlers(ipcMain, deps) {
       topicId,
       requestId,
       chatMode: agentConfig.chatMode,
+      terminalSessionId: boundTerminalId,
       createStream: createAgentTextStream(streamCtx),
       onChunk: (chunk) => {
         if (chunk.type === 'agent-input') {

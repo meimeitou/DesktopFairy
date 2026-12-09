@@ -17,7 +17,8 @@ import type { AgentConfig } from "../../shared/agent";
 import AgentAvatar from "../AgentAvatar";
 import type { AgentConfigSection } from "../../shared/agentSettingsSections";
 import { AGENT_CONFIG_SECTIONS } from "../../shared/agentSettingsSections";
-import { CHAT_MODE_CARDS, type ChatMode } from "../../shared/chatMode";
+import { getConfiguredDecisionModel } from "../../../electron/decisionModelRouting.mjs";
+import { CHAT_MODE_CARDS, SMART_MODE_CONFIGURATION_HINT } from "../../shared/chatMode";
 import { FieldHead } from "../HintTip";
 import AgentKnowledgeField from "./AgentKnowledgeField";
 import AgentBasicSection from "../settings/agent/AgentBasicSection";
@@ -51,6 +52,8 @@ export default function AgentSettingsPanel({
   onClose?: () => void;
 }) {
   const settings = useSettings();
+  const smartAvailable = Boolean(getConfiguredDecisionModel(settings));
+  const effectiveMode = agent.chatMode === "smart" && !smartAvailable ? "normal" : agent.chatMode;
   const [section, setSection] = useState<AgentConfigSection>("basic");
 
   const isTerminal = agent.id === settings.terminalAgentId;
@@ -113,17 +116,21 @@ export default function AgentSettingsPanel({
                 默认对话模式
               </FieldHead>
               <div className="agent-chatmode-cards">
-                {CHAT_MODE_CARDS.map((card) => (
-                  <button
-                    key={card.mode}
-                    type="button"
-                    className={`agent-chatmode-card${agent.chatMode === card.mode ? " active" : ""}`}
-                    onClick={() => onChange({ chatMode: card.mode as ChatMode })}
-                  >
-                    <strong>{card.title}</strong>
-                    <span>{card.description}</span>
-                  </button>
-                ))}
+                {CHAT_MODE_CARDS.map((card) => {
+                  const needsModel = card.mode === "smart" && !smartAvailable;
+                  return (
+                    <button
+                      key={card.mode}
+                      type="button"
+                      disabled={needsModel}
+                      className={`agent-chatmode-card${effectiveMode === card.mode ? " active" : ""}`}
+                      onClick={() => onChange({ chatMode: card.mode })}
+                    >
+                      <strong>{card.title}</strong>
+                      <span>{needsModel ? SMART_MODE_CONFIGURATION_HINT : card.description}</span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </AgentAdvancedSection>

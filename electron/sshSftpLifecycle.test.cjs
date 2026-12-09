@@ -1,8 +1,8 @@
 // withSftp / withOneShotConnection 生命周期回归：超时、abort、迟到连接回收。
 // 与 sshSudo.test.cjs 共用同一本地 SSH Server stand-in 思路。
-const { Server } = require('ssh2');
+const { Server, utils } = require('ssh2');
 const { generateKeyPairSync } = require('crypto');
-const { withSftp, execOnSavedHost } = require('./sshService.cjs');
+const { withSftp, execOnSavedHost, configureSshHostVerifier } = require('./sshService.cjs');
 
 const key = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs1', format: 'pem' });
 let server;
@@ -36,6 +36,10 @@ beforeAll(async () => {
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   port = server.address().port;
+  const publicKey = utils.parseKey(key).getPublicSSH();
+  configureSshHostVerifier(async ({ key: presented }) => {
+    if (!presented.equals(publicKey)) throw new Error('Unexpected fixture host key');
+  });
 });
 afterAll(() => server.close());
 beforeEach(() => { connectDelayMs = 0; connections = []; });

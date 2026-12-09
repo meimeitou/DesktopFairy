@@ -137,13 +137,20 @@ function ChatWindow() {
             <SettingsIcon />
             <span>设置</span>
           </Button>
-          <Button variant="ghost" className={`chat-tab${browserOpen ? " active" : ""}`} onClick={() => setBrowserOpen(v => !v)} title="浏览器">
-            <Globe size={16} />
-            <span>浏览器</span>
-          </Button>
         </nav>
 
         <div className="chat-app-topbar-drag" aria-hidden />
+
+        <Button
+          variant="ghost"
+          className="chat-browser-toggle"
+          onClick={() => setBrowserOpen(open => !open)}
+          aria-label="浏览器"
+          aria-pressed={browserOpen}
+          title={browserOpen ? "关闭浏览器面板" : "打开浏览器面板"}
+        >
+          <Globe size={16} aria-hidden />
+        </Button>
 
         {!isMac && (
           <Button variant="ghost" className="chat-window-close" onClick={() => window.close()} title="关闭">

@@ -1,4 +1,4 @@
-const fs = require('fs');
+const { writeSettings } = require('./settingsStorage.cjs');
 const path = require('path');
 const crypto = require('crypto');
 const { hostFingerprint } = require('./chatSessionService.cjs');
@@ -16,6 +16,16 @@ const CROSS_HOST_TOOL_NAMES = new Set([
   'ssh_cwd',
 ]);
 
+function findHostForMutation(hosts, { host, hostId }) {
+  const hostName = String(host || '').trim();
+  const matches = hosts.filter((entry) => entry && (hostId ? entry.id === hostId : entry.name === hostName));
+  if (matches.length === 0) return { error: `未找到已保存主机 "${hostId || hostName}"` };
+  if (matches.length > 1) return { error: `主机 "${hostId || hostName}" 不唯一，请核对主机列表` };
+  const [target] = matches;
+  if (hostId && hostName && target.name !== hostName) return { error: 'hostId 与主机名称不一致' };
+  return { target };
+}
+
 /**
  * Host-conversation runtime: per-topic host binding, cross-host grants,
  * per-host cwd, and host settings mutations (add/update/delete) with
@@ -28,6 +38,7 @@ function createHostConversationService({
   abortRequestApprovals,
   getWindows,
   settingsPath,
+  saveSettings = writeSettings,
 }) {
   const getSettings = () => settingsSnapshot.getSnapshot() || {};
   const getHosts = () => {
@@ -345,11 +356,7 @@ function createHostConversationService({
 
   function persistSettings(settings) {
     try {
-      // 原子写：写坏盘（崩溃/断电）不能留下截断的 da_settings.json（内含凭据）。
-      const target = settingsPath();
-      const tmp = `${target}.host-conv.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(settings, null, 2));
-      fs.renameSync(tmp, target);
+      saveSettings(settingsPath(), settings);
     } catch (e) {
       return { ok: false, error: String(e?.message || e) };
     }
@@ -371,7 +378,7 @@ function createHostConversationService({
    * Validation is shared with the terminal/local path (field whitelist,
    * name uniqueness, credential existence) via the executors' validator.
    */
-  async function applyHostSettingsMutation({ action, host, fields }) {
+  async function applyHostSettingsMutation({ action, host, hostId, fields }) {
     // Work on a deep copy: the snapshot object is shared with main-process
     // readers, so a failed disk write must not leave memory mutated.
     const raw = settingsSnapshot.getSnapshot();
@@ -398,22 +405,14 @@ function createHostConversationService({
       return { ok: true, hostEntry: entry };
     }
 
-    const hostName = String(host || '').trim();
-    const matches = hosts.filter((h) => h && h.name === hostName);
-    if (matches.length === 0) {
-      return { ok: false, error: `未找到名为 "${hostName}" 的已保存主机` };
-    }
-    if (matches.length > 1) {
-      return { ok: false, error: `主机名 "${hostName}" 不唯一，请让用户确认目标` };
-    }
-    const target = matches[0];
+    const { target, error } = findHostForMutation(hosts, { host, hostId });
+    if (error) return { ok: false, error };
 
     if (action === 'delete') {
-      // Order: abort streams → delete topic files → remove from settings.
-      deleteTopicsByHost(target.id);
       settings.sshHosts = hosts.filter((h) => h !== target);
       const persisted = persistSettings(settings);
       if (!persisted.ok) return { ok: false, error: 'Could not write settings' };
+      deleteTopicsByHost(target.id);
       return { ok: true, hostEntry: target };
     }
 
@@ -434,6 +433,8 @@ function createHostConversationService({
       else target[key] = value;
     }
     const after = hostFingerprint(target);
+    const persisted = persistSettings(settings);
+    if (!persisted.ok) return { ok: false, error: 'Could not write settings' };
     if (before !== after) {
       // Identity changed → grants and cwd for this host are void across all topics.
       const store = topicStore.readStore();
@@ -451,8 +452,6 @@ function createHostConversationService({
       }
       if (changed) topicStore.writeStore(store);
     }
-    const persisted = persistSettings(settings);
-    if (!persisted.ok) return { ok: false, error: 'Could not write settings' };
     return { ok: true, hostEntry: target };
   }
 
@@ -583,4 +582,5 @@ module.exports = {
   createHostConversationService,
   hostFingerprint,
   CROSS_HOST_TOOL_NAMES,
+  findHostForMutation,
 };

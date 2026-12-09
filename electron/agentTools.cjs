@@ -26,7 +26,7 @@ function emitToolEvent(deps, patch) {
   });
 }
 
-async function requestInlineToolApproval(toolCall, deps, args, rawArgs, { force = false } = {}) {
+async function requestInlineToolApproval(toolCall, deps, args, rawArgs, { force = false, message } = {}) {
   const toolCallId = toolCall?.id || deps.toolCallId || 'unknown';
   const toolName = toolCall?.function?.name || 'unknown';
   const approvalId = makeApprovalId(deps.requestId, toolCallId);
@@ -37,6 +37,7 @@ async function requestInlineToolApproval(toolCall, deps, args, rawArgs, { force 
     toolArgs: rawArgs,
     approvalId,
     status: 'awaiting_approval',
+    ...(message ? { message } : {}),
     // Force entries cannot be bulk-approved by "always allow" — the renderer
     // must exclude them from its per-card approval loop.
     force: force === true,
@@ -230,6 +231,8 @@ function explicitHostQuery(args, rt) {
 function pickHostFromAnswer(matches, answer) {
   const text = String(answer || '').trim();
   if (!text) return null;
+  const byId = matches.find((host) => host.id === text);
+  if (byId) return byId;
   const byLabel = matches.filter((h) => savedHostLabel(h) === text || h.name === text || h.id === text);
   if (byLabel.length > 0) return byLabel.length === 1 ? byLabel[0] : null;
   const again = matches.filter((h) => {
@@ -255,11 +258,12 @@ async function confirmSavedSshHost(deps, args, toolCallId) {
   }
   const matched = query && typeof rt.searchSavedHosts === 'function' ? rt.searchSavedHosts(query) : [];
   const allHosts = rt.listSavedHosts?.() || [];
-  const exact = matched.filter((h) => [h.id, h.name, h.host, `${h.user || ''}@${h.host || ''}`]
-    .some((value) => String(value || '').toLowerCase() === query.toLowerCase()));
   const requestedId = typeof args.hostId === 'string' ? args.hostId.trim() : '';
+  const exactId = !args.host && requestedId ? allHosts.find((host) => host.id === requestedId) : null;
+  const exact = exactId ? [exactId] : matched.filter((h) => [h.id, h.name, h.host, `${h.user || ''}@${h.host || ''}`]
+    .some((value) => String(value || '').toLowerCase() === query.toLowerCase()));
   const conflicting = !!(args.host && requestedId && !(exact.length === 1 && exact[0].id === requestedId));
-  const matches = matched.length > 0 ? [...matched] : [...allHosts];
+  const matches = exactId ? [exactId] : matched.length > 0 ? [...matched] : [...allHosts];
   if (conflicting && !matches.some((h) => h.id === requestedId)) {
     const byId = allHosts.find((h) => h.id === requestedId);
     if (byId) matches.push(byId);
@@ -431,18 +435,26 @@ async function executeAgentTool(toolCall, deps) {
   }
   deps.onToolArgs?.(toolCallId, name, rawArgs);
 
-  // Host-conversation force rules (ssh_hosts writes, cross-host grants):
-  // even full-auto / "always allow" must show an approval card. The bulk
-  // bypass (approveRequestApprovals) skips force entries, so only an
-  // explicit per-card decision resolves them.
-  const hostForce =
-    deps.hostRuntime
-      ? deps.hostRuntime.forceApproval(name, args, deps.hostRuntime)
-      : false;
-  const sudoForce = name === 'ssh_exec' && args.sudo === true;
+  const hostForce = deps.hostRuntime?.forceApproval(name, args, deps.hostRuntime) ?? false;
+  const terminalAssistant = ['terminal', 'host', 'terminal-local'].includes(deps.context);
+  const sensitiveOperation = hostForce || Boolean(sudoTarget);
+  const force = sensitiveOperation && !terminalAssistant;
   const approvalMode = resolveToolApprovalMode(deps.agentConfig);
-  if (sudoForce || hostForce || (!(deps.getBypassApproval?.() || deps.bypassApproval) && shouldPromptForTool(name, approvalMode, args))) {
-    const approvalResult = await requestInlineToolApproval(toolCall, deps, args, rawArgs, { force: hostForce || sudoForce });
+  const smart = deps.agentConfig?.chatMode === 'smart' && !deps.smartApproval?.fallback;
+  const automatic = approvalMode === 'bypass' || (!smart && (deps.getBypassApproval?.() || deps.bypassApproval));
+  const smartBrowserPrompt = smart && (
+    name === 'browser_navigate' || (name === 'browser_tabs' && args.action !== 'list') ||
+    (name === 'browser_snapshot' && args.screenshot)
+  );
+  const needsApproval = !automatic && (sensitiveOperation || smartBrowserPrompt || shouldPromptForTool(name, approvalMode, args));
+  const smartAllowed = smart && !sensitiveOperation && needsApproval &&
+    await require('./ai/smartToolApproval.cjs').mayAutoApproveSmartWrite(name, args, deps);
+  if (deps.signal?.aborted) return { resultText: '', aborted: true };
+  if (force || (needsApproval && !smartAllowed)) {
+    const approvalResult = await requestInlineToolApproval(toolCall, deps, args, rawArgs, {
+      force,
+      message: deps.smartApproval?.fallback ? '决策模型不可用，本次任务已回退到审批模式。' : undefined,
+    });
     if (approvalResult === 'aborted') {
       return { resultText: '', aborted: true };
     }
@@ -494,7 +506,8 @@ async function executeAgentTool(toolCall, deps) {
   if (deps.nativeTool) {
     try {
       deps.signal?.throwIfAborted();
-      return { nativeResult: await deps.nativeTool.execute(toolCallId, args, deps.signal) };
+      const execute = smartAllowed && name === 'write' ? deps.nativeTool.executeNewFile : deps.nativeTool.execute;
+      return { nativeResult: await execute.call(deps.nativeTool, toolCallId, args, deps.signal) };
     } catch (error) {
       if (deps.signal?.aborted) return { aborted: true };
       throw error;

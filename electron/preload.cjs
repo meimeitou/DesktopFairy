@@ -60,6 +60,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       'pty:resize',
       'pty:kill',
       'pty:busy',
+      'terminal:context:reply',
       'ssh:create',
       'ssh:input',
       'ssh:resize',
@@ -102,6 +103,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
       'agent:avatar:select',
       'agent:avatar:resolve',
       'agent:avatar:clear_image',
+      'decision-model:test',
+      'model:test',
       'websearch:test',
       'browser:open',
       'browser:register',
@@ -261,6 +264,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('agent:input:updated', listener);
     return () => ipcRenderer.removeListener('agent:input:updated', listener);
+  },
+  onTerminalContextRequest: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('terminal:context:request', listener);
+    return () => ipcRenderer.removeListener('terminal:context:request', listener);
   },
   onAgentTaskAuto: (callback) => {
     const listener = (_event, payload) => callback(payload);

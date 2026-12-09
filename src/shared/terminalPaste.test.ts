@@ -24,7 +24,7 @@ describe("pasteTerminalText", () => {
     const confirm = vi.fn(async () => true);
     for (const chunk of chunks) terminal.write(chunk);
 
-    await pasteTerminalText(terminal, command, confirm);
+    expect(await pasteTerminalText(terminal, command, confirm)).toBe(true);
 
     expect(confirm).toHaveBeenCalledWith(normalized);
     expect(input).toHaveBeenCalledExactlyOnceWith(`\x1b[200~${normalized}\x1b[201~`);
@@ -44,7 +44,7 @@ describe("pasteTerminalText", () => {
 
   it("does not send a rejected multiline paste", async () => {
     const terminal = { write: vi.fn(), paste: vi.fn() };
-    await pasteTerminalText(terminal, command, async () => false);
+    expect(await pasteTerminalText(terminal, command, async () => false)).toBe(false);
     expect(terminal.write).not.toHaveBeenCalled();
     expect(terminal.paste).not.toHaveBeenCalled();
   });

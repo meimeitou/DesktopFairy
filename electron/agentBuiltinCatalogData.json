@@ -121,7 +121,7 @@
     },
     {
       "id": "ssh_hosts",
-      "description": "Manages saved SSH hosts. Actions: \"list\" (read-only), \"add\" (create a host), \"update\" (modify fields of an existing host by exact name), \"delete\" (remove a host by exact name). Credentials are never managed here — reference an existing credential by credentialId only; inline password/privateKeyPath fields are rejected. Write actions require user approval.",
+      "description": "Manages saved SSH hosts. List returns host IDs and credential IDs and names. Add requires name, host, and user. Update and delete accept a saved host ID or exact name. To bind an existing credential, use its ID or unique exact name in credentialId or proxyJumpCredentialId. Null clears a binding. Inline secrets are rejected. Mutations follow the current approval mode.",
       "category": "shell",
       "defaultPrompt": true
     },

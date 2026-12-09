@@ -1,12 +1,13 @@
+import { flushSettingsSave, getSettingsSnapshot } from "../../shared/settingsStore";
 import { Button, Dialog, DialogContent, DialogHeader, DialogTitle, Input, warning } from "@cherrystudio/ui";
 import { Form, FormItem, useForm } from "../Form";
 import { Copy, Eye, Pencil, Trash2 } from "lucide-react";
 import Select from "../Select";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useConfirm } from "../../hooks/useConfirm";
 import type { AppSettings } from "../../shared/settings";
 import type { SshHost, SshCredential, SshAuthMethod, CursorStyle } from "../../shared/terminalSettings";
-import { SSH_UNGROUPED_LABEL } from "../../shared/terminalSettings";
+import { buildSshConnectionParams, SSH_UNGROUPED_LABEL } from "../../shared/terminalSettings";
 
 
 const api = window.electronAPI;
@@ -116,18 +117,6 @@ export default function TerminalSettingsTab({
   const [credFormApi] = useForm();
 
   const { terminal, sshHosts, sshGroups, sshCredentials } = settings;
-
-  // 凭据解析：credentialId → { password, privateKeyPath }
-  // 供 ssh:test / ssh:create 调用前在 renderer 侧解析（main 进程不感知凭据库）
-  const resolveCredential = useCallback(
-    (id?: string): { password?: string; privateKeyPath?: string } => {
-      if (!id) return {};
-      const c = sshCredentials.find((x) => x.id === id);
-      if (!c) return {};
-      return { password: c.password, privateKeyPath: c.privateKeyPath };
-    },
-    [sshCredentials],
-  );
 
   // 按 group 聚合：空 group 归入 "未分组"。
   // sshGroups 保存无主机的空分组；有主机的分组由 sshHosts 推导。
@@ -344,20 +333,13 @@ export default function TerminalSettingsTab({
   const handleTestHost = async (host: SshHost) => {
     setTestStatus((prev) => ({ ...prev, [host.id]: "testing" }));
     try {
-      // renderer 侧解析 credentialId → 实际 password/privateKeyPath
-      const target = resolveCredential(host.credentialId);
-      const jump = resolveCredential(host.proxyJumpCredentialId);
+      await flushSettingsSave();
+      const settings = getSettingsSnapshot();
+      const saved = settings.sshHosts.find((entry) => entry.id === host.id);
+      if (!saved) throw new Error("已保存的 SSH 主机不存在");
       const result = await api.invoke("ssh:test", {
-        host: host.host,
-        port: host.port,
-        user: host.user,
-        authMethod: host.authMethod,
-        password: target.password,
-        privateKeyPath: target.privateKeyPath,
-        proxyJump: host.proxyJump,
-        proxyJumpAuthMethod: host.proxyJumpAuthMethod,
-        proxyJumpPassword: jump.password,
-        proxyJumpPrivateKeyPath: jump.privateKeyPath,
+        ...buildSshConnectionParams(saved, settings.sshCredentials),
+        savedHostId: host.id,
       });
       const testResult = result as { ok?: boolean } | null;
       setTestStatus((prev) => ({

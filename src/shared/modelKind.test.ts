@@ -114,6 +114,7 @@ describe("partitionDraftToArrays", () => {
       models: ["gpt-4o-mini", "text-embedding-3-small"],
       embeddingModels: [],
       rerankModels: [],
+      decisionModels: [],
     });
   });
 
@@ -133,6 +134,7 @@ describe("partitionDraftToArrays", () => {
       models: ["gpt-4o-mini", "llama3.2"],
       embeddingModels: ["qwen3-embedding"],
       rerankModels: ["bge-reranker"],
+      decisionModels: [],
     });
   });
 });
@@ -175,6 +177,7 @@ describe("list helpers", () => {
       models: [],
       embeddingModels: [],
       rerankModels: [],
+      decisionModels: [],
     });
   });
 });
@@ -195,4 +198,15 @@ describe("normalizeProvider", () => {
     expect(normalized.rerankModels).toEqual([]);
     expect(normalized.models).toEqual(["gpt-4o-mini"]);
   });
+});
+
+
+it("keeps decision and chat models on the same provider across catalog edits", () => {
+  const lists = addModelToLists(original, "triage", "decision");
+  const remote = new Map([["triage", "chat" as const]]);
+  expect(displayModelKind("triage", lists, remote)).toBe("decision");
+  const saved = partitionDraftToArrays(["triage", "gpt-4o-mini"], lists, remote);
+  expect(saved.models).toEqual(["gpt-4o-mini"]);
+  expect(saved.decisionModels).toEqual(["triage"]);
+  expect(removeModelFromLists(saved, "triage").models).toEqual(saved.models);
 });

@@ -77,7 +77,7 @@ describe("compact agent display", () => {
     expect(html).toContain('aria-expanded="false"');
     expect(html).not.toContain("agent-tool-permission-actions");
     const panel = renderToStaticMarkup(<AgentInteractionPanel sessionId="test" messages={[msg]} onApprove={() => {}} onDeny={() => {}} onAllowForTask={() => {}} onAnswer={() => {}} />);
-    expect(panel).toContain("允许");
+    expect(panel).toContain("本次全部允许");
     expect(panel).toContain("拒绝");
     expect(panel).toContain("npm test");
   });
@@ -87,7 +87,7 @@ describe("compact agent display", () => {
     const props = { sessionId: "forced", messages: [msg], onApprove: () => {}, onDeny: () => {}, onAllowForTask: () => {}, onAnswer: () => {} };
     const html = renderToStaticMarkup(<AgentInteractionPanel {...props} />);
     expect(html).toContain("拒绝");
-    expect(html).not.toContain("本次任务内允许");
+    expect(html).not.toContain("本次全部允许");
     expect(renderToStaticMarkup(<AgentInteractionPanel {...props} active={false} />)).toBe("");
   });
 

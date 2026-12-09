@@ -1,3 +1,4 @@
+import settingsSecretFields from "../../electron/settingsSecretFields.json";
 import {
   DEFAULT_SEARCH_ENGINE,
   DEFAULT_SELECTION_ACTIONS,
@@ -56,7 +57,12 @@ export interface CustomLive2DModel {
   path: string;
 }
 
+export const DEFAULT_MODEL_ROLES = ["translation", "decision", "fast", "assistant"] as const;
+export type DefaultModelRole = (typeof DEFAULT_MODEL_ROLES)[number];
+export type DefaultModels = Partial<Record<DefaultModelRole, { providerId: string; modelName: string }>>;
+
 export interface AppSettings {
+  defaultModels?: DefaultModels;
   terminalAssistantVersion?: number;
   terminalAssistantMigrationSource?: Record<string, unknown>;
   activeProviderId: string;
@@ -150,16 +156,27 @@ export const DEFAULT_SETTINGS: AppSettings = {
 
 const STORAGE_KEY = "da_settings";
 
-/**
- * After any in-session local write, prefer localStorage over disk for the rest
- * of the session. Cold start still prefers disk (survives force-kill better).
- */
-let preferLocalSettingsCache = false;
+let settingsCache: AppSettings | undefined;
+let preserveLegacyCache = false;
+const secretFields = new Set(settingsSecretFields);
 
-/** Write settings to localStorage without syncing to disk / broadcasting. */
+function serializeSettingsCache(settings: AppSettings): string {
+  return JSON.stringify(settings, (key, value) =>
+    secretFields.has(key) && value ? undefined : value,
+  );
+}
+
+function writeSettingsCache(settings: AppSettings): void {
+  localStorage.setItem(
+    STORAGE_KEY,
+    window.electronAPI ? serializeSettingsCache(settings) : JSON.stringify(settings),
+  );
+}
+
+/** Keep live credentials in memory while the renderer waits for settings:sync. */
 export function cacheSettingsLocally(settings: AppSettings): void {
-  preferLocalSettingsCache = true;
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+  settingsCache = settings;
+  if (!preserveLegacyCache) writeSettingsCache(settings);
 }
 
 function readSettingsFromLocalStorage(): AppSettings | null {
@@ -391,8 +408,18 @@ export function finalizeSettings(
           (a) => a.id !== terminalAgentId && a.builtinRole !== "host-assistant",
         )?.id ?? terminalAgentId));
 
+  const defaultModels: DefaultModels = {};
+  for (const role of DEFAULT_MODEL_ROLES) {
+    const model = settings.defaultModels?.[role];
+    if (typeof model?.providerId === "string" && model.providerId &&
+        typeof model.modelName === "string" && model.modelName) {
+      defaultModels[role] = { providerId: model.providerId, modelName: model.modelName };
+    }
+  }
+
   const next: AppSettings = {
     ...settings,
+    defaultModels,
     providers: Array.isArray(settings.providers)
       ? settings.providers.map((p) => normalizeProvider(p))
       : cloneProviders(SYSTEM_PROVIDERS),
@@ -458,6 +485,7 @@ export function finalizeSettings(
     mcpServers?: unknown[];
     agent?: unknown;
     chatMode?: unknown;
+    defaultDecisionModel?: unknown;
   };
   delete legacy.temperature;
   delete legacy.ttsEnabled;
@@ -465,6 +493,7 @@ export function finalizeSettings(
   delete legacy.mcpServers;
   delete legacy.agent;
   delete legacy.chatMode;
+  delete legacy.defaultDecisionModel;
   void legacyAgent;
   return next;
 }
@@ -519,12 +548,7 @@ function migrateFromLegacy(
 }
 
 export function loadSettings(): AppSettings {
-  // In-session: localStorage is updated synchronously on edit (ahead of disk IPC).
-  // Cold start: prefer disk — localStorage may be stale after a force-kill.
-  if (preferLocalSettingsCache) {
-    const local = readSettingsFromLocalStorage();
-    if (local) return local;
-  }
+  if (settingsCache) return settingsCache;
 
   try {
     const api = (window as Window & typeof globalThis).electronAPI;
@@ -533,7 +557,7 @@ export function loadSettings(): AppSettings {
       const parsed = JSON.parse(diskRaw) as Partial<AppSettings> &
         LegacySettings;
       const settings = migrateFromLegacy(parsed);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+      cacheSettingsLocally(settings);
       return settings;
     }
   } catch {
@@ -541,7 +565,17 @@ export function loadSettings(): AppSettings {
   }
 
   const local = readSettingsFromLocalStorage();
-  if (local) return local;
+  if (local) {
+    const api = window.electronAPI;
+    settingsCache = local;
+    if (api?.invoke && JSON.stringify(local) !== serializeSettingsCache(local)) {
+      // A legacy install may have saved only to localStorage. Preserve that
+      // source until the main process confirms the credentials are durable.
+      preserveLegacyCache = true;
+      queueMicrotask(() => { void saveSettings(settingsCache ?? local); });
+    }
+    return local;
+  }
 
   return { ...DEFAULT_SETTINGS, providers: cloneProviders(SYSTEM_PROVIDERS) };
 }
@@ -572,6 +606,10 @@ export async function saveSettings(
     const result = (await api.invoke("settings:sync", settings)) as
       SettingsSyncResult | undefined;
     if (result && typeof result === "object" && "persisted" in result) {
+      if (result.persisted && preserveLegacyCache) {
+        preserveLegacyCache = false;
+        writeSettingsCache(settingsCache ?? settings);
+      }
       return result;
     }
     return { persisted: true };
@@ -797,12 +835,12 @@ export function removeAgentFromSettings(
   return { ...settings, agents, activeChatAgentId };
 }
 
-/** Returns all models from enabled providers, labeled as "服务商/模型名". */
-export function getSelectableModelItems(settings: AppSettings): ModelItem[] {
+/** Returns the models of the requested kind from enabled providers. */
+export function getSelectableModelItems(settings: AppSettings, kind: "chat" | "decision" = "chat"): ModelItem[] {
   const items: ModelItem[] = [];
   for (const provider of settings.providers) {
     if (!provider.enabled) continue;
-    for (const modelName of provider.models) {
+    for (const modelName of (kind === "decision" ? provider.decisionModels ?? [] : provider.models)) {
       items.push({
         value: `${provider.id}::${modelName}`,
         label: `${provider.name} · ${modelName}`,
@@ -812,6 +850,13 @@ export function getSelectableModelItems(settings: AppSettings): ModelItem[] {
     }
   }
   return items;
+}
+
+export function getDefaultAssistantModel(settings: AppSettings): DefaultModels["assistant"] {
+  const model = settings.defaultModels?.assistant;
+  if (!model) return undefined;
+  return settings.providers.some((provider) => provider.enabled &&
+    provider.id === model.providerId && provider.models.includes(model.modelName)) ? model : undefined;
 }
 
 /** Parses a compound key back to { providerId, modelName }. */

@@ -87,7 +87,7 @@ function approvalExtension(toolDeps, signal, appTools, extensionTools) {
 async function createPiAgentStream({
   messages, topicId, compact, continueRun, contextEpoch, rewindMessageId, userMessageId,
   extensionSettings, queuedInitialInput, inputs, systemPrompt, apiConfig,
-  toolDefinitions, toolDeps, mcpServers = [], maxTurns, reasoningEffort, signal,
+  toolDefinitions, terminalContextTool, toolDeps, mcpServers = [], maxTurns, reasoningEffort, signal,
 }) {
   const sdk = await import('@earendil-works/pi-coding-agent');
   signal?.throwIfAborted();
@@ -123,6 +123,7 @@ async function createPiAgentStream({
         const displayResults = new Map();
         const customTools = [
           ...toolDefinitionsForPi(sdk, toolDefinitions, toolDeps, contextWindow, displayResults),
+          ...(terminalContextTool ? [terminalContextTool] : []),
           ...(mcp?.tools || []),
         ];
         const appTools = new Set(customTools.map((tool) => tool.name));
@@ -160,7 +161,7 @@ async function createPiAgentStream({
         const { extensions, errors } = resourceLoader.getExtensions();
         if (errors.length) throw new Error(`Pi 扩展加载失败：${errors[0].error}`);
         const reserved = new Set([
-          ...CLAUDE_CODE_BUILTIN_TOOLS.map(({ id }) => id), ...appTools, ...PI_LOCAL_TOOL_NAMES, 'powershell',
+          ...CLAUDE_CODE_BUILTIN_TOOLS.map(({ id }) => id), ...appTools, ...PI_LOCAL_TOOL_NAMES, 'powershell', 'terminal_context',
         ]);
         for (const extension of extensions) {
           for (const name of extension.tools.keys()) {

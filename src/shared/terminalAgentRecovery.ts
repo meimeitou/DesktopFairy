@@ -4,12 +4,13 @@ import { emptyAgentSessionState } from './agentSession';
 import { buildChatSession, normalizeChatSession, trimSessionForStorage, type ChatSession } from './chatSession';
 
 const KEY = 'df_pi_terminal_agent_recovery';
-export interface TerminalAgentRecovery { tab: Tab; session: ChatSession }
+const liveSessions = new Map<string, ChatSession>();
+export interface TerminalAgentRecovery { tab: Tab; session?: ChatSession }
 export function readTerminalAgentRecovery(): TerminalAgentRecovery[] {
   try {
     const rows = JSON.parse(localStorage.getItem(KEY) || '[]');
     return Array.isArray(rows) ? rows.filter((r) => r?.tab && typeof r.tab.id === 'string' &&
-      (r.tab.kind === 'terminal' || r.tab.kind === 'ssh')).map((r) => ({ tab: safeTab(r.tab), session: normalizeChatSession(r.session) })) : [];
+      (r.tab.kind === 'terminal' || r.tab.kind === 'ssh')).map((r) => ({ tab: safeTab(r.tab), ...(r.session ? { session: normalizeChatSession(r.session) } : {}) })) : [];
   } catch { return []; }
 }
 function safeTab(tab: Tab): Tab {
@@ -22,16 +23,38 @@ function safeTab(tab: Tab): Tab {
 }
 export function rememberTerminalAgent(tab: Tab, state: AgentSessionState) {
   const rows = readTerminalAgentRecovery().filter((r) => r.tab.id !== tab.id);
-  rows.push({ tab: safeTab(tab), session: trimSessionForStorage(buildChatSession(state.messages, state.input, [], undefined, state.selectedSkillIds, state.selectedHosts)) });
+  const session = trimSessionForStorage(buildChatSession(state.messages, state.input, [], undefined, state.selectedSkillIds, state.selectedHosts));
+  liveSessions.set(tab.id, session);
+  rows.push({ tab: safeTab(tab), session });
   localStorage.setItem(KEY, JSON.stringify(rows));
+  void globalThis.window?.electronAPI?.invoke('chat:session:save', { topicId: `terminal:${tab.id}`, session })
+    .then((result: unknown) => {
+      if (!(result as { ok?: boolean } | undefined)?.ok || liveSessions.get(tab.id) !== session) return;
+      // Once the main process has saved the view, localStorage only needs tab metadata.
+      const entries = readTerminalAgentRecovery();
+      localStorage.setItem(KEY, JSON.stringify(entries.map((entry) =>
+        entry.tab.id === tab.id ? { tab: entry.tab } : entry)));
+    }).catch(() => { /* Keep the local recovery snapshot if main cannot save. */ });
+}
+export async function hydrateTerminalAgent({ tab, session }: TerminalAgentRecovery): Promise<ChatSession> {
+  const stored = await window.electronAPI.invoke('chat:session:load', `terminal:${tab.id}`) as ChatSession & { stored?: boolean; recoveredInputIds?: string[] };
+  const disk = normalizeChatSession(stored);
+  const recovered = !session || (stored.stored && disk.updatedAt >= session.updatedAt) ? disk : session;
+  const known = new Set(recovered.messages.map((message) => message.id));
+  const recoveredIds = new Set(stored.recoveredInputIds);
+  const inputs = recovered === disk ? [] : disk.messages.filter((message) => recoveredIds.has(message.id) && !known.has(message.id));
+  const merged = { ...recovered, messages: [...recovered.messages, ...inputs] };
+  liveSessions.set(tab.id, merged);
+  return merged;
 }
 export function forgetTerminalAgent(tabId: string) {
+  liveSessions.delete(tabId);
   localStorage.setItem(KEY, JSON.stringify(readTerminalAgentRecovery().filter((r) => r.tab.id !== tabId)));
 }
 export function restoreTerminalAgent(tabId: string): AgentSessionState {
-  const row = readTerminalAgentRecovery().find((r) => r.tab.id === tabId);
-  return { ...emptyAgentSessionState(), sessionReady: true, ...(row ? {
-    messages: row.session.messages, input: row.session.draftInput || '', selectedSkillIds: row.session.draftSelectedSkillIds,
-    selectedHosts: row.session.draftSelectedHosts,
+  const session = liveSessions.get(tabId) ?? readTerminalAgentRecovery().find((r) => r.tab.id === tabId)?.session;
+  return { ...emptyAgentSessionState(), sessionReady: true, ...(session ? {
+    messages: session.messages, input: session.draftInput || '', selectedSkillIds: session.draftSelectedSkillIds,
+    selectedHosts: session.draftSelectedHosts,
   } : {}) };
 }

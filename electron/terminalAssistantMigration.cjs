@@ -80,14 +80,19 @@ function atomicWrite(file, value) {
 }
 
 /** Backup both originals before either write. Safe to retry after interruption. */
-function migrateTerminalFiles(settingsFile, topicsFile) {
+function migrateTerminalFiles(settingsFile, topicsFile, redactSettings) {
   const settings = fs.existsSync(settingsFile) ? JSON.parse(fs.readFileSync(settingsFile, 'utf8')) : null;
   const store = fs.existsSync(topicsFile) ? JSON.parse(fs.readFileSync(topicsFile, 'utf8')) : null;
   const nextSettings = settings && migrateTerminalSettings(settings);
   const nextStore = store && migrateTerminalTopics(store, nextSettings?.terminalAgentId);
   const settingsChanged = settings && JSON.stringify(settings) !== JSON.stringify(nextSettings);
   if (!settingsChanged && store === nextStore) return;
-  backupFile(settingsFile);
+  if (settings && redactSettings) {
+    const backup = path.join(path.dirname(settingsFile), 'terminal-assistant-migration-v1', path.basename(settingsFile));
+    if (!fs.existsSync(backup)) atomicWrite(backup, redactSettings(settings));
+  } else {
+    backupFile(settingsFile);
+  }
   backupFile(topicsFile);
   if (store !== nextStore) atomicWrite(topicsFile, nextStore);
   if (settingsChanged) atomicWrite(settingsFile, nextSettings);

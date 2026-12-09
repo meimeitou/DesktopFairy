@@ -32,8 +32,9 @@ const {
 const { registerChatSessionHandlers } = require('./chatSessionService.cjs');
 const { classifyCatalog } = require('./modelKind.cjs');
 const { registerPtyHandlers, killAllSessions, killSessionsForSender } = require('./ptyService.cjs');
-const { registerSshHandlers, killAllSshSessions } = require('./sshService.cjs');
+const { registerSshHandlers, killAllSshSessions, configureSshHostVerifier } = require('./sshService.cjs');
 const { registerAgentSkillHandlers } = require('./agentSkillService.cjs');
+const { registerDecisionModelHandlers } = require('./decisionModelService.cjs');
 const { registerAgentHandlers } = require('./agentService.cjs');
 const { registerAiStreamHandlers, abortAllAiStreams, manager: aiStreamManager } = require('./aiStreamService.cjs');
 const { abortRequestApprovals } = require('./agentToolApproval.cjs');
@@ -58,6 +59,8 @@ const {
   attachWindowOpenHandler,
   registerBrowserHandlers,
 } = require('./browserService.cjs');
+const { readSettings, writeSettings, migrateSettingsSecrets, redactSettings } = require('./settingsStorage.cjs');
+const { persistSettingsSync } = require('./settingsSync.cjs');
 const settingsSnapshot = require('./settingsSnapshot.cjs');
 
 registerLive2DSchemes();
@@ -150,7 +153,7 @@ const writeModelHiddenToDisk = (hidden) => {
 };
 const loadSettingsFromDisk = () => {
   try {
-    return JSON.parse(fs.readFileSync(SETTINGS_PATH(), 'utf8'));
+    return readSettings(SETTINGS_PATH());
   } catch {
     return null;
   }
@@ -173,9 +176,7 @@ const resolveStartupSettings = () => ({
 // Seed main-process snapshot so early sends resolve without waiting for renderer sync.
 // backfillBuiltinAgents guarantees the always-present builtin agents exist —
 // a stale disk file missing them must not break early stream resolution.
-const startupSettings = require('./startupSettings.cjs').initializeStartupSettings(SETTINGS_PATH(), CHAT_TOPICS_INDEX_PATH());
-let startupMigrationError = startupSettings.migrationError;
-settingsSnapshot.setSnapshot(startupSettings.settings);
+let startupMigrationError;
 
 
 const TRAY_GUID = 'c9adcbe4-8ce9-538a-88c3-ca2306a76eac';
@@ -600,7 +601,7 @@ const setupIPC = () => {
   // Synchronous settings load — used by renderer as localStorage fallback
   ipcMain.on('settings:load:sync', (event) => {
     try {
-      event.returnValue = fs.readFileSync(SETTINGS_PATH(), 'utf8');
+      event.returnValue = JSON.stringify(readSettings(SETTINGS_PATH()));
     } catch {
       event.returnValue = null;
     }
@@ -663,58 +664,30 @@ const setupIPC = () => {
   ipcMain.handle('settings:sync', async (event, settings) => {
     const migration = require('./terminalAssistantMigration.cjs');
     try {
-      migration.migrateTerminalFiles(SETTINGS_PATH(), CHAT_TOPICS_INDEX_PATH());
-      if (settings.terminalAssistantMigrationSource) migration.backupRendererSettings(SETTINGS_PATH(), settings.terminalAssistantMigrationSource);
-      settings = migration.migrateTerminalSettings(settings);
-      startupMigrationError = null;
-    } catch (e) {
-      return { persisted: false, error: '终端助手迁移备份失败：' + e.message };
-    }
-    // Persist to disk. A write failure is surfaced to the renderer via the
-    // return value so it can alert the user — previously it was silently
-    // swallowed and the renderer assumed success (data loss on restart).
-    let persisted = true;
-    let error;
-    const previousSettings = settingsSnapshot.getSnapshot();
-    try {
-      fs.writeFileSync(SETTINGS_PATH(), JSON.stringify(settings, null, 2));
-    } catch (e) {
-      persisted = false;
-      error = e && e.message ? String(e.message) : String(e);
-      console.warn('Failed to persist settings:', e);
-    }
-    // Apply in-memory + broadcast even on disk failure so the running session
-    // stays consistent; only the on-disk copy is stale.
-    const revision = settingsSnapshot.setSnapshot(settings);
-    // Host deletion cascade: any hostId removed from sshHosts drops its
-    // conversations (streams aborted first, then files) before persisting.
-    // Only a payload that actually carries the host list can express a
-    // deletion — a partial/legacy snapshot without sshHosts must never be
-    // read as "all hosts removed" (that silently wiped conversations).
-    try {
-      const before = Array.isArray(previousSettings?.sshHosts) ? previousSettings.sshHosts : [];
-      const hasHostList = Array.isArray(settings.sshHosts);
-      const afterIds = new Set((hasHostList ? settings.sshHosts : []).map((h) => h?.id));
-      const removed = hasHostList ? before.filter((h) => h?.id && !afterIds.has(h.id)) : [];
-      if (removed.length) {
-        console.warn('[settings:sync] cascade delete host conversations:', removed.length);
-        for (const h of removed) hostConversationService.deleteTopicsByHost(h.id);
+      migrateSettingsSecrets(SETTINGS_PATH());
+      migration.migrateTerminalFiles(SETTINGS_PATH(), CHAT_TOPICS_INDEX_PATH(), redactSettings);
+      if (settings.terminalAssistantMigrationSource) {
+        migration.backupRendererSettings(SETTINGS_PATH(), redactSettings(settings.terminalAssistantMigrationSource));
       }
+      settings = migration.migrateTerminalSettings(settings);
     } catch (e) {
-      console.warn('Failed to cascade-delete host conversations:', e);
+      return { persisted: false, error: '设置迁移失败：' + e.message };
     }
+    const result = persistSettingsSync(SETTINGS_PATH(), settings, hostConversationService.deleteTopicsByHost);
+    if (!result.persisted) return result;
+    startupMigrationError = null;
     applySelectionSettings(settings);
     applyChatShortcutSettings(settings);
     // Broadcast to every window, including the sender. Chat / Settings /
     // Terminal share one BrowserWindow (keep-alive tabs); skipping the sender
     // left ChatPage stuck on stale provider model lists.
-    const payload = { settings, revision };
+    const payload = { settings, revision: result.revision };
     for (const win of [mainWindow, chatWindow]) {
       if (win && !win.isDestroyed()) {
         win.webContents.send('settings:updated', payload);
       }
     }
-    return { persisted, error, revision };
+    return result;
   });
 
   registerLive2DHandlers({
@@ -754,6 +727,23 @@ const setupIPC = () => {
 
   registerPtyHandlers({ ipcMain });
 
+  const { createSshHostVerifier } = require('./sshHostTrust.cjs');
+  configureSshHostVerifier(createSshHostVerifier(
+    path.join(app.getPath('userData'), 'ssh-host-fingerprints.json'),
+    async ({ address, fingerprint }) => {
+      const { response } = await dialog.showMessageBox({
+        type: 'warning',
+        title: '核对 SSH 主机指纹',
+        message: `首次连接 SSH 主机 ${address}`,
+        detail: `服务器指纹：${fingerprint}\n请通过可信渠道核对指纹后再继续。`,
+        buttons: ['取消', '信任并连接'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      return response === 1;
+    },
+  ));
   registerSshHandlers({ ipcMain });
 
   registerAgentSkillHandlers(ipcMain);
@@ -762,6 +752,8 @@ const setupIPC = () => {
   registerAgentAvatarHandlers(ipcMain);
   registerToolAbortHandlers(ipcMain);
   registerToolApprovalHandlers(ipcMain);
+  registerDecisionModelHandlers(ipcMain);
+  ipcMain.handle('model:test', (_event, config) => require('./modelTestService.cjs').testProviderModel(config));
   registerAgentHandlers(ipcMain);
   require('./ai/agentInputRuntime.cjs').configure(piChatPath('inputs'));
   registerAiStreamHandlers(ipcMain, {
@@ -851,7 +843,7 @@ const setupIPC = () => {
     const settings = resolveStartupSettings();
     settings.selectionShortcut = shortcut;
     try {
-      fs.writeFileSync(SETTINGS_PATH(), JSON.stringify(settings, null, 2));
+      writeSettings(SETTINGS_PATH(), settings);
     } catch (e) {
       console.warn('Failed to persist shortcut:', e);
     }
@@ -873,7 +865,7 @@ const setupIPC = () => {
     const settings = resolveStartupSettings();
     settings.chatShortcut = shortcut;
     try {
-      fs.writeFileSync(SETTINGS_PATH(), JSON.stringify(settings, null, 2));
+      writeSettings(SETTINGS_PATH(), settings);
     } catch (e) {
       console.warn('Failed to persist chat shortcut:', e);
     }
@@ -1169,6 +1161,17 @@ const setupTray = () => {
 // ── Tray ──────────────────────────────────────────────────────────────────────
 
 app.whenReady().then(() => {
+  try {
+    migrateSettingsSecrets(SETTINGS_PATH());
+    const startup = require('./startupSettings.cjs').initializeStartupSettings(
+      SETTINGS_PATH(), CHAT_TOPICS_INDEX_PATH(), { readSettings, redactSettings },
+    );
+    startupMigrationError = startup.migrationError;
+    settingsSnapshot.setSnapshot(startup.settings);
+  } catch (error) {
+    startupMigrationError = error;
+  }
+
   if (isDev) {
     app.on('child-process-gone', (_event, { type, reason, exitCode, serviceName }) => {
       if (reason !== 'clean-exit') console.error('[renderer:child]', { type, reason, exitCode, serviceName });
@@ -1196,7 +1199,7 @@ app.whenReady().then(() => {
       }, 300);
     });
   }
-  registerLive2DProtocol();
+  registerLive2DProtocol({ modelsDir: MODELS_DIR, getSettings: settingsSnapshot.getSnapshot });
   // Tray must be registered before hiding Dock, or macOS may omit the status item.
   setupTray();
   hideMacDock();

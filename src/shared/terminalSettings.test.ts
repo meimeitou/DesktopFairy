@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   DEFAULT_TERMINAL_FONT_FAMILY,
   DEFAULT_TERMINAL_SETTINGS,
+  buildSshConnectionParams,
   normalizeTerminalSettings,
   resolveSshRecentTarget,
   type SshHost,
@@ -75,5 +76,27 @@ describe("resolveSshRecentTarget", () => {
       type: "snapshot",
       host: snap,
     });
+  });
+});
+
+describe("buildSshConnectionParams", () => {
+  it("supplies the address, login and updated target and jump credentials to older Electron processes", () => {
+    const saved = host({
+      id: "h1", host: "server.example", port: 2222, user: "deploy", authMethod: "password",
+      credentialId: "target", password: "previous", proxyJump: "ops@jump.example",
+      proxyJumpAuthMethod: "privateKey", proxyJumpCredentialId: "jump",
+    });
+    expect(buildSshConnectionParams(saved, [
+      { id: "target", name: "Target", password: "updated" },
+      { id: "jump", name: "Jump", privateKeyPath: "/fixture/current-key" },
+    ])).toMatchObject({
+      host: "server.example", port: 2222, user: "deploy", authMethod: "password", password: "updated",
+      proxyJump: "ops@jump.example", proxyJumpAuthMethod: "privateKey", proxyJumpPrivateKeyPath: "/fixture/current-key",
+    });
+  });
+
+  it("preserves an inline credential on an unbound quick connection", () => {
+    const quick = host({ id: "quick", host: "server.example", authMethod: "password", password: "inline" });
+    expect(buildSshConnectionParams(quick, [])).toMatchObject({ password: "inline" });
   });
 });

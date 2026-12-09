@@ -1,6 +1,6 @@
-import { Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, Input } from "@cherrystudio/ui";
-import { Form, FormItem, useForm } from "../Form";
-import { Checkbox, Radio } from "../Choice";
+import { Button, Dialog, DialogContent, DialogHeader, DialogTitle, Input } from "@cherrystudio/ui";
+import { Form, FormItem } from "../Form";
+import { Radio } from "../Choice";
 
 import type { ProviderType } from "../../shared/providers";
 
@@ -38,7 +38,7 @@ export default function AddProviderModal({ onClose, onConfirm }: Props) {
         <FormItem
           label="类型"
           name="type"
-          help="决定请求怎么拼、模型列表从哪拉。多数第三方选 OpenAI 兼容。"
+          help="根据服务使用的接口协议选择。"
         >
           <Radio
             direction="vertical"

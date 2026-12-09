@@ -4,6 +4,7 @@ import type { Tab } from "./terminalSidebarGroups";
 import AgentPendingInputs from "../chat/AgentPendingInputs";
 import { resolveKnowledgeBaseIds } from "../../shared/knowledgeSelection";
 import { useAgentInputs } from "../../hooks/useAgentInputs";
+import type { TerminalContext } from "../../shared/terminalContext";
 import AgentInteractionPanel from "../chat/AgentInteractionPanel";
 import { getPendingInteractions } from "../chat/agentTools/interactionState";
 import { hasReferenceTask, retainedReferences } from "../../shared/composerReferences";
@@ -111,6 +112,7 @@ interface TerminalAgentDrawerProps {
   onToggle: () => void;
   activeTabId: string;
   getActiveSessionId: () => string | undefined;
+  getTerminalContext: (tabId: string, sessionId: string) => TerminalContext | undefined;
   // 当前所有终端 tab 的 id 列表 — 用于清理已关闭 tab 的孤立状态与 inflight 请求。
   tabIds: string[];
   terminalTabs: Tab[];
@@ -130,6 +132,7 @@ export default function TerminalAgentDrawer({
   onToggle,
   activeTabId,
   getActiveSessionId,
+  getTerminalContext,
   tabIds,
   terminalTabs,
   onOpenSettings,
@@ -137,6 +140,9 @@ export default function TerminalAgentDrawer({
   const [tabStates, setTabStates] = useState<Record<string, DrawerTabState>>(
     {},
   );
+  const [excludedTabs, setExcludedTabs] = useState<Record<string, boolean>>({});
+  const [contextPreview, setContextPreview] = useState<{ tabId: string; snapshot?: TerminalContext }>();
+  const includeTerminalContext = !excludedTabs[activeTabId];
   const settings = useSettings();
   const agentInputs = useAgentInputs(`terminal:${activeTabId}`);
   const terminalAgent =
@@ -416,6 +422,9 @@ export default function TerminalAgentDrawer({
       const state = tabStatesRef.current[activeTabId];
       if (!state) return;
       if (agentSendLockRef.current.has(activeTabId)) return;
+      const sessionId = getActiveSessionId();
+      const captureContext = () => includeTerminalContext && sessionId
+        ? getTerminalContext(activeTabId, sessionId) : undefined;
       if (state.streaming) {
         if (overrideText !== undefined || !state.requestId || !state.input.trim()) return;
         agentSendLockRef.current.add(activeTabId);
@@ -425,8 +434,8 @@ export default function TerminalAgentDrawer({
           if (recoveryTab) rememberTerminalAgent(recoveryTab, state);
           const queued = await agentInputs.enqueue(state.requestId, { message: {
             id: genSessionId(), role: 'user', content: state.input.trim(), timestamp: Date.now(),
-          }, apiMessage: { role: 'user', content: state.input.trim() } });
-          if (!queued) { setTimeout(() => void handleSendRef.current(), 0); return; }
+          }, apiMessage: { role: 'user', content: state.input.trim() }, terminalContext: captureContext() });
+          if (!queued) { warning("任务已结束，补充内容已保留在草稿中，请重新发送。"); return; }
           updateTabState(activeTabId, (live) => ({ ...live, input: live.input === state.input ? '' : live.input }));
           const tab = terminalTabs.find((t) => t.id === activeTabId);
           if (tab) rememberTerminalAgent(tab, tabStatesRef.current[activeTabId]);
@@ -448,7 +457,7 @@ export default function TerminalAgentDrawer({
 
       const selectedHosts = overrideText === '' ? hostsForContinuation(state.messages) : isResend ? (options?.selectedHosts || []) : (state.selectedHosts || []);
       // Capture the session before awaiting settings; switching tabs must not retarget this request.
-      const sessionId = getActiveSessionId();
+      const terminalContext = !isCompactRequest && text && !selectedHosts.length ? captureContext() : undefined;
       if (!isCompactRequest && !sessionId && !selectedHosts.length) {
         warning("终端已断开，请重新连接后再发送。");
         return;
@@ -504,6 +513,8 @@ export default function TerminalAgentDrawer({
             apiConfig,
             agentConfig: { ...agent, chatMode },
             terminalSessionId: selectedHosts.length ? undefined : sessionId,
+            terminalContext,
+            terminalContextEnabled: includeTerminalContext && !selectedHosts.length,
             knowledgeBaseIds: resolveKnowledgeBaseIds(knowledgeIdsByTabRef.current[activeTabId], agent.knowledgeBaseIds),
           },
           input: isCompactRequest ? { kind: "compact" } : overrideText === "" ? { kind: "pending" } : {
@@ -528,6 +539,8 @@ export default function TerminalAgentDrawer({
       agentInputs,
       chatMode,
       getActiveSessionId,
+      getTerminalContext,
+      includeTerminalContext,
       updateTabState,
       scrollToBottom,
       skills,
@@ -807,6 +820,27 @@ export default function TerminalAgentDrawer({
             submittingApprovalId={submittingApprovalId}
             onApprove={handleApproveTool} onDeny={handleDenyTool}
             onAllowForTask={chatMode === "normal" && !activeState.taskAuto ? handleAllowForTask : undefined} onAnswer={submitToolAnswer} />
+          {!activeState.selectedHosts?.length && (
+            <div className="terminal-agent-context">
+              <Button variant="ghost" size="sm" aria-expanded={contextPreview?.tabId === activeTabId} onClick={() => {
+                if (contextPreview?.tabId === activeTabId) { setContextPreview(undefined); return; }
+                const sessionId = getActiveSessionId();
+                setContextPreview({ tabId: activeTabId, snapshot: sessionId ? getTerminalContext(activeTabId, sessionId) : undefined });
+              }}>{includeTerminalContext ? "已关联当前终端" : "终端上下文已关闭"}</Button>
+              <Button variant="ghost" size="sm" onClick={() => {
+                setExcludedTabs((previous) => ({ ...previous, [activeTabId]: includeTerminalContext }));
+                setContextPreview(undefined);
+              }}>{includeTerminalContext ? "取消附带" : "附带上下文"}</Button>
+              {contextPreview?.tabId === activeTabId && (
+                <div className="terminal-agent-context-preview">
+                  <p>{contextPreview.snapshot
+                    ? `${contextPreview.snapshot.source === "selection" ? "当前选区" : "近期输出"}${contextPreview.snapshot.truncated ? " · 已截断" : ""}，发送时刷新`
+                    : "当前终端没有可预览的输出"}</p>
+                  {contextPreview.snapshot && <pre>{contextPreview.snapshot.text}</pre>}
+                </div>
+              )}
+            </div>
+          )}
           <div className="terminal-agent-editor">
             <SkillComposerEditor key={activeTabId}
               textareaRef={textareaRef} rows={1}

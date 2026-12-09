@@ -1,4 +1,4 @@
-const fs = require('fs');
+const { readSettings, writeSettings } = require('./settingsStorage.cjs');
 const path = require('path');
 // Electron is main-process-only; keep its import lazy for unit tests.
 let _app = null;
@@ -51,7 +51,7 @@ function toolUpdateProfile(args, deps) {
   const settingsPath = path.join(getApp().getPath('userData'), 'da_settings.json');
   let settings;
   try {
-    settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+    settings = readSettings(settingsPath);
   } catch {
     return fail('Could not read settings');
   }
@@ -71,7 +71,7 @@ function toolUpdateProfile(args, deps) {
   }
 
   try {
-    fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
+    writeSettings(settingsPath, settings);
   } catch {
     return fail('Could not write settings');
   }
@@ -88,7 +88,7 @@ function unbindMcpServerFromAgent(serverId, deps) {
   const settingsPath = path.join(getApp().getPath('userData'), 'da_settings.json');
   let settings;
   try {
-    settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+    settings = readSettings(settingsPath);
   } catch {
     return;
   }
@@ -102,7 +102,7 @@ function unbindMcpServerFromAgent(serverId, deps) {
   const ids = Array.isArray(agent.mcpServerIds) ? agent.mcpServerIds : [];
   agent.mcpServerIds = ids.filter((id) => id !== serverId);
   try {
-    fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
+    writeSettings(settingsPath, settings);
   } catch {
     return;
   }
@@ -113,7 +113,7 @@ function bindMcpServerToAgent(serverId, deps) {
   const settingsPath = path.join(getApp().getPath('userData'), 'da_settings.json');
   let settings;
   try {
-    settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+    settings = readSettings(settingsPath);
   } catch {
     return;
   }
@@ -128,7 +128,7 @@ function bindMcpServerToAgent(serverId, deps) {
   if (ids.includes(serverId)) return;
   agent.mcpServerIds = [...ids, serverId];
   try {
-    fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
+    writeSettings(settingsPath, settings);
   } catch {
     return;
   }

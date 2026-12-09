@@ -8,6 +8,7 @@
 const CHAT = 'chat';
 const EMBEDDING = 'embedding';
 const RERANK = 'rerank';
+const DECISION = 'decision';
 const OTHER = 'other';
 
 function catalogId(entry) {
@@ -50,6 +51,7 @@ function collectHints(raw) {
 function kindFromHint(hint) {
   const s = String(hint).toLowerCase().trim();
   if (!s || s === 'model' || s === 'list') return null;
+  if (s === 'decision' || s === 'systemone') return DECISION;
   if (s.includes('embed')) return EMBEDDING;
   if (s.includes('rerank')) return RERANK;
   if (
@@ -81,7 +83,7 @@ function kindFromApiFields(raw) {
   let sawChat = false;
   for (const hint of hints) {
     const kind = kindFromHint(hint);
-    if (kind === EMBEDDING || kind === RERANK || kind === OTHER) return kind;
+    if (kind === EMBEDDING || kind === RERANK || kind === DECISION || kind === OTHER) return kind;
     if (kind === CHAT) sawChat = true;
   }
   return sawChat ? CHAT : null;
@@ -89,6 +91,7 @@ function kindFromApiFields(raw) {
 
 function kindFromId(id) {
   const s = String(id).toLowerCase();
+  if (s === 'decision-model') return DECISION;
   if (/(^|[-_./])(rerank|reranker)([-_.]|$)/.test(s) || s.includes('rerank')) {
     return RERANK;
   }

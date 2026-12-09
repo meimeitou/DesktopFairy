@@ -6,7 +6,7 @@
 // not available for SSH sessions.
 //
 // ProxyJump 支持：若 SshHost.proxyJump 提供（格式 "[user@]host[:port]"），
-// 先连跳板机（仅 SSH Agent 认证），再 forwardOut 到目标 host:port，
+// 先认证跳板机，再 forwardOut 到目标 host:port，
 // 最终通过跳板机建立的 stream 连接目标。
 const { Client } = require('ssh2');
 const fs = require('fs');
@@ -140,6 +140,7 @@ function applyAuth(cfg, { authMethod, password, privateKeyPath }) {
   // Password
   if ((isAuto ? password : authMethod === 'password') && password) {
     cfg.password = password;
+    cfg.tryKeyboard = true;
   }
 
   return {};
@@ -159,11 +160,64 @@ function buildConnectConfig({ host, port, user, authMethod, password, privateKey
   return { config: cfg };
 }
 
+function attachPasswordPrompt(client, config) {
+  if (!config.tryKeyboard) return;
+  let answered = false;
+  client.on('keyboard-interactive', (_name, _instructions, _language, prompts, finish) => {
+    const [challenge] = prompts;
+    // Only answer a single, hidden password prompt with the saved login password.
+    if (!answered && prompts.length === 1 && challenge.echo === false
+        && /^(?:password|密码|口令)\s*[:：]?$/i.test(challenge.prompt.trim())) {
+      answered = true;
+      finish([config.password]);
+      return;
+    }
+    finish(prompts.map(() => ''));
+  });
+}
+
+let verifyHost = async () => { throw new Error('SSH 主机指纹校验尚未初始化'); };
+
+function configureSshHostVerifier(verifier) {
+  verifyHost = verifier;
+}
+
+function connectVerified(client, config, interactive, onError) {
+  let active = true;
+  let verificationError;
+  client.once('close', () => { active = false; });
+  client.on('error', (error) => {
+    active = false;
+    onError(verificationError || sshConnectionError(error));
+  });
+  attachPasswordPrompt(client, config);
+  client.connect({
+    ...config,
+    hostVerifier(key, accept) {
+      const isActive = () => active;
+      void verifyHost({ host: config.host, port: config.port, key, interactive, isActive }).then(
+        () => { if (active) accept(true); },
+        (error) => {
+          verificationError = error.message;
+          if (active) accept(false);
+        },
+      );
+    },
+  });
+}
+
+function sshConnectionError(error) {
+  if (error.level === 'client-authentication') {
+    return 'SSH 认证失败，请核对登录账号、绑定凭据和服务器允许的认证方式';
+  }
+  return error.message;
+}
+
 // 处理跳板：若有 proxyJump，先连跳板机（全套认证，缺省 auto），再 forwardOut 到目标，
 // 返回 { conn, jumpConn? } 或 { error }。
 // jumpAuth = { authMethod, password, privateKeyPath }；authMethod 缺省按 'auto' 处理，
 // 与 ssh CLI 一致（agent + ~/.ssh 默认私钥 + 密码）。
-function connectWithJump(connectConfig, proxyJump, jumpAuth = {}) {
+function connectWithJump(connectConfig, proxyJump, jumpAuth = {}, interactive = false) {
   const jump = parseProxyJump(proxyJump);
   if (!jump) {
     // 直连
@@ -172,8 +226,7 @@ function connectWithJump(connectConfig, proxyJump, jumpAuth = {}) {
       let settled = false;
       const done = (r) => { if (!settled) { settled = true; resolve(r); } };
       conn.on('ready', () => done({ conn }));
-      conn.on('error', (err) => done({ error: err.message }));
-      conn.connect(connectConfig);
+      connectVerified(conn, connectConfig, interactive, (error) => done({ error }));
     });
   }
   // 跳板链：先连 jump，再 forwardOut 到目标 host:port
@@ -208,38 +261,38 @@ function connectWithJump(connectConfig, proxyJump, jumpAuth = {}) {
         const targetConn = new Client();
         const targetCfg = { ...connectConfig, sock: stream };
         targetConn.on('ready', () => done({ conn: targetConn, jumpConn }));
-        targetConn.on('error', (e) => {
+        connectVerified(targetConn, targetCfg, interactive, (error) => {
           try { jumpConn.end(); } catch { /* already closed */ }
-          done({ error: `目标连接失败: ${e.message}` });
+          done({ error: `目标连接失败: ${error}` });
         });
-        targetConn.connect(targetCfg);
       });
     });
-    jumpConn.on('error', (err) => done({ error: `跳板连接失败: ${err.message}` }));
-    jumpConn.connect(jumpConfig);
+    connectVerified(jumpConn, jumpConfig, interactive, (error) => done({ error: `跳板连接失败: ${error}` }));
   });
+}
+
+function resolveConnectionRequest(params) {
+  if (!params?.savedHostId) return params || {};
+  const { getSnapshot } = require('./settingsSnapshot.cjs');
+  return resolveSshConnection(getSnapshot(), { hostId: params.savedHostId }).connectParams;
 }
 
 function registerSshHandlers({ ipcMain }) {
   ipcMain.handle('ssh:create', async (event, params) => {
-    const {
-      host, port, user, authMethod, password, privateKeyPath,
-      proxyJump, proxyJumpAuthMethod, proxyJumpPassword, proxyJumpPrivateKeyPath,
-      cols, rows, savedHostId,
-    } = params || {};
-
-    if (!host || !user) {
-      return { error: '缺少 host 或 user 参数' };
+    const { cols, rows, savedHostId } = params || {};
+    let connectParams;
+    try {
+      connectParams = resolveConnectionRequest(params);
+    } catch (error) {
+      return { error: error.message };
     }
+    const { host, user, proxyJump, proxyJumpAuthMethod, proxyJumpPassword, proxyJumpPrivateKeyPath } = connectParams;
+    if (!host || !user) return { error: '缺少 host 或 user 参数' };
 
-    let savedHostFingerprint = null;
-    if (savedHostId) {
-      const saved = require('./settingsSnapshot.cjs').getSnapshot()?.sshHosts?.find((h) => h.id === savedHostId);
-      const { hostFingerprint } = require('./chatSessionService.cjs');
-      if (!saved || hostFingerprint(saved) !== hostFingerprint({ host, port, user, proxyJump })) return { error: '已保存主机信息已变化，请重新连接' };
-      savedHostFingerprint = hostFingerprint(saved);
-    }
-    const built = buildConnectConfig({ host, port, user, authMethod, password, privateKeyPath });
+    const savedHostFingerprint = savedHostId
+      ? require('./chatSessionService.cjs').hostFingerprint(connectParams)
+      : null;
+    const built = buildConnectConfig(connectParams);
     if (built.error) return { error: built.error };
 
     const sessionId = `ssh_${Date.now()}_${Math.random().toString(36).slice(2)}`;
@@ -255,7 +308,7 @@ function registerSshHandlers({ ipcMain }) {
       password: proxyJumpPassword,
       privateKeyPath: proxyJumpPrivateKeyPath,
     } : undefined;
-    const result = await connectWithJump(built.config, proxyJump, jumpAuth);
+    const result = await connectWithJump(built.config, proxyJump, jumpAuth, true);
     if (result.error) return { error: result.error };
 
     const { conn, jumpConn } = result;
@@ -278,13 +331,15 @@ function registerSshHandlers({ ipcMain }) {
           try { jumpConn?.end(); } catch { /* already closed */ }
           return;
         }
-        const session = { conn, stream, sender, jumpConn, capture: null, commandRunning: false, savedHostId: savedHostId || null, savedHostFingerprint, remoteHost: host, remoteUser: user };
+        const commandHistory = require('./terminalCommandHistory.cjs').createTerminalCommandHistory('ssh');
+        const session = { conn, stream, sender, jumpConn, capture: null, commandRunning: false, savedHostId: savedHostId || null, savedHostFingerprint, remoteHost: host, remoteUser: user, commandHistory };
         sessions.set(sessionId, session);
 
         // Capture hook — coexists with the forward-to-renderer listener.
         // Both fire on every data event; this one buffers for runCommandInSshSession.
         const onCaptureData = (text) => {
           trackOsc633CommandState(session, text);
+          commandHistory.accept(text);
           const cap = session.capture;
           if (!cap || cap.done) return;
           cap.buffer += text;
@@ -376,16 +431,22 @@ function registerSshHandlers({ ipcMain }) {
   });
 
   // 测试连接：建立后立即断开，不分配 PTY。返回 { ok: true } 或 { ok: false, error }
-  ipcMain.handle('ssh:test', async (event, params) => {
-    const { proxyJump, proxyJumpAuthMethod, proxyJumpPassword, proxyJumpPrivateKeyPath } = params || {};
-    const built = buildConnectConfig(params || {});
+  ipcMain.handle('ssh:test', async (_event, params) => {
+    let connectParams;
+    try {
+      connectParams = resolveConnectionRequest(params);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    const { proxyJump, proxyJumpAuthMethod, proxyJumpPassword, proxyJumpPrivateKeyPath } = connectParams;
+    const built = buildConnectConfig(connectParams);
     if (built.error) return { ok: false, error: built.error };
     const jumpAuth = proxyJump ? {
       authMethod: proxyJumpAuthMethod,
       password: proxyJumpPassword,
       privateKeyPath: proxyJumpPrivateKeyPath,
     } : undefined;
-    const testResult = await connectWithJump(built.config, proxyJump, jumpAuth);
+    const testResult = await connectWithJump(built.config, proxyJump, jumpAuth, true);
     if (testResult.error) return { ok: false, error: testResult.error };
     try { testResult.conn.end(); } catch { /* already closed */ }
     try { testResult.jumpConn?.end(); } catch { /* already closed */ }
@@ -859,6 +920,7 @@ function getOwnedSession(sessionId, sender) {
 }
 
 module.exports = {
+  configureSshHostVerifier,
   registerSshHandlers,
   getOwnedSession,
   killAllSshSessions,

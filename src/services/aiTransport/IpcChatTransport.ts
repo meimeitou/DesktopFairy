@@ -4,6 +4,7 @@ import type { SelectedHost } from "../../shared/hostSelection";
  */
 import type { AgentConfig } from "../../shared/agent";
 import type { ToolTerminalState } from "../../shared/ai/stream";
+import type { TerminalContext } from "../../shared/terminalContext";
 import type { ProviderType } from "../../shared/providers";
 import { mcpSelectionStore } from "../mcpSelectionStore";
 
@@ -50,6 +51,8 @@ export interface AgentStreamOpenPayload {
     modelName: string;
   };
   terminalSessionId?: string;
+  terminalContext?: TerminalContext;
+  terminalContextEnabled?: boolean;
   knowledgeBaseIds?: string[];
 }
 

@@ -11,47 +11,71 @@ class AgentInputQueue {
   file(topicId) {
     return this.directory && path.join(this.directory, createHash('sha256').update(topicId).digest('hex') + '.json');
   }
-  rows(topicId) {
-    if (!this.topics.has(topicId)) {
-      let rows = [];
-      const file = this.file(topicId);
-      if (file && fs.existsSync(file)) {
-        try {
-          const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-          if (data.topicId !== topicId || !Array.isArray(data.rows)) throw new Error('invalid');
-          rows = data.rows;
-        } catch {
-          // Corrupted or mismatched file — delete it so the topic starts clean
-          // rather than silently failing on every subsequent restart.
-          fs.rmSync(file, { force: true });
-        }
+  ledger(topicId) {
+    if (this.topics.has(topicId)) return this.topics.get(topicId);
+
+    let rows = [];
+    const acknowledgedIds = new Set();
+    const file = this.file(topicId);
+    if (file && fs.existsSync(file)) {
+      const raw = fs.readFileSync(file, 'utf8');
+      try {
+        const data = JSON.parse(raw);
+        if (data.topicId !== topicId || !Array.isArray(data.rows)) throw new Error('invalid');
+        for (const id of data.acknowledgedIds || []) acknowledgedIds.add(id);
+        rows = data.rows;
+      } catch {
+        // Corrupted or mismatched file — delete it so the topic starts clean.
+        fs.rmSync(file, { force: true });
       }
-      this.topics.set(topicId, rows);
     }
-    return this.topics.get(topicId);
+
+    // Older ledgers stored the entire message after acknowledging it.
+    const pendingRows = rows.filter((row) => {
+      if (row.status !== 'injected' || row.saved !== true) return true;
+      acknowledgedIds.add(row.message.id);
+      return false;
+    });
+    const ledger = { rows: pendingRows, acknowledgedIds };
+    this.topics.set(topicId, ledger);
+    if (pendingRows.length !== rows.length) {
+      try {
+        this.commit(topicId, pendingRows, acknowledgedIds);
+      } catch (error) {
+        // The legacy file is still usable; the next queue write will compact it.
+        console.warn('Failed to compact the saved input queue:', error.message);
+      }
+    }
+    return ledger;
   }
-  commit(topicId, rows) {
+  rows(topicId) {
+    return this.ledger(topicId).rows;
+  }
+  commit(topicId, rows, acknowledgedIds = this.ledger(topicId).acknowledgedIds) {
     const file = this.file(topicId);
     if (file) {
       fs.mkdirSync(this.directory, { recursive: true });
-      fs.writeFileSync(file + '.tmp', JSON.stringify({ topicId, rows }));
+      fs.writeFileSync(file + '.tmp', JSON.stringify({ topicId, rows, acknowledgedIds: [...acknowledgedIds] }));
       fs.renameSync(file + '.tmp', file);
     }
-    this.topics.set(topicId, rows);
+    this.topics.set(topicId, { rows, acknowledgedIds });
   }
   enqueue(topicId, input) {
-    const rows = this.rows(topicId);
+    const { rows, acknowledgedIds } = this.ledger(topicId);
     if (!input?.message || typeof input.message.id !== 'string' || !input.message.id ||
         typeof input.message.content !== 'string' || input.apiMessage?.role !== 'user' ||
         !(typeof input.apiMessage.content === 'string' || Array.isArray(input.apiMessage.content))) {
       throw new Error('补充消息格式无效');
     }
-    if (rows.some((row) => row.message.id === input.message.id)) return;
+    if (acknowledgedIds.has(input.message.id) || rows.some((row) => row.message.id === input.message.id)) return;
     const message = {
       id: input.message.id, role: 'user', content: input.message.content,
       attachments: input.message.attachments, agentInputContent: input.apiMessage.content, timestamp: Date.now(),
     };
-    this.commit(topicId, [...rows, { message, apiMessage: { role: 'user', content: input.apiMessage.content }, status: 'pending' }]);
+    this.commit(topicId, [...rows, {
+      message, apiMessage: { role: 'user', content: input.apiMessage.content },
+      terminalContext: input.terminalContext, status: 'pending',
+    }]);
   }
   pending(topicId) { return this.rows(topicId).filter((row) => row.status === 'pending'); }
   consume(topicId, requestId, metadata = {}) {
@@ -70,14 +94,19 @@ class AgentInputQueue {
     return row.message;
   }
   acknowledge(topicId, messageIds) {
+    const { rows, acknowledgedIds } = this.ledger(topicId);
+    if (!rows.length) return;
     const ids = new Set(messageIds);
-    const rows = this.rows(topicId);
-    if (rows.some((r) => r.status === 'injected' && !r.saved && ids.has(r.message.id))) {
-      this.commit(topicId, rows.map((r) => r.status === 'injected' && ids.has(r.message.id) ? { ...r, saved: true } : r));
+    const next = rows.filter((row) => row.status !== 'injected' || !ids.has(row.message.id));
+    if (next.length === rows.length) return;
+    const retained = new Set(acknowledgedIds);
+    for (const row of rows) {
+      if (row.status === 'injected' && ids.has(row.message.id)) retained.add(row.message.id);
     }
+    this.commit(topicId, next, retained);
   }
   snapshot(topicId) {
-    return this.rows(topicId).map(({ message, status, requestId, saved }) => ({ message, status, requestId, saved }));
+    return this.rows(topicId).map(({ message, status, requestId }) => ({ message, status, requestId }));
   }
   clear(topicId) {
     const file = this.file(topicId);

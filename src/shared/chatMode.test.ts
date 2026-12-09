@@ -10,13 +10,13 @@ import {
 
 describe('chatMode', () => {
   describe('CHAT_MODE_CARDS', () => {
-    it('should have 3 modes', () => {
-      expect(CHAT_MODE_CARDS).toHaveLength(3)
+    it('should have 4 modes', () => {
+      expect(CHAT_MODE_CARDS).toHaveLength(4)
     })
 
     it('should include all expected modes', () => {
       const modes = CHAT_MODE_CARDS.map((c) => c.mode)
-      expect(modes).toEqual(['normal', 'plan', 'full-auto'])
+      expect(modes).toEqual(['normal', 'smart', 'plan', 'full-auto'])
     })
 
     it('plan mode should be readOnly', () => {
@@ -34,8 +34,8 @@ describe('chatMode', () => {
       expect(plan?.toolApprovalOverride).toBe('confirm')
     })
 
-    it('uses the three user-facing mode names', () => {
-      expect(CHAT_MODE_CARDS.map((card) => card.title)).toEqual(['审批模式', '只读模式', '自动模式'])
+    it('uses the four user-facing mode names', () => {
+      expect(CHAT_MODE_CARDS.map((card) => card.title)).toEqual(['审批模式', '智能模式', '只读模式', '自动模式'])
     })
 
     it('normal mode should not have toolApprovalOverride', () => {

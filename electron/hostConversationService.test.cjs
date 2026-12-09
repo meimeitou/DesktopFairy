@@ -10,7 +10,7 @@ const {
   createHostConversationService,
 } = require('./hostConversationService.cjs');
 
-function makeHarness() {
+function makeHarness(sharedSnapshot) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hostconv-test-'));
   const handlers = {};
   const ipc = { handle: (ch, fn) => { handlers[ch] = fn; } };
@@ -26,7 +26,7 @@ function makeHarness() {
     getSnapshot: () => settings,
     setSnapshot: (s) => {
       settings = s;
-      return 1;
+      return sharedSnapshot?.setSnapshot(s) ?? 1;
     },
   };
   const topicStore = registerChatSessionHandlers({
@@ -39,8 +39,19 @@ function makeHarness() {
     getAbortHandler: (topicId) => () => calls.abort.push(topicId),
     getSshHosts: () => settings.sshHosts,
   });
+  const keychain = new Map();
+  const { writeSettings } = require('./settingsStorage.cjs').createSettingsStorage({
+    write(value) {
+      const ref = String(keychain.size + 1);
+      keychain.set(ref, value);
+      return ref;
+    },
+    read: (ref) => keychain.get(ref),
+    remove: (ref) => keychain.delete(ref),
+  });
   const svc = createHostConversationService({
     topicStore,
+    saveSettings: writeSettings,
     settingsSnapshot: snapshot,
     manager: { abort: (tid) => calls.abort.push(tid) },
     abortRequestApprovals: () => {},
@@ -168,6 +179,43 @@ describe('hostConversationService', () => {
     expect(h.topicStore.getTopic(topic.id)).toBe(null);
   });
 
+  it('preserves the host and its on-disk conversation when settings sync fails, then deletes on retry', async () => {
+    const sharedSnapshot = require('./settingsSnapshot.cjs');
+    const { persistSettingsSync } = require('./settingsSync.cjs');
+    const previous = sharedSnapshot.getSnapshot();
+    const h = makeHarness(sharedSnapshot);
+    try {
+      sharedSnapshot.setSnapshot(h.settings);
+      const topic = await createHostTopic(h, 'h1');
+      const sessionFile = path.join(h.tmp, 'sessions', `${topic.id}.json`);
+      fs.mkdirSync(path.dirname(sessionFile), { recursive: true });
+      fs.writeFileSync(sessionFile, '{"version":2}');
+      const settingsFile = path.join(h.tmp, 'da_settings.json');
+      fs.writeFileSync(settingsFile, JSON.stringify(h.settings));
+      const next = { ...h.settings, sshHosts: h.settings.sshHosts.filter(({ id }) => id !== 'h1') };
+
+      const temporaryFile = settingsFile + '.terminal-migration.tmp';
+      fs.mkdirSync(temporaryFile);
+      expect(persistSettingsSync(settingsFile, next, h.svc.deleteTopicsByHost)).toMatchObject({ persisted: false });
+      expect(sharedSnapshot.getSnapshot()).toBe(h.settings);
+      expect(JSON.parse(fs.readFileSync(settingsFile, 'utf8'))).toEqual(h.settings);
+      expect(h.topicStore.getTopic(topic.id)).toBeTruthy();
+      expect(fs.readFileSync(sessionFile, 'utf8')).toBe('{"version":2}');
+      expect(h.calls.abort).toEqual([]);
+
+      fs.rmdirSync(temporaryFile);
+      expect(persistSettingsSync(settingsFile, next, h.svc.deleteTopicsByHost)).toMatchObject({ persisted: true });
+      expect(JSON.parse(fs.readFileSync(settingsFile, 'utf8'))).toEqual(next);
+      expect(sharedSnapshot.getSnapshot()).toBe(next);
+      expect(h.topicStore.getTopic(topic.id)).toBeNull();
+      expect(fs.existsSync(sessionFile)).toBe(false);
+      expect(h.calls.abort).toEqual([topic.id]);
+    } finally {
+      sharedSnapshot.setSnapshot(previous);
+      fs.rmSync(h.tmp, { recursive: true, force: true });
+    }
+  });
+
   it('delete via applyHostSettingsMutation removes topics and settings entry', async () => {
     const h = makeHarness();
     const topic = await createHostTopic(h, 'h1');
@@ -211,14 +259,15 @@ describe('hostConversationService', () => {
   it('does not mutate the live snapshot when the settings write fails', async () => {
     const h = makeHarness();
     const before = JSON.stringify(h.settings);
-    // Point the settings path at an un-writable location.
+    // Block creation of the settings directory with a regular file.
+    fs.writeFileSync(path.join(h.tmp, 'blocked-dir'), '');
     const svc = createHostConversationService({
       topicStore: h.topicStore,
       settingsSnapshot: h.snapshot,
       manager: { abort: () => {} },
       abortRequestApprovals: () => {},
       getWindows: () => [],
-      settingsPath: () => path.join(h.tmp, 'missing-dir', 'da_settings.json'),
+      settingsPath: () => path.join(h.tmp, 'blocked-dir', 'da_settings.json'),
     });
     const result = await svc.applyHostSettingsMutation({
       action: 'add',
@@ -439,5 +488,106 @@ describe('saved host discovery before operating', () => {
     expect(prompt).toContain('确认后只使用列表返回的真实 hostId');
     expect(prompt).not.toContain('模糊描述可原样传给');
     expect(prompt).not.toContain('不要自己再调用 AskUserQuestion');
+  });
+});
+
+describe('terminal assistant task approvals', () => {
+  it.each([
+    ['full-auto', false, false],
+    ['normal', true, false],
+    ['normal', false, true],
+  ])('honors mode %s and task allowance %s', async (chatMode, taskAuto, needsApproval) => {
+    const { executeAgentTool } = require('./agentTools.cjs');
+    const { dispatchToolApproval } = require('./agentToolApproval.cjs');
+    const h = makeHarness();
+    const rt = h.svc.resolveTerminalRuntime({}, 'pty_1', () => {});
+    const approvals = [];
+    const result = await executeAgentTool({ id: 'saved-host', function: {
+      name: 'ssh_hosts', arguments: JSON.stringify({ action: 'add' }),
+    } }, {
+      requestId: 'terminal-task', context: 'terminal', hostRuntime: rt,
+      agentConfig: { chatMode }, getBypassApproval: () => taskAuto,
+      nativeTool: { execute: async () => 'executed' },
+      safeSend: (_channel, event) => {
+        if (event.status !== 'awaiting_approval') return;
+        approvals.push(event);
+        queueMicrotask(() => dispatchToolApproval(event.approvalId, true));
+      },
+    });
+    expect(approvals.map((event) => event.force)).toEqual(needsApproval ? [false] : []);
+    expect(result.nativeResult).toBe('executed');
+  });
+});
+
+describe('ssh_hosts tool lifecycle', () => {
+  it('binds a named credential, lists safe references, selects the new host, updates and deletes by ID', async () => {
+    const snapshot = require('./settingsSnapshot.cjs');
+    const previous = snapshot.getSnapshot();
+    const h = makeHarness(snapshot);
+    h.settings.sshCredentials = [
+      { id: 'cred-360', name: '360 主机', password: 'fixture-password' },
+      { id: 'cred-jump', name: '跳板机', privateKeyPath: '/fixture/private-key' },
+    ];
+    snapshot.setSnapshot(h.settings);
+    const rt = h.svc.resolveTerminalRuntime({}, 'pty_crud', () => {});
+    const approval = require('./agentToolApproval.cjs');
+    const { executeAgentTool } = require('./agentTools.cjs');
+    const run = async (name, args, { chatMode = 'full-auto', answer, approve } = {}) => {
+      const result = await executeAgentTool({ id: name, function: { name, arguments: JSON.stringify(args) } }, {
+        requestId: 'ssh-host-crud', context: 'terminal', hostRuntime: rt, agentConfig: { chatMode },
+        safeSend: (_channel, event) => {
+          if (event.status === 'awaiting_approval') queueMicrotask(() => approval.dispatchToolApproval(event.approvalId, approve === true));
+          if (event.status === 'awaiting_input') queueMicrotask(() => {
+            const question = JSON.parse(event.toolArgs).questions[0];
+            approval.dispatchUserAnswer(event.approvalId, { [question.question]: answer });
+          });
+        },
+      });
+      return JSON.parse(result.resultText);
+    };
+    const manage = (args, options) => run('ssh_hosts', args, options);
+    try {
+      const fields = { name: 'priv04v', host: 'priv04v.example', user: 'ops', authMethod: 'password',
+        credentialId: '360 主机', proxyJump: 'ops@jump.example', proxyJumpCredentialId: '跳板机' };
+      expect(await manage({ action: 'add', fields: { ...fields, user: '' } })).toMatchObject({ ok: false });
+      expect(await manage({ action: 'add', fields: { ...fields, password: 'inline-secret' } })).toMatchObject({ ok: false });
+      expect(await manage({ action: 'add', fields: { ...fields, credentialId: 'unknown' } }))
+        .toMatchObject({ ok: false, error: expect.stringContaining('ssh_hosts(action="list")') });
+      h.settings.sshCredentials.push({ id: 'duplicate', name: '360 主机' });
+      expect(await manage({ action: 'add', fields })).toMatchObject({ ok: false, error: expect.stringContaining('名称不唯一') });
+      h.settings.sshCredentials.pop();
+      expect(await manage({ action: 'add', fields }, { chatMode: 'normal', approve: false })).toMatchObject({ ok: false });
+      expect(h.settings.sshHosts).toHaveLength(2);
+      const added = await manage({ action: 'add', fields });
+      expect(added).toMatchObject({ ok: true, hostEntry: { id: expect.any(String), credential: '360 主机' } });
+      const id = added.hostEntry.id;
+      expect(h.settings.sshHosts.at(-1)).toMatchObject({ credentialId: 'cred-360', proxyJumpCredentialId: 'cred-jump' });
+      const listed = await manage({ action: 'list' }, { chatMode: 'plan' });
+      expect(listed.credentials).toEqual([{ id: 'cred-360', name: '360 主机' }, { id: 'cred-jump', name: '跳板机' }]);
+      expect(listed.hosts).toContainEqual(added.hostEntry);
+      expect(JSON.stringify([listed, added])).not.toMatch(/fixture-password|fixture\/private-key/);
+      expect(await run('ssh_cwd', { hostId: id }, { answer: id })).toMatchObject({ ok: true });
+      expect(rt.isGranted(id)).toBe(true);
+      const connectParams = rt.resolveConnectParams(id);
+      expect(connectParams).toMatchObject({ password: 'fixture-password', proxyJumpPrivateKeyPath: '/fixture/private-key' });
+      expect(await manage({ action: 'delete', hostId: id, host: 'alpha' }))
+        .toMatchObject({ ok: false, error: expect.stringContaining('不一致') });
+      expect(await manage({ action: 'add', fields })).toMatchObject({ ok: false });
+      expect(await manage({ action: 'update', hostId: id, fields: { user: 'blocked' } }, { chatMode: 'plan' })).toMatchObject({ ok: false });
+      expect(await manage({ action: 'update', hostId: id, fields: { name: 'priv04v-new', credentialId: 'cred-360', proxyJumpCredentialId: null } }))
+        .toMatchObject({ ok: true, hostEntry: { id, name: 'priv04v-new', proxyJumpCredentialId: null } });
+      const topic = await createHostTopic(h, id);
+      expect(await manage({ action: 'delete', hostId: id })).toMatchObject({ ok: true });
+      expect(h.topicStore.getTopic(topic.id)).toBeFalsy();
+      expect(h.calls.abort).toContain(topic.id);
+      const saved = JSON.parse(fs.readFileSync(path.join(h.tmp, 'da_settings.json'), 'utf8'));
+      expect(saved.sshHosts.some((host) => host.id === id)).toBe(false);
+      expect(JSON.stringify(saved)).not.toContain('fixture-password');
+      expect((await manage({ action: 'list' })).hosts.some((host) => host.id === id)).toBe(false);
+    } finally {
+      approval.clearAllToolApprovals();
+      snapshot.setSnapshot(previous);
+      fs.rmSync(h.tmp, { recursive: true, force: true });
+    }
   });
 });

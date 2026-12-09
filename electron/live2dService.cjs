@@ -114,46 +114,17 @@ function inspectModelFile(fullPath) {
 
 function dfmodelPathFromUrl(url) {
   try {
-    const parsed = new URL(String(url || ''));
-    if (parsed.protocol !== 'dfmodel:') return '';
-
-    let filePath = decodeURIComponent(parsed.pathname);
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'dfmodel:' || parsed.username || parsed.password || parsed.port) return '';
     const host = parsed.hostname;
-
-    if (host === 'local' || host === 'localhost') {
-      if (process.platform === 'win32' && /^\/[A-Za-z]:\//.test(filePath)) {
-        return filePath.slice(1);
-      }
-      return filePath;
-    }
-
-    // Chromium may mis-parse dfmodel:///Users/... as host "users", path "/yin/...".
-    if (host) {
-      filePath = `/${host}${parsed.pathname}`;
-    }
-
-    if (process.platform === 'win32' && /^\/[A-Za-z]:\//.test(filePath)) {
-      return filePath.slice(1);
-    }
-    return filePath;
+    // Older paths can carry the first directory component in the hostname.
+    const prefix = host && host !== 'local' && host !== 'localhost' ? `/${host}` : '';
+    const filePath = prefix + decodeURIComponent(parsed.pathname);
+    return process.platform === 'win32' && /^\/[A-Za-z]:\//.test(filePath)
+      ? filePath.slice(1)
+      : filePath;
   } catch {
-    let raw = String(url || '').replace(/^dfmodel:\/\//i, '');
-    if (raw.startsWith('local/')) raw = raw.slice('local/'.length);
-    else if (raw.startsWith('local')) raw = raw.slice('local'.length);
-    else if (raw.startsWith('localhost/')) raw = raw.slice('localhost/'.length);
-    else if (raw.startsWith('localhost')) raw = raw.slice('localhost'.length);
-
-    let filePath = decodeURIComponent(raw);
-    if (!filePath.startsWith('/') && !/^[A-Za-z]:/.test(filePath)) {
-      filePath = `/${filePath}`;
-    }
-    if (process.platform === 'win32' && filePath.startsWith('/')) {
-      const driveMatch = filePath.match(/^\/([A-Za-z]):\//);
-      if (driveMatch) {
-        filePath = `${driveMatch[1]}:${filePath.slice(driveMatch[0].length - 1)}`;
-      }
-    }
-    return filePath;
+    return '';
   }
 }
 
@@ -172,32 +143,51 @@ function registerLive2DSchemes() {
   ]);
 }
 
-function registerLive2DProtocol() {
-  protocol.registerFileProtocol('dfmodel', (request, callback) => {
+function isInside(root, target) {
+  const relative = path.relative(root, target);
+  return relative !== '' && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+}
+
+function registerLive2DProtocol({ modelsDir, getSettings, fileProtocol = protocol }) {
+  const roots = new Map();
+  fileProtocol.registerFileProtocol('dfmodel', (request, callback) => {
     try {
+      const settings = getSettings();
+      const paths = [
+        settings?.modelPath,
+        ...(Array.isArray(settings?.customModels) ? settings.customModels.map((model) => model?.path) : []),
+      ].filter((model) => typeof model === 'string')
+        .map((model) => model.startsWith('dfmodel:') ? dfmodelPathFromUrl(model) : model)
+        .filter((model) => path.isAbsolute(model) && !isBundledModelPath(model) &&
+          model.toLowerCase().endsWith('.model3.json'));
+
+      const configured = new Set([modelsDir, ...paths.map((model) => path.dirname(model))]);
+      for (const directory of roots.keys()) {
+        if (!configured.has(directory)) roots.delete(directory);
+      }
+      for (const model of [null, ...paths]) {
+        const directory = model ? path.dirname(model) : modelsDir;
+        if (roots.has(directory)) continue;
+        try {
+          const real = fs.realpathSync(directory);
+          if (model && !isInside(real, fs.realpathSync(model))) continue;
+          if (fs.statSync(real).isDirectory()) roots.set(directory, real);
+        } catch { /* An offline model directory can become available later. */ }
+      }
+
       const filePath = dfmodelPathFromUrl(request.url);
-      if (!filePath) {
-        callback({ error: -6 });
-        return;
+      if (path.isAbsolute(filePath)) {
+        const realFile = fs.realpathSync(filePath);
+        for (const [directory, real] of roots) {
+          if ((isInside(directory, filePath) || isInside(real, filePath)) &&
+            isInside(real, realFile) && fs.statSync(realFile).isFile()) {
+            callback({ path: realFile });
+            return;
+          }
+        }
       }
-      // Resolve and verify it's a real file. existsSync is true for
-      // directories, so a user-pasted directory path would otherwise be
-      // served as a "file" and fail later with a confusing parse error.
-      let stat;
-      try {
-        stat = fs.statSync(filePath);
-      } catch {
-        callback({ error: -6 });
-        return;
-      }
-      if (!stat.isFile()) {
-        callback({ error: -6 });
-        return;
-      }
-      callback({ path: filePath });
-    } catch {
-      callback({ error: -2 });
-    }
+    } catch { /* Missing or invalid resource. */ }
+    callback({ error: -6 });
   });
 }
 

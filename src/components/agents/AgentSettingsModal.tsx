@@ -2,7 +2,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 
 import { useEffect, useMemo, useState } from "react";
 import { useSettings, setSettings } from "../../shared/settingsStore";
-import { updateAgentInSettings, appendAgentToSettings } from "../../shared/settings";
+import { updateAgentInSettings, appendAgentToSettings, getDefaultAssistantModel } from "../../shared/settings";
 import {
   createPersonalAssistantDefaults,
   NEW_AGENT_SOUL_TEMPLATE,
@@ -55,10 +55,13 @@ export default function AgentSettingsModal({
   const creatingAgent = !existing && !!creating && open;
   const draftName = creating?.name?.trim() || "新智能体";
 
-  // For create mode: derive from the personal assistant's current model.
+  // New assistants use the configured default, then the personal assistant's model.
   const personal = settings.agents.find(
     (a) => a.id === PERSONAL_ASSISTANT_ID,
   );
+  const defaultModel = getDefaultAssistantModel(settings);
+  const providerId = defaultModel?.providerId ?? personal?.providerId ?? "openai";
+  const modelName = defaultModel?.modelName ?? personal?.modelName ?? "gpt-4o-mini";
   const draft = useMemo<AgentConfig | null>(() => {
     if (!creatingAgent) return null;
     return createPersonalAssistantDefaults({
@@ -68,11 +71,11 @@ export default function AgentSettingsModal({
       avatar: "🤖",
       description: "",
       soul: NEW_AGENT_SOUL_TEMPLATE,
-      providerId: personal?.providerId ?? "openai",
-      modelName: personal?.modelName ?? "gpt-4o-mini",
+      providerId,
+      modelName,
       disabledToolIds: PERSONAL_DEFAULT_DISABLED_TOOL_IDS,
     });
-  }, [creatingAgent, draftName, personal?.providerId, personal?.modelName]);
+  }, [creatingAgent, draftName, providerId, modelName]);
 
   const agent = existing ?? draft;
   const updateAgent = (patch: Partial<AgentConfig>) => {

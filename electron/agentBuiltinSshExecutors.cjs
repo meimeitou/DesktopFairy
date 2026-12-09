@@ -1,3 +1,4 @@
+const { readSettings, writeSettings } = require('./settingsStorage.cjs');
 const fs = require('fs');
 const path = require('path');
 const { tmpdir } = require('node:os');
@@ -54,8 +55,8 @@ function fail(message) {
 // ssh_exec：在已保存的 SSH 主机上一次性执行命令（连接 → exec → 断开，非交互）。
 // ---------------------------------------------------------------------------
 // ssh_hosts: 管理已保存 SSH 主机（add/update/delete/list）。
-// 凭据严格只读：仅可引用已有 credentialId，禁止任何内联密码/私钥字段，
-// 返回值只含凭据 name，绝不含 password/privateKeyPath。
+// 凭据严格只读：仅可引用已有凭据 ID 或唯一名称，禁止任何内联密码/私钥字段，
+// 返回值只含凭据 ID 和名称，绝不含 password/privateKeyPath。
 // ---------------------------------------------------------------------------
 
 const SSH_HOST_ALLOWED_FIELDS = [
@@ -85,9 +86,13 @@ function sshHostProjection(h, credentialNameById) {
     port: h.port,
     user: h.user,
     authMethod: h.authMethod,
+    credentialId: h.credentialId ?? null,
     credential: credentialNameById(h.credentialId),
     group: h.group ?? null,
     proxyJump: h.proxyJump ?? null,
+    proxyJumpAuthMethod: h.proxyJumpAuthMethod ?? null,
+    proxyJumpCredentialId: h.proxyJumpCredentialId ?? null,
+    proxyJumpCredential: credentialNameById(h.proxyJumpCredentialId),
   };
 }
 
@@ -131,15 +136,27 @@ function validateSshHostFields(fields, creds) {
     }
     fields.port = port;
   }
-  if ('authMethod' in fields && !['auto', 'password', 'privateKey', 'agent'].includes(fields.authMethod)) {
-    return { error: 'authMethod 必须是 auto / password / privateKey / agent 之一' };
+  for (const field of ['authMethod', 'proxyJumpAuthMethod']) {
+    if (!(field in fields) || (field === 'proxyJumpAuthMethod' && fields[field] === null)) continue;
+    if (!['auto', 'password', 'privateKey', 'agent'].includes(fields[field])) {
+      return { error: `${field} 必须是 auto / password / privateKey / agent 之一` };
+    }
   }
   for (const idField of ['credentialId', 'proxyJumpCredentialId']) {
-    if (idField in fields && fields[idField] != null && !creds.some((c) => c && c.id === fields[idField])) {
-      return {
-        error: `credentialId "${fields[idField]}" 不存在。可用凭据：${creds.map((c) => c?.name).join('; ') || '（无）'}`,
-      };
+    if (!(idField in fields) || fields[idField] === null) continue;
+    const reference = typeof fields[idField] === 'string' ? fields[idField].trim() : '';
+    if (!reference) return { error: `${idField} 必须是已有凭据的 ID、完整名称或 null` };
+    const byId = creds.find((credential) => credential?.id === reference);
+    if (byId) {
+      fields[idField] = byId.id;
+      continue;
     }
+    const byName = creds.filter((credential) => credential?.id && credential.name === reference);
+    if (byName.length !== 1) {
+      const details = byName.length ? '名称不唯一，请使用 ID' : '不存在';
+      return { error: `${idField} "${reference}" ${details}。请用 ssh_hosts(action="list") 查询凭据 ID 和名称` };
+    }
+    fields[idField] = byName[0].id;
   }
   if ('proxyJump' in fields && fields.proxyJump != null && typeof fields.proxyJump !== 'string') {
     return { error: 'proxyJump 必须是字符串（user@host 形式）' };
@@ -157,120 +174,60 @@ async function toolSshHosts(args, deps = {}) {
     return fail('只读模式下仅支持 list 操作');
   }
 
-  if (action === 'list') {
-    const live = require('./settingsSnapshot.cjs').getSnapshot();
-    if (live) {
-      const hosts = Array.isArray(live.sshHosts) ? live.sshHosts : [];
-      const creds = Array.isArray(live.sshCredentials) ? live.sshCredentials : [];
-      return ok({
-        action, hosts: hosts.map((h) => sshHostProjection(h, (id) => creds.find((c) => c?.id === id)?.name ?? null)),
-        message: hosts.length === 0 ? '暂无已保存主机' : `共 ${hosts.length} 台主机`,
-      });
+  const { getSnapshot } = require('./settingsSnapshot.cjs');
+  const live = getSnapshot();
+  let settings = live;
+  let settingsPath;
+  if (!settings || (!deps.hostRuntime && action !== 'list')) {
+    if (deps.hostRuntime && action !== 'list') return fail('设置尚未加载，请稍后重试');
+    try {
+      settingsPath = path.join(getApp().getPath('userData'), 'da_settings.json');
+      settings = readSettings(settingsPath);
+    } catch {
+      return fail('Could not read settings');
     }
   }
-
-  // —— host context：add/update/delete 委托 hostConversationService（含授权失效/级联删除）——
-  // 放在读盘之前：host 路径完全走 settingsSnapshot，不依赖本地 settings 文件。
-  if (deps.hostRuntime && action !== 'list') {
-    const snapshotSettings = require('./settingsSnapshot.cjs').getSnapshot() || {};
-    const snapshotCreds = Array.isArray(snapshotSettings.sshCredentials) ? snapshotSettings.sshCredentials : [];
-    const v = validateSshHostFields(args?.fields ? { ...args.fields } : null, snapshotCreds);
-    if (action !== 'add' && !String(args?.host || '').trim()) {
-      return fail('update/delete 需要 host 参数（已保存主机的 name，精确匹配）');
-    }
-    if (action === 'add' && v.error) return fail(v.error);
-    if (action === 'add' && (!('name' in (v.fields || {})) || !('host' in (v.fields || {})))) {
-      return fail('add 需要在 fields 中提供 name 和 host');
-    }
-    if (action === 'update' && v.error) return fail(v.error);
-    const result = typeof deps.hostRuntime.applyHostSettingsMutation === 'function'
-      ? await deps.hostRuntime.applyHostSettingsMutation({ action, host: args?.host, fields: v.fields })
-      : null;
-    if (!result) return fail('主机设置变更服务不可用');
-    if (!result.ok) return fail(result.error);
-    const entry = result.hostEntry;
+  const hosts = Array.isArray(settings.sshHosts) ? settings.sshHosts : [];
+  const creds = Array.isArray(settings.sshCredentials) ? settings.sshCredentials : [];
+  const project = (host) => sshHostProjection(host, (id) => creds.find((c) => c?.id === id)?.name ?? null);
+  if (action === 'list') {
     return ok({
       action,
-      host: entry?.name,
-      message: action === 'add'
-        ? `已新增主机 ${entry?.name}`
-        : action === 'delete'
-          ? `已删除主机 ${entry?.name}（其主机对话已一并删除）`
-          : `已更新主机 ${entry?.name}`,
+      hosts: hosts.filter(Boolean).map(project),
+      credentials: creds.filter((c) => c?.id && c?.name).map(({ id, name }) => ({ id, name })),
+      message: hosts.length === 0 ? '暂无已保存主机' : `共 ${hosts.length} 台主机`,
     });
   }
 
-  const settingsPath = path.join(getApp().getPath('userData'), 'da_settings.json');
-  let settings;
-  try {
-    settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
-  } catch {
-    return fail('Could not read settings');
+  const host = typeof args.host === 'string' ? args.host.trim() : '';
+  const hostId = typeof args.hostId === 'string' ? args.hostId.trim() : '';
+  if (action !== 'add' && !host && !hostId) return fail('update/delete 需要目标主机的 hostId 或完整名称 host');
+  let fields;
+  if (action !== 'delete') {
+    const input = args.fields;
+    const v = validateSshHostFields(input && typeof input === 'object' && !Array.isArray(input) ? { ...input } : input, creds);
+    if (v.error) return fail(v.error);
+    fields = v.fields;
+    if (action === 'add' && !['name', 'host', 'user'].every((key) => key in fields)) {
+      return fail('add 需要在 fields 中提供 name、host 和 user');
+    }
+    if (action === 'update' && Object.keys(fields).length === 0) return fail('update 需要在 fields 中提供至少一个字段');
   }
-  if (!Array.isArray(settings.sshHosts)) settings.sshHosts = [];
-  const hosts = settings.sshHosts;
-  const creds = Array.isArray(settings.sshCredentials) ? settings.sshCredentials : [];
-  const credentialNameById = (id) =>
-    id ? (creds.find((c) => c && c.id === id)?.name ?? null) : null;
 
-  const validateFields = (fields) => {
-    if (!fields || typeof fields !== 'object' || Array.isArray(fields)) {
-      return { error: 'fields 必须是对象' };
-    }
-    const keys = Object.keys(fields);
-    const forbidden = keys.filter((k) => SSH_HOST_FORBIDDEN_FIELDS.includes(k));
-    if (forbidden.length > 0) {
-      return {
-        error: `不允许通过 agent 设置内联凭据（${forbidden.join(', ')}），请引用已存在凭据的 credentialId`,
-      };
-    }
-    const unknown = keys.filter((k) => !SSH_HOST_ALLOWED_FIELDS.includes(k));
-    if (unknown.length > 0) {
-      return {
-        error: `未知字段：${unknown.join(', ')}。可用字段：${SSH_HOST_ALLOWED_FIELDS.join(', ')}`,
-      };
-    }
-    if ('name' in fields) {
-      const name = String(fields.name || '').trim();
-      if (!name) return { error: 'name 不能为空' };
-      fields.name = name;
-    }
-    if ('host' in fields && !String(fields.host || '').trim()) {
-      return { error: 'host 不能为空' };
-    } else if ('host' in fields) {
-      fields.host = String(fields.host).trim();
-    }
-    if ('user' in fields && !String(fields.user || '').trim()) {
-      return { error: 'user 不能为空' };
-    } else if ('user' in fields) {
-      fields.user = String(fields.user).trim();
-    }
-    if ('port' in fields) {
-      const port = Number(fields.port);
-      if (!Number.isInteger(port) || port < 1 || port > 65535) {
-        return { error: 'port 必须是 1–65535 的整数' };
-      }
-      fields.port = port;
-    }
-    if ('authMethod' in fields && !['auto', 'password', 'privateKey', 'agent'].includes(fields.authMethod)) {
-      return { error: 'authMethod 必须是 auto / password / privateKey / agent 之一' };
-    }
-    for (const idField of ['credentialId', 'proxyJumpCredentialId']) {
-      if (idField in fields && fields[idField] != null && !creds.some((c) => c && c.id === fields[idField])) {
-        return {
-          error: `credentialId "${fields[idField]}" 不存在。可用凭据：${creds.map((c) => c?.name).join('; ') || '（无）'}`,
-        };
-      }
-    }
-    if ('proxyJump' in fields && fields.proxyJump != null && typeof fields.proxyJump !== 'string') {
-      return { error: 'proxyJump 必须是字符串（user@host 形式）' };
-    }
-    return { fields };
+  const success = (entry) => {
+    const verb = { add: '新增', update: '更新', delete: '删除' }[action];
+    return ok({ action, host: entry.name, hostEntry: project(entry), message: `已${verb}主机 ${entry.name}` });
   };
+
+  if (deps.hostRuntime) {
+    const result = await deps.hostRuntime.applyHostSettingsMutation?.({ action, host, hostId, fields });
+    if (!result) return fail('主机设置变更服务不可用');
+    return result.ok ? success(result.hostEntry) : fail(result.error);
+  }
 
   const persist = () => {
     try {
-      fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
+      writeSettings(settingsPath, settings);
     } catch {
       return false;
     }
@@ -278,24 +235,7 @@ async function toolSshHosts(args, deps = {}) {
     return true;
   };
 
-  if (action === 'list') {
-    return ok({
-      action,
-      hosts: hosts.map((h) => sshHostProjection(h, credentialNameById)),
-      message: hosts.length === 0 ? '暂无已保存主机' : `共 ${hosts.length} 台主机`,
-    });
-  }
-
-  const hostArg = String(args?.host || '').trim();
-  const describe = (h) => `${h.name} (${h.user || '?'}@${h.host || '?'}:${h.port || 22})`;
-
   if (action === 'add') {
-    const v = validateFields(args?.fields ? { ...args.fields } : null);
-    if (v.error) return fail(v.error);
-    const fields = v.fields;
-    if (!('name' in fields) || !('host' in fields)) {
-      return fail('add 需要在 fields 中提供 name 和 host');
-    }
     if (hosts.some((h) => h && h.name === fields.name)) {
       return fail(`已存在名为 "${fields.name}" 的主机`);
     }
@@ -305,42 +245,20 @@ async function toolSshHosts(args, deps = {}) {
       authMethod: 'auto',
       ...fields,
     };
-    hosts.push(entry);
+    settings.sshHosts = [...hosts, entry];
     if (!persist()) return fail('Could not write settings');
-    return ok({
-      action,
-      host: entry.name,
-      hostEntry: sshHostProjection(entry, credentialNameById),
-      message: `已新增主机 ${entry.name}`,
-    });
+    return success(entry);
   }
 
-  // update / delete：按 name 精确匹配
-  if (!hostArg) return fail('update/delete 需要 host 参数（已保存主机的 name，精确匹配）');
-  const matches = hosts.filter((h) => h && h.name === hostArg);
-  if (matches.length === 0) {
-    return fail(
-      hosts.length === 0
-        ? '暂无已保存主机'
-        : `未找到名为 "${hostArg}" 的已保存主机。可用主机：${hosts.map((h) => h.name).join('; ')}`,
-    );
-  }
-  if (matches.length > 1) {
-    return fail(`主机名 "${hostArg}" 不唯一，请让用户确认目标：${matches.map(describe).join('; ')}`);
-  }
-  const target = matches[0];
-
+  const { findHostForMutation } = require('./hostConversationService.cjs');
+  const { target, error } = findHostForMutation(hosts, { host, hostId });
+  if (error) return fail(error);
   if (action === 'delete') {
     settings.sshHosts = hosts.filter((h) => h !== target);
     if (!persist()) return fail('Could not write settings');
-    return ok({ action, host: target.name, message: `已删除主机 ${target.name}` });
+    return success(target);
   }
 
-  // update
-  const v = validateFields(args?.fields ? { ...args.fields } : null);
-  if (v.error) return fail(v.error);
-  const fields = v.fields;
-  if (Object.keys(fields).length === 0) return fail('update 需要在 fields 中提供至少一个字段');
   if ('name' in fields && fields.name !== target.name && hosts.some((h) => h && h !== target && h.name === fields.name)) {
     return fail(`已存在名为 "${fields.name}" 的主机`);
   }
@@ -349,12 +267,7 @@ async function toolSshHosts(args, deps = {}) {
     else target[key] = value;
   }
   if (!persist()) return fail('Could not write settings');
-  return ok({
-    action,
-    host: target.name,
-    hostEntry: sshHostProjection(target, credentialNameById),
-    message: `已更新主机 ${target.name}`,
-  });
+  return success(target);
 }
 
 // ---------------------------------------------------------------------------

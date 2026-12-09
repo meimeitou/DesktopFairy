@@ -1,4 +1,4 @@
-import { readTerminalAgentRecovery, forgetTerminalAgent } from "../shared/terminalAgentRecovery";
+import { readTerminalAgentRecovery, forgetTerminalAgent, hydrateTerminalAgent } from "../shared/terminalAgentRecovery";
 import { Button } from "@cherrystudio/ui";
 import { Smile } from "lucide-react";
 
@@ -36,11 +36,14 @@ import {
   type TerminalSettings,
 } from "../shared/settings";
 import {
+  flushSettingsSave,
+  getSettingsSnapshot,
   setSettings as commitAppSettings,
   useSettings,
 } from "../shared/settingsStore";
 import {
   appendSshRecent,
+  buildSshConnectionParams,
   resolveSshRecentTarget,
   type SshRecentEntry,
 } from "../shared/terminalSettings";
@@ -51,6 +54,7 @@ import { takeTerminalCommands } from "../shared/panelHandoff";
 import { TERMINAL_ASSISTANT_ID, findAgentById } from "../shared/agent";
 import { abortTopicStream } from "../services/aiTransport/IpcChatTransport";
 import { pasteTerminalText } from "../shared/terminalPaste";
+import { captureTerminalSnapshot } from "../shared/terminalContext";
 
 const api = window.electronAPI;
 
@@ -72,7 +76,6 @@ function TerminalInstance({
   launchCommand,
   sshHost,
   savedHostId,
-  sshCredentials,
   terminalSettings,
   onSessionReady,
   onSessionEnd,
@@ -90,7 +93,6 @@ function TerminalInstance({
   launchCommand?: string;
   sshHost?: SshHost;
   savedHostId?: string;
-  sshCredentials?: SshCredential[];
   terminalSettings: TerminalSettings;
   onSessionReady?: (tabId: string, sessionId: string, kind: "terminal" | "ssh") => void;
   onSessionEnd?: (tabId: string) => void;
@@ -109,7 +111,6 @@ function TerminalInstance({
   const sessionIdRef = useRef<string>("");
   const resizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isActiveRef = useRef(isActive);
-  const pendingOutputRef = useRef("");
   isActiveRef.current = isActive;
   // Use a ref for settings so the main useEffect (terminal creation) doesn't
   // re-run on every settings change. Live updates are applied in a separate
@@ -120,7 +121,7 @@ function TerminalInstance({
   useEffect(() => {
     if (!terminalRef.current) return;
 
-    const isSsh = !!sshHost;
+    const isSsh = Boolean(savedHostId || sshHost);
     const ts = settingsRef.current;
 
     const css = getComputedStyle(document.documentElement);
@@ -198,39 +199,6 @@ function TerminalInstance({
     const { cols, rows } = xterm;
     let isMounted = true;
 
-    // renderer 侧解析 credentialId → 实际 password/privateKeyPath
-    // main 进程(sshService.cjs)不感知凭据库，只接收解析后的值。
-    const resolveCred = (id?: string): { password?: string; privateKeyPath?: string } => {
-      if (!id) return {};
-      const c = sshCredentials?.find((x) => x.id === id);
-      return c ? { password: c.password, privateKeyPath: c.privateKeyPath } : {};
-    };
-    const targetCred = resolveCred(sshHost?.credentialId);
-    const jumpCred = resolveCred(sshHost?.proxyJumpCredentialId);
-
-    const createParams = isSsh
-      ? {
-          savedHostId,
-          host: sshHost!.host,
-          port: sshHost!.port,
-          user: sshHost!.user,
-          authMethod: sshHost!.authMethod,
-          password: targetCred.password,
-          privateKeyPath: targetCred.privateKeyPath,
-          proxyJump: sshHost!.proxyJump,
-          proxyJumpAuthMethod: sshHost!.proxyJumpAuthMethod,
-          proxyJumpPassword: jumpCred.password,
-          proxyJumpPrivateKeyPath: jumpCred.privateKeyPath,
-          cols,
-          rows,
-        }
-      : {
-          cols,
-          rows,
-          cwd: cwd || undefined,
-          initialCommand: launchCommand ? `${launchCommand}\r` : undefined,
-        };
-
     const createChannel = isSsh ? "ssh:create" : "pty:create";
     const inputChannel = isSsh ? "ssh:input" : "pty:input";
     const resizeChannel = isSsh ? "ssh:resize" : "pty:resize";
@@ -239,8 +207,24 @@ function TerminalInstance({
     const onExit = isSsh ? api.onSshExit : api.onPtyExit;
     const kind: "terminal" | "ssh" = isSsh ? "ssh" : "terminal";
 
-    api
-      .invoke(createChannel, createParams)
+    const createSession = async () => {
+      if (isSsh) {
+        if (savedHostId) await flushSettingsSave();
+        if (!isMounted) return {};
+        const settings = getSettingsSnapshot();
+        const host = savedHostId ? settings.sshHosts.find((entry) => entry.id === savedHostId) : sshHost;
+        if (!host) throw new Error("已保存的 SSH 主机不存在");
+        return api.invoke(createChannel, {
+          ...buildSshConnectionParams(host, settings.sshCredentials),
+          savedHostId, cols, rows,
+        });
+      }
+      return api.invoke(createChannel, {
+        cols, rows, cwd: cwd || undefined,
+        initialCommand: launchCommand ? `${launchCommand}\r` : undefined,
+      });
+    };
+    void createSession()
       .then((result) => {
         if (!isMounted) {
           const { sessionId } = result as { sessionId: string };
@@ -270,10 +254,6 @@ function TerminalInstance({
 
     const offOutput = onOutput?.(({ sessionId, data }) => {
       if (sessionId !== sessionIdRef.current) return;
-      if (!isActiveRef.current) {
-        pendingOutputRef.current += data;
-        return;
-      }
       xterm.write(data);
     });
 
@@ -293,7 +273,8 @@ function TerminalInstance({
     const pasteFromClipboard = async () => {
       const text = await navigator.clipboard.readText();
       if (sessionIdRef.current) {
-        await pasteTerminalText(xterm, text, requestPasteConfirm);
+        const pasted = await pasteTerminalText(xterm, text, requestPasteConfirm);
+        if (pasted && isMounted && isActiveRef.current) xterm.focus();
       }
     };
 
@@ -419,7 +400,7 @@ function TerminalInstance({
       fitAddonRef.current = null;
       sessionIdRef.current = "";
     };
-  }, [onSessionEnd, onSessionExit, onSessionReady, onSelectionChange, onTitleChange, tabId, onSearchAddonReady, onSearchAddonDispose, onContextMenu]);
+  }, [cwd, launchCommand, savedHostId, sshHost, onSessionEnd, onSessionExit, onSessionReady, onSelectionChange, onTitleChange, tabId, onSearchAddonReady, onSearchAddonDispose, onContextMenu, requestPasteConfirm]);
 
   // Apply terminal settings live without recreating the terminal.
   // xterm.js 6.0 supports runtime mutation of these options.
@@ -435,12 +416,6 @@ function TerminalInstance({
 
   useEffect(() => {
     if (!isActive || !terminalRef.current || !fitAddonRef.current) return;
-
-    const xterm = xtermRef.current;
-    if (xterm && pendingOutputRef.current) {
-      xterm.write(pendingOutputRef.current);
-      pendingOutputRef.current = "";
-    }
 
     const el = terminalRef.current;
 
@@ -507,8 +482,9 @@ export default function TerminalPage({
       const recovered: Tab[] = [];
       for (const row of readTerminalAgentRecovery()) {
         try {
+          const session = await hydrateTerminalAgent(row);
           const snapshot = await api.invoke('ai:stream_inputs', { topicId: `terminal:${row.tab.id}` }) as import('../shared/agentInputs').AgentInputSnapshot;
-          if (row.session.messages.length || row.session.draftInput || snapshot.items.some((r) => r.status === 'pending')) {
+          if (session.messages.length || session.draftInput || snapshot.items.some((r) => r.status === 'pending')) {
             recovered.push(row.tab);
           }
           else forgetTerminalAgent(row.tab.id);
@@ -706,6 +682,28 @@ export default function TerminalPage({
   const getActiveSessionId = useCallback(() => {
     return sessionMapRef.current.get(activeTabId)?.sessionId;
   }, [activeTabId]);
+
+  const getTerminalContext = useCallback((tabId: string, sessionId: string) => {
+    if (sessionMapRef.current.get(tabId)?.sessionId !== sessionId) return;
+    const terminal = searchRegistryRef.current.get(tabId)?.xterm;
+    const snapshot = terminal && captureTerminalSnapshot(terminal);
+    return snapshot && { ...snapshot, sessionId };
+  }, []);
+
+  useEffect(() => window.electronAPI.onTerminalContextRequest?.(({ id, tabId, sessionId, mode }) => {
+    const terminal = searchRegistryRef.current.get(tabId)?.xterm;
+    const matches = () => sessionMapRef.current.get(tabId)?.sessionId === sessionId &&
+      searchRegistryRef.current.get(tabId)?.xterm === terminal;
+    const reply = () => {
+      const available = Boolean(terminal && matches());
+      const snapshot = available && terminal ? captureTerminalSnapshot(terminal, mode) : undefined;
+      void window.electronAPI.invoke("terminal:context:reply", {
+        id, sessionId, available, snapshot: snapshot && { ...snapshot, sessionId },
+      });
+    };
+    if (terminal && matches()) terminal.write("", reply);
+    else reply();
+  }), []);
 
   const handleOpenSettings = useCallback(
     (section?: TerminalSettingsSection) => {
@@ -1133,7 +1131,12 @@ export default function TerminalPage({
   );
 
   const requestPasteConfirm = useCallback(async () => {
-    return confirm({ title: "粘贴多行内容", okText: "粘贴", content: "粘贴内容包含多行，确定继续？" });
+    return confirm({
+      title: "粘贴多行内容",
+      okText: "粘贴",
+      focusConfirm: true,
+      content: "粘贴内容包含多行，确定继续？",
+    });
   }, [confirm]);
 
   const handleCloseActiveTab = useCallback(() => {
@@ -1305,8 +1308,7 @@ export default function TerminalPage({
                 cwd={tab.cwd}
                 launchCommand={tab.launchCommand}
                 savedHostId={tab.sshHostId}
-                sshHost={tab.kind === "ssh" ? (tab.sshHost ?? settings.sshHosts.find((h) => h.id === tab.sshHostId)) : undefined}
-                sshCredentials={settings.sshCredentials}
+                sshHost={tab.sshHost}
                 terminalSettings={settings.terminal}
                 onSessionReady={handleSessionReady}
                 onSessionEnd={handleSessionEnd}
@@ -1380,6 +1382,7 @@ export default function TerminalPage({
           onToggle={() => setDrawerOpen((v) => !v)}
           activeTabId={activeTabId}
           getActiveSessionId={getActiveSessionId}
+          getTerminalContext={getTerminalContext}
           terminalTabs={tabs}
           tabIds={tabs.map((t) => t.id)}
           onOpenSettings={handleOpenTerminalAgentSettings}

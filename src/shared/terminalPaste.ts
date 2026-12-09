@@ -4,10 +4,10 @@ export async function pasteTerminalText(
   terminal: Pick<Terminal, "write" | "paste">,
   text: string,
   confirmMultiline: (normalized: string) => Promise<boolean>,
-): Promise<void> {
-  if (!text) return;
+): Promise<boolean> {
+  if (!text) return false;
   const normalized = text.replace(/\r\n|\n/g, "\r");
-  if (normalized.includes("\r") && !(await confirmMultiline(normalized))) return;
+  if (normalized.includes("\r") && !(await confirmMultiline(normalized))) return false;
 
   // write() parses asynchronously. Drain queued shell output before paste()
   // reads its bracketed-paste mode, including sequences split across chunks.
@@ -21,4 +21,5 @@ export async function pasteTerminalText(
       }
     });
   });
+  return true;
 }

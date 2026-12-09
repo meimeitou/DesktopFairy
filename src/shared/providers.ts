@@ -20,6 +20,8 @@ export interface LlmProvider {
   embeddingModels: string[];
   /** Enabled rerank models for future knowledge-base use */
   rerankModels: string[];
+  decisionModels?: string[];
+  decisionEndpoint?: string;
 }
 
 export const SYSTEM_PROVIDERS: LlmProvider[] = [
@@ -34,6 +36,7 @@ export const SYSTEM_PROVIDERS: LlmProvider[] = [
     models: ["gpt-4o-mini"],
     embeddingModels: [],
     rerankModels: [],
+    decisionModels: [],
   },
   {
     id: "ollama",
@@ -46,6 +49,7 @@ export const SYSTEM_PROVIDERS: LlmProvider[] = [
     models: [],
     embeddingModels: [],
     rerankModels: [],
+    decisionModels: [],
   },
 ];
 
@@ -78,6 +82,7 @@ export function createCustomProvider(
     models: [],
     embeddingModels: [],
     rerankModels: [],
+    decisionModels: [],
   };
 }
 
@@ -104,6 +109,7 @@ export function normalizeProvider(provider: LlmProvider): LlmProvider {
     models: normalizeIdList(provider.models),
     embeddingModels: normalizeIdList(provider.embeddingModels),
     rerankModels: normalizeIdList(provider.rerankModels),
+    decisionModels: normalizeIdList(provider.decisionModels),
   };
 }
 

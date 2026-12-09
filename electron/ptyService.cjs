@@ -4,6 +4,7 @@ const path = require('path');
 const os = require('os');
 const { execFile } = require('child_process');
 const { createUtf8BoundaryMiddleware, toBuffer } = require('./utf8Boundary.cjs');
+const { createTerminalCommandHistory } = require('./terminalCommandHistory.cjs');
 
 const sessions = new Map();
 
@@ -347,7 +348,7 @@ function setupShellIntegration(shell) {
         'fi',
         '',
         '# OSC 633 shell integration (VS Code compatible) + OSC 7 CWD report',
-        "__df_preexec() { printf '\\033]633;C\\007'; }",
+        "__df_preexec() { local command=\"${1:0:2048}\"; command=\"${command//[[:cntrl:]]/ }\"; printf '\\033]633;E;%s\\007\\033]633;C\\007' \"$command\"; }",
         "__df_precmd() { printf '\\033]633;D;%s\\007' \"$?\"; printf '\\033]7;file://%s%s\\007' \"$HOSTNAME\" \"$PWD\"; }",
         'preexec_functions+=(__df_preexec)',
         'precmd_functions+=(__df_precmd)',
@@ -364,11 +365,12 @@ function setupShellIntegration(shell) {
         '[ -f ~/.bash_profile ] && source ~/.bash_profile',
         '',
         '# OSC 633 shell integration (VS Code compatible) + OSC 7 CWD report',
-        '__df_in_cmd=0',
-        "__df_preexec() { if [[ $__df_in_cmd -eq 0 ]]; then __df_in_cmd=1; printf '\\033]633;C\\007'; fi; }",
-        "__df_precmd() { __df_in_cmd=0; printf '\\033]633;D;%s\\007' \"$?\"; printf '\\033]7;file://%s%s\\007' \"$HOSTNAME\" \"$PWD\"; }",
-        "trap '__df_preexec' DEBUG",
-        'PROMPT_COMMAND="__df_precmd${PROMPT_COMMAND:+; $PROMPT_COMMAND}"',
+        '__df_in_cmd=1',
+        "__df_preexec() { if [[ $__df_in_cmd -eq 0 && $1 != __df_precmd ]]; then __df_in_cmd=1; local command=\"${1:0:2048}\"; command=\"${command//[[:cntrl:]]/ }\"; printf '\\033]633;E;%s\\007\\033]633;C\\007' \"$command\"; fi; }",
+        "__df_precmd() { local status=$?; __df_in_cmd=1; printf '\\033]633;D;%s\\007' \"$status\"; printf '\\033]7;file://%s%s\\007' \"$HOSTNAME\" \"$PWD\"; return \"$status\"; }",
+        '__df_ready() { __df_in_cmd=0; }',
+        'PROMPT_COMMAND="__df_precmd${PROMPT_COMMAND:+; $PROMPT_COMMAND}; __df_ready"',
+        "trap '__df_preexec \"$BASH_COMMAND\"' DEBUG",
         '',
       ].join('\n');
       fs.writeFileSync(path.join(tmpDir, '.bashrc'), bashrc);
@@ -477,6 +479,7 @@ function registerPtyHandlers({ ipcMain }) {
       integrationDir: integration.cleanupDir,
       cwd: null,
       pipeline: createSessionPipeline(),
+      commandHistory: createTerminalCommandHistory(shellName.includes('bash') ? 'bash-first-command' : 'shell'),
     };
 
     const batchBuffer = [];
@@ -516,6 +519,7 @@ function registerPtyHandlers({ ipcMain }) {
       batchBuffer.length = 0;
       if (completeBuf.length === 0) return;
       const batch = completeBuf.toString('utf8');
+      session.commandHistory.accept(batch);
       trackOsc633CommandState(session, batch);
 
       const cap = session.capture;

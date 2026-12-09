@@ -41,6 +41,7 @@ export default function ToolPermissionCard({
         <span className="agent-tool-permission-badge">等待确认</span>
       </div>
       <div className="agent-tool-permission-body">
+        {msg.toolMessage && <p className="field-hint" role="status">{msg.toolMessage}</p>}
         <div className="agent-tool-section-label">
           {command ? "将执行的命令" : "将执行的操作"}
         </div>
@@ -56,8 +57,8 @@ export default function ToolPermissionCard({
       </div>
       <div className="agent-tool-permission-actions">
         {!msg.toolForce && onAllowForTask && (
-          <Button variant="outline" size="sm" disabled={submitting || !canApprove} onClick={() => msg.toolApprovalId && onAllowForTask(msg.toolApprovalId)} title="本次任务的常规工具自动执行，任务结束后恢复原模式"><Check size={12} />
-            本次任务内允许
+          <Button variant="outline" size="sm" disabled={submitting || !canApprove} onClick={() => msg.toolApprovalId && onAllowForTask(msg.toolApprovalId)} title="允许当前操作及本次任务后续的工具调用，任务结束后恢复审批"><Check size={12} />
+            本次全部允许
           </Button>
         )}
         <Button variant="destructive" size="sm" disabled={submitting || !msg.toolApprovalId} onClick={() => msg.toolApprovalId && onDeny?.(msg.toolApprovalId)}>

@@ -63,6 +63,7 @@ function buildAgentToolDeps({
     parentWindow,
     sender,
     agentConfig,
+    smartApproval: agentConfig?.chatMode === "smart" ? { fallback: false } : undefined,
     knowledgeBaseIds,
     topicId,
     getBypassApproval,

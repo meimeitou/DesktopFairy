@@ -22,7 +22,7 @@ export interface SshHost {
   port: number;
   user: string;
   authMethod: SshAuthMethod;
-  /** 引用 SshCredential.id。连接时由 renderer 解析为 password/privateKeyPath。 */
+  /** 引用 SshCredential.id。 */
   credentialId?: string;
   // —— 以下内联凭据字段仅用于向后兼容迁移；迁移完成后应恒为 undefined。
   password?: string;
@@ -48,6 +48,25 @@ export interface SshCredential {
   password?: string;
   privateKeyPath?: string;
   note?: string;
+}
+
+/** 旧版主进程和快速连接需要完整参数；新版主进程可按 savedHostId 重新解析。 */
+export function buildSshConnectionParams(host: SshHost, credentials: SshCredential[]) {
+  if (!host.host || !host.user) throw new Error(`主机「${host.name}」缺少地址或登录账号`);
+  const target = credentials.find((credential) => credential.id === host.credentialId);
+  const jump = credentials.find((credential) => credential.id === host.proxyJumpCredentialId);
+  return {
+    host: host.host,
+    port: host.port,
+    user: host.user,
+    authMethod: host.authMethod,
+    password: host.credentialId ? target?.password : host.password,
+    privateKeyPath: host.credentialId ? target?.privateKeyPath : host.privateKeyPath,
+    proxyJump: host.proxyJump,
+    proxyJumpAuthMethod: host.proxyJumpAuthMethod,
+    proxyJumpPassword: host.proxyJumpCredentialId ? jump?.password : host.proxyJumpPassword,
+    proxyJumpPrivateKeyPath: host.proxyJumpCredentialId ? jump?.privateKeyPath : host.proxyJumpPrivateKeyPath,
+  };
 }
 
 /** 最近连接历史记录。保存完整 SshHost 快照，即使原主机被删除仍可快速重连。 */

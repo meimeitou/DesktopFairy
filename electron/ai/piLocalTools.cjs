@@ -26,9 +26,13 @@ async function resolveWriteTarget(target) {
   return path.join(await resolveWriteTarget(path.dirname(target)), path.basename(target));
 }
 
+function getLocalToolCwd() {
+  return path.resolve(process.env.DF_AGENT_FS_BASE || os.homedir());
+}
+
 function createPiLocalTools(sdk, { protectedDir, envVars, context } = {}) {
   if (context === 'host' || context === 'terminal') return new Map();
-  const cwd = path.resolve(process.env.DF_AGENT_FS_BASE || os.homedir());
+  const cwd = getLocalToolCwd();
   const dataDir = typeof protectedDir === 'function' ? protectedDir() : protectedDir;
   const protectedPath = dataDir ? path.resolve(dataDir) : null;
   async function assertWritable(target) {
@@ -38,23 +42,26 @@ function createPiLocalTools(sdk, { protectedDir, envVars, context } = {}) {
       throw new Error('不能修改 DesktopFairy 的应用数据目录');
     }
   }
-  const writeFile = async (target, content) => {
+  const writeFile = async (target, content, flag = 'w') => {
     await assertWritable(target);
-    await fs.writeFile(target, content, 'utf8');
+    await fs.writeFile(target, content, { encoding: 'utf8', flag });
   };
+  const mkdir = async (target) => {
+    await assertWritable(target);
+    await fs.mkdir(target, { recursive: true });
+  };
+  const writeTool = sdk.createWriteTool(cwd, { operations: { writeFile, mkdir } });
+  const createFileTool = sdk.createWriteTool(cwd, { operations: {
+    mkdir,
+    writeFile: (target, content) => writeFile(target, content, 'wx'),
+  } });
   const bash = sdk.createBashTool(cwd, {
     shellPath: process.env.SHELL || '/bin/zsh',
     spawnHook: (options) => ({ ...options, env: { ...options.env, ...envVars } }),
   });
   return new Map([
     sdk.createReadTool(cwd),
-    sdk.createWriteTool(cwd, { operations: {
-      writeFile,
-      mkdir: async (target) => {
-        await assertWritable(target);
-        await fs.mkdir(target, { recursive: true });
-      },
-    } }),
+    { ...writeTool, executeNewFile: createFileTool.execute },
     sdk.createEditTool(cwd, { operations: {
       writeFile,
       readFile: (target) => fs.readFile(target),
@@ -72,4 +79,4 @@ function createPiLocalTools(sdk, { protectedDir, envVars, context } = {}) {
   ].map((tool) => [tool.name, tool]));
 }
 
-module.exports = { createPiLocalTools, PI_LOCAL_TOOL_NAMES };
+module.exports = { createPiLocalTools, getLocalToolCwd, isWithin, resolveWriteTarget, PI_LOCAL_TOOL_NAMES };

@@ -6,10 +6,12 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@cherrystudio/ui";
-import { Book, Play, Thermometer, type LucideIcon } from "lucide-react";
+import { Book, Brain, Play, Thermometer, type LucideIcon } from "lucide-react";
 
 import type { ChatMode } from "../../shared/chatMode";
-import { CHAT_MODE_CARDS, getChatModeCard } from "../../shared/chatMode";
+import { CHAT_MODE_CARDS, getChatModeCard, SMART_MODE_CONFIGURATION_HINT } from "../../shared/chatMode";
+import { useSettings } from "../../shared/settingsStore";
+import { getConfiguredDecisionModel } from "../../../electron/decisionModelRouting.mjs";
 import "./ChatModeSelector.css";
 
 interface Props {
@@ -21,19 +23,22 @@ interface Props {
 
 const MODE_ICON: Record<ChatMode, LucideIcon> = {
   normal: Thermometer,
+  smart: Brain,
   plan: Book,
   "full-auto": Play,
 };
 
 /** 对话模式选择：Cherry 同款 DropdownMenu 单选列表（图标 + 名称 + 一行说明）。 */
 export default function ChatModeSelector({ mode, onChange, disabled = false, taskAuto = false }: Props) {
-  const current = getChatModeCard(taskAuto ? "full-auto" : mode);
+  const smartAvailable = Boolean(getConfiguredDecisionModel(useSettings()));
+  const effectiveMode = mode === "smart" && !smartAvailable ? "normal" : mode;
+  const current = getChatModeCard(taskAuto ? "full-auto" : effectiveMode);
 
   const handleSelect = (next: string) => {
-    if (next === mode) return;
+    if (next === mode || (next === "smart" && !smartAvailable)) return;
     if (next === "full-auto" && mode !== "full-auto") {
       const ok = window.confirm(
-        "自动模式会跳过常规工具审批。跨主机授权、提权等强制审批仍需确认。\n继续开启？"
+        "自动模式会直接执行已授权范围内的工具，包括执行命令和修改文件。\n继续开启？"
       );
       if (!ok) return;
     }
@@ -57,14 +62,15 @@ export default function ChatModeSelector({ mode, onChange, disabled = false, tas
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" side="top" className="chat-mode-menu">
-          <DropdownMenuRadioGroup value={mode} onValueChange={handleSelect}>
+          <DropdownMenuRadioGroup value={effectiveMode} onValueChange={handleSelect}>
             {CHAT_MODE_CARDS.map((card) => {
               const Icon = MODE_ICON[card.mode] ?? Thermometer;
+              const needsModel = card.mode === "smart" && !smartAvailable;
               return (
-                <DropdownMenuRadioItem key={card.mode} value={card.mode} disabled={disabled}>
+                <DropdownMenuRadioItem key={card.mode} value={card.mode} disabled={disabled || needsModel}>
                   <Icon size={16} className="chat-mode-item-icon" />
                   <span className="chat-mode-item-title">{card.title}</span>
-                  <span className="chat-mode-item-desc">{card.description}</span>
+                  <span className="chat-mode-item-desc">{needsModel ? SMART_MODE_CONFIGURATION_HINT : card.description}</span>
                 </DropdownMenuRadioItem>
               );
             })}

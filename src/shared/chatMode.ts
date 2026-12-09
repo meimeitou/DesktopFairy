@@ -1,6 +1,6 @@
 import environmentPolicy from "../../electron/agentEnvironmentPolicy.json";
 
-export type ChatMode = "normal" | "plan" | "full-auto";
+export type ChatMode = "normal" | "smart" | "plan" | "full-auto";
 
 export interface ChatModeCard {
   mode: ChatMode;
@@ -29,6 +29,15 @@ export const CHAT_MODE_CARDS: ChatModeCard[] = [
     accent: "var(--persimmon)",
   },
   {
+    mode: "smart",
+    title: "智能模式",
+    description: "普通读取直接执行，决策模型评估本地文件修改，高风险操作需审批。",
+    icon: "chat-mode-smart",
+    promptSuffix: environmentPolicy.chatModeSuffixes.smart,
+    readOnly: false,
+    accent: "var(--persimmon)",
+  },
+  {
     mode: "plan",
     title: "只读模式",
     description: "可读取文件、知识库和已打开网页，分析现状并提出方案。",
@@ -41,7 +50,7 @@ export const CHAT_MODE_CARDS: ChatModeCard[] = [
   {
     mode: "full-auto",
     title: "自动模式",
-    description: "常规工具自动执行，强制审批仍需逐项确认。",
+    description: "自动执行当前任务授权范围内的工具。",
     icon: "chat-mode-full-auto",
     promptSuffix: environmentPolicy.chatModeSuffixes["full-auto"],
     readOnly: false,
@@ -50,10 +59,12 @@ export const CHAT_MODE_CARDS: ChatModeCard[] = [
   },
 ];
 
+export const SMART_MODE_CONFIGURATION_HINT = "请在「设置 → 默认模型」配置可用的决策模型。";
+
 export const DEFAULT_CHAT_MODE: ChatMode = "normal";
 
 export function normalizeChatMode(value: unknown): ChatMode {
-  if (value === "plan" || value === "full-auto") {
+  if (value === "smart" || value === "plan" || value === "full-auto") {
     return value;
   }
   return DEFAULT_CHAT_MODE;

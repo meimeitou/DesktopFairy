@@ -5,6 +5,7 @@ interface ConfirmOptions {
   title: string;
   okText?: string;
   danger?: boolean;
+  focusConfirm?: boolean;
   content?: React.ReactNode;
 }
 
@@ -29,6 +30,7 @@ export function useConfirm() {
       title: opts.title,
       okText: opts.okText ?? "确定",
       danger: opts.danger ?? true,
+      focusConfirm: opts.focusConfirm ?? false,
       content: opts.content,
     });
     return promise;
@@ -46,6 +48,7 @@ export function useConfirm() {
       title={state.title}
       okText={state.okText}
       danger={state.danger}
+      focusConfirm={state.focusConfirm}
       onOk={() => settle(true)}
       onClose={() => settle(false)}
     >

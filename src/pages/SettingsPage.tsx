@@ -1,11 +1,14 @@
+import { version } from "../../package.json";
 import { Button, Switch } from "@cherrystudio/ui";
-import { Cat, Cloud, Globe, Info, Keyboard, Pencil, Settings, X } from "lucide-react";
+import { Cat, Cloud, Globe, Info, Keyboard, Pencil, Puzzle, Settings, SlidersHorizontal, X } from "lucide-react";
 import { useState, useEffect } from "react";
+import DefaultModelsSettingsSection from "../components/settings/DefaultModelsSettingsSection";
 import ProviderSettingsSection from "../components/settings/ProviderSettingsSection";
 import SelectionSettingsSection from "../components/settings/SelectionSettingsSection";
 import Live2DSettingsSection from "../components/settings/Live2DSettingsSection";
 import WebSearchSettingsSection from "../components/settings/WebSearchSettingsSection";
 import ShortcutSettingsSection from "../components/settings/ShortcutSettingsSection";
+import PiExtensionsPanel from "../components/settings/tools/PiExtensionsPanel";
 import ToolsSettingsSection from "../components/settings/tools/ToolsSettingsSection";
 import type { AppSettings } from "../shared/settings";
 import {
@@ -19,7 +22,9 @@ const api = window.electronAPI;
 
 type SettingsTab =
   | "model"
+  | "default-models"
   | "tools"
+  | "pi-extensions"
   | "websearch"
   | "selection"
   | "character"
@@ -34,7 +39,9 @@ interface MenuItem {
 
 const MENU_PRIMARY: MenuItem[] = [
   { id: "model", label: "AI 模型", icon: <Cloud size={16} /> },
+  { id: "default-models", label: "默认模型", icon: <SlidersHorizontal size={16} /> },
   { id: "tools", label: "工具", icon: <Settings size={16} /> },
+  { id: "pi-extensions", label: "Pi 扩展", icon: <Puzzle size={16} /> },
   { id: "websearch", label: "网络搜索", icon: <Globe size={16} /> },
   { id: "selection", label: "划词助手", icon: <Pencil size={16} /> },
 ];
@@ -47,7 +54,9 @@ const MENU_SECONDARY: MenuItem[] = [
 
 const TAB_META: Record<SettingsTab, { title: string; desc: string }> = {
   model: { title: "AI 模型", desc: "配置模型服务商、API 密钥与可用模型" },
+  "default-models": { title: "默认模型", desc: "为不同用途选择默认模型" },
   tools: { title: "工具", desc: "管理 MCP 服务器与技能库" },
+  "pi-extensions": { title: "Pi 扩展", desc: "安装和管理 Pi Coding Agent 扩展" },
   websearch: { title: "网络搜索", desc: "让智能体在回答时检索网络资料" },
   selection: { title: "划词助手", desc: "选中文本后弹出的快捷操作工具栏" },
   character: { title: "Live2D 配置", desc: "桌宠模型、窗口尺寸与表现" },
@@ -69,7 +78,7 @@ function SettingsSidebar({
   onSelect: (tab: SettingsTab) => void;
 }) {
   const renderItem = (item: MenuItem) => (
-    <Button variant="ghost" key={item.id} className={`settings-menu-item${active === item.id ? " active" : ""}`} onClick={() => onSelect(item.id)}>
+    <Button variant="ghost" key={item.id} className={`settings-menu-item${active === item.id ? " active" : ""}`} aria-current={active === item.id ? "page" : undefined} onClick={() => onSelect(item.id)}>
       <span className="settings-menu-icon">{item.icon}</span>
       <span className="settings-menu-label">{item.label}</span>
     </Button>
@@ -136,8 +145,12 @@ export default function SettingsPage({
             onChange={commitSettings}
           />
         );
+      case "default-models":
+        return <DefaultModelsSettingsSection settings={settings} onChange={update} />;
       case "tools":
         return <ToolsSettingsSection settings={settings} />;
+      case "pi-extensions":
+        return <PiExtensionsPanel settings={settings} />;
       case "websearch":
         return (
           <WebSearchSettingsSection settings={settings} onChange={update} />
@@ -155,7 +168,7 @@ export default function SettingsPage({
           <section className="settings-section about-section">
             <div className="about-version-row">
               <span className="about-version-name">DesktopFairy</span>
-              <span className="about-version-tag">v0.6.0</span>
+              <span className="about-version-tag">v{version}</span>
             </div>
             <ul className="about-roadmap">
               <li className="done">UI 与基础功能</li>

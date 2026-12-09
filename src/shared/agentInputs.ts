@@ -6,4 +6,8 @@ export interface AgentInputItem {
 }
 export interface AgentInputSnapshot { topicId: string; items: AgentInputItem[] }
 export interface AgentInputEvent { requestId: string; items: ChatMsg[] }
-export interface AgentInputPayload { message: ChatMsg; apiMessage: ApiMessage }
+export interface AgentInputPayload {
+  message: ChatMsg;
+  apiMessage: ApiMessage;
+  terminalContext?: import("./terminalContext").TerminalContext;
+}

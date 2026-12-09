@@ -191,14 +191,15 @@ function getOpenAiToolParameters(toolId) {
         type: 'object',
         properties: {
           action: { type: 'string', enum: ['list', 'add', 'update', 'delete'] },
+          hostId: { type: 'string', description: 'update/delete 的目标 ID，使用 list 或 add 返回的主机 id' },
           host: {
             type: 'string',
-            description: '目标主机条目的 name 字段（update/delete 用，精确匹配）',
+            description: 'update/delete 可使用完整主机名称，也可提供 hostId',
           },
           fields: {
             type: 'object',
             description:
-              'add 的完整字段 / update 的部分字段。可用：name, host, port, user, authMethod(auto|password|privateKey), credentialId, group, proxyJump, proxyJumpAuthMethod, proxyJumpCredentialId。禁止 password/privateKeyPath 等内联凭据字段。',
+              'add 必填 name、host、user。update 提供要修改的字段。可选 port、group、proxyJump、authMethod 和 proxyJumpAuthMethod（auto、password、privateKey、agent）。credentialId 和 proxyJumpCredentialId 接受 list 返回的凭据 ID、唯一完整名称，或 null（解除绑定）。禁止内联密码和私钥路径。',
           },
         },
         required: ['action'],

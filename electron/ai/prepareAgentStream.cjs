@@ -7,6 +7,7 @@ const {
 } = require('../agentService.cjs');
 const { getServersByIds } = require('../mcpServerService.cjs');
 const settingsSnapshot = require('../settingsSnapshot.cjs');
+const { createTerminalContextTool } = require('./terminalContext.cjs');
 
 function abortIfNeeded(signal) {
   if (signal?.aborted) {
@@ -80,7 +81,14 @@ function createAgentTextStream(ctx) {
     );
 
     const selectedHostsPrompt = require('../hostSelection.cjs').buildSelectedHostsPrompt(hostRuntime?.selectedHosts);
-    const systemPrompt = [baseSystemPrompt, ctx.selectedSkillsPrompt, selectedHostsPrompt].filter(Boolean).join('\n\n');
+    const terminalContextTool = context === 'terminal' && ctx.terminalContextEnabled && !ctx.compact
+      ? createTerminalContextTool({
+        sender, topicId, sessionId: terminalSessionId, assertValid: environment.assertValid,
+        initialContext: ctx.queuedInitialInput ? undefined : ctx.terminalContext, runSignal: signal,
+      })
+      : undefined;
+    const systemPrompt = [baseSystemPrompt, ctx.selectedSkillsPrompt, selectedHostsPrompt,
+      terminalContextTool && '需要查看当前终端的最新输出时，可调用 terminal_context。'].filter(Boolean).join('\n\n');
 
     const toolDeps = buildAgentToolDeps({
       topicId,
@@ -126,6 +134,7 @@ function createAgentTextStream(ctx) {
       systemPrompt,
       apiConfig,
       toolDefinitions: builtinTools,
+      terminalContextTool,
       mcpServers,
       toolDeps,
       maxTurns,

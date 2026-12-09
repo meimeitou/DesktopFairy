@@ -2,10 +2,12 @@ import { Button, Input, Switch, warning } from "@cherrystudio/ui";
 import { Eye, Trash2 } from "lucide-react";
 
 import { useConfirm } from "../../hooks/useConfirm";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import ManageModelsPanel from "../ManageModelsPanel";
 import HintTip, { FieldHead } from "../HintTip";
 import AddModelModal from "./AddModelModal";
+import ProviderModelTest from "./ProviderModelTest";
+import { decisionModelEndpoint } from "../../../electron/decisionModelRouting.mjs";
 import AddProviderModal from "./AddProviderModal";
 import {
   createCustomProvider,
@@ -30,6 +32,12 @@ import "./ProviderSettingsSection.css";
 import { resolveContextWindow } from "../../shared/contextUsage";
 
 const api = window.electronAPI;
+const CONTEXT_WINDOW_PRESETS = [
+  { value: 128_000, label: "128k" },
+  { value: 256_000, label: "256k" },
+  { value: 512_000, label: "512k" },
+  { value: 1_000_000, label: "1M" },
+];
 
 type CheckStatus = "idle" | "checking" | "success" | "failed";
 
@@ -50,23 +58,7 @@ export default function ProviderSettingsSection({ settings, onChange }: Props) {
   const [showApiKey, setShowApiKey] = useState(false);
   const { confirm, dialog: confirmDialog } = useConfirm();
 
-  const selected = useMemo(
-    () =>
-      settings.providers.find((p) => p.id === selectedId) ??
-      settings.providers[0],
-    [settings.providers, selectedId],
-  );
-
-  const filteredProviders = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return settings.providers;
-    return settings.providers.filter(
-      (p) =>
-        p.name.toLowerCase().includes(q) ||
-        p.type.toLowerCase().includes(q) ||
-        p.apiHost.toLowerCase().includes(q),
-    );
-  }, [settings.providers, search]);
+  const selected = settings.providers.find((entry) => entry.id === selectedId) ?? settings.providers[0];
 
   const patchProvider = (providerId: string, patch: Partial<LlmProvider>) => {
     onChange(updateProviderInSettings(settings, providerId, patch));
@@ -78,6 +70,8 @@ export default function ProviderSettingsSection({ settings, onChange }: Props) {
   };
 
   const handleAddProvider = (name: string, type: ProviderType) => {
+    setSearch("");
+    setShowAddProvider(false);
     const provider = createCustomProvider(name, type);
     onChange({
       ...settings,
@@ -85,7 +79,6 @@ export default function ProviderSettingsSection({ settings, onChange }: Props) {
       activeProviderId: provider.id,
     });
     setSelectedId(provider.id);
-    setShowAddProvider(false);
   };
 
   const handleRemoveProvider = async (provider: LlmProvider) => {
@@ -174,41 +167,36 @@ export default function ProviderSettingsSection({ settings, onChange }: Props) {
     }
   };
 
-  if (!selected) {
-    return (
-      <section className="settings-section provider-settings">
-        <p className="provider-empty">暂无服务商。点左侧「添加」接入一个 API。</p>
-      </section>
-    );
-  }
-
-  const endpointPreview = getEndpointPreview(selected.apiHost, selected.type);
+  const query = search.trim().toLowerCase();
+  const rows = settings.providers.filter((provider) =>
+    [provider.name, provider.type, provider.apiHost].some((value) => value.toLowerCase().includes(query)));
+  const endpointPreview = selected?.apiHost.trim() ? getEndpointPreview(selected.apiHost, selected.type) : "";
+  const decisionEndpoint = selected ? decisionModelEndpoint(selected) : "";
 
   return (
     <section className="settings-section provider-settings">
       <div className="provider-settings-layout">
         <aside className="provider-list-pane">
           <div className="provider-list-toolbar">
-            <Input placeholder="搜索…" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="搜索服务商" />
+            <Input placeholder="搜索…" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="搜索模型服务" />
             <Button variant="outline" size="sm" className="provider-add-btn" onClick={() => setShowAddProvider(true)}>
               添加
             </Button>
           </div>
           <div className="provider-list">
-            {filteredProviders.length === 0 ? (
-              <p className="provider-empty">无匹配的服务商</p>
+            {rows.length === 0 ? (
+              <p className="provider-empty">暂无匹配的模型服务</p>
             ) : (
-              filteredProviders.map((p) => (
+              rows.map((p) => (
                 <div
                   key={p.id}
-                  className={`provider-list-item${selected.id === p.id ? " active" : ""}${!p.enabled ? " disabled" : ""}`}
+                  className={`provider-list-item${selected?.id === p.id ? " active" : ""}${!p.enabled ? " disabled" : ""}`}
                   onClick={() => selectProvider(p)}
                 >
                   <div className="provider-item-info">
                     <span className="provider-list-name">{p.name}</span>
                     <span className="provider-list-meta">
-                      {getProviderTypeLabel(p.type)}
-                      {!p.enabled ? " 停用" : ""}
+                      {getProviderTypeLabel(p.type)}{!p.enabled ? " 停用" : ""}
                     </span>
                   </div>
                   <Button variant="outline" size="sm" className="provider-item-del" title={`删除 ${p.name}`} aria-label={`删除 ${p.name}`} onClick={(e) => {
@@ -222,6 +210,7 @@ export default function ProviderSettingsSection({ settings, onChange }: Props) {
         </aside>
 
         <div className="provider-detail-pane">
+          {selected ? <>
           <div className="provider-detail-header">
             <div className="provider-detail-id">
               {selected.isSystem ? (
@@ -265,7 +254,7 @@ export default function ProviderSettingsSection({ settings, onChange }: Props) {
             >
               API Host
             </FieldHead>
-            <Input type="text" value={selected.apiHost} onChange={(e) =>
+            <Input id="provider-api-host" type="text" value={selected.apiHost} onChange={(e) =>
               patchProvider(selected.id, { apiHost: e.target.value })
             } placeholder={
               selected.type === "ollama"
@@ -274,12 +263,30 @@ export default function ProviderSettingsSection({ settings, onChange }: Props) {
                   ? "https://api.anthropic.com/v1"
                   : "https://api.openai.com/v1"
             } />
-            {endpointPreview ? (
-              <p className="provider-endpoint">{endpointPreview}</p>
-            ) : null}
+            {(endpointPreview || !!selected.decisionModels?.length) && (
+              <details key={selected.id} className="provider-endpoint-details">
+                <summary>接口地址</summary>
+                {endpointPreview && (
+                  <div className="provider-endpoint-entry">
+                    <FieldHead>模型完整地址</FieldHead>
+                    <p className="provider-endpoint">{endpointPreview}</p>
+                  </div>
+                )}
+                {!!selected.decisionModels?.length && (
+                  <div className="provider-endpoint-entry">
+                    <FieldHead htmlFor="decision-endpoint" hint="默认按 API Host 拼接 SystemOne 地址。服务商提供独立部署地址时，可在这里填写完整 URL。">
+                      决策接口地址
+                    </FieldHead>
+                    <Input id="decision-endpoint" value={selected.decisionEndpoint || ""}
+                      placeholder={decisionModelEndpoint({ apiHost: selected.apiHost }) || "https://…/compatible-mode/v1/systemone"}
+                      onChange={(event) => patchProvider(selected.id, { decisionEndpoint: event.target.value })} />
+                  </div>
+                )}
+              </details>
+            )}
           </div>
 
-          {providerNeedsApiKey(selected) && (
+          {(providerNeedsApiKey(selected) || !!selected.decisionModels?.length) && (
             <div className="field">
               <FieldHead
                 htmlFor="provider-api-key"
@@ -306,34 +313,7 @@ export default function ProviderSettingsSection({ settings, onChange }: Props) {
               </div>
             </div>
           )}
-          {selected.models.length > 0 && (
-            <details className="field">
-              <summary>上下文窗口</summary>
-              <p className="provider-endpoint">按服务商实际支持的 tokens 填写。留空使用默认估算；自定义模型别名可在这里修正。</p>
-              {selected.models.map(model => (
-                <div className="field" key={model}>
-                  <label htmlFor={`context-${selected.id}-${model}`}>{model}</label>
-                  <Input
-                    key={`${selected.id}:${model}:${selected.modelContextWindows?.[model] ?? ''}`}
-                    id={`context-${selected.id}-${model}`}
-                    type="number" min={4096} max={10000000} step={1}
-                    defaultValue={selected.modelContextWindows?.[model] ?? ''}
-                    placeholder={`默认 ${resolveContextWindow(model).toLocaleString()} tokens`}
-                    onBlur={event => {
-                      const input = event.currentTarget;
-                      if (!input.checkValidity()) { input.reportValidity(); return; }
-                      const windows = { ...selected.modelContextWindows };
-                      if (input.value === '') delete windows[model];
-                      else windows[model] = input.valueAsNumber;
-                      patchProvider(selected.id, { modelContextWindows: windows });
-                    }}
-                  />
-                </div>
-              ))}
-            </details>
-          )}
-
-          {!providerNeedsApiKey(selected) && (
+          {!providerNeedsApiKey(selected) && !selected.decisionModels?.length && (
             <div className="field">
               <FieldHead hint="探测模型列表接口，确认 Host 与网络可达，不消耗 tokens。">
                 连接
@@ -354,7 +334,7 @@ export default function ProviderSettingsSection({ settings, onChange }: Props) {
           )}
 
           <div className="field">
-            <FieldHead hint="拉取或手动添加要启用的对话 / Embedding / Rerank 模型。">
+            <FieldHead hint="拉取或手动添加要启用的对话 / Embedding / Rerank / 决策模型。">
               模型
             </FieldHead>
             <div className="provider-model-actions">
@@ -371,24 +351,70 @@ export default function ProviderSettingsSection({ settings, onChange }: Props) {
           </div>
           {enabledModelCount(selected) > 0 && (
             <div className="field">
-              <FieldHead hint="已启用的对话 / Embedding / Rerank 模型。可从列表移除。">
-                已启用
+              <FieldHead hint="测试单个模型，或将其从所选模型中删除。">
+                已选择
               </FieldHead>
-              <div className="provider-model-tags">
-                {enabledModelsWithKind(selected).map((m) => (
-                  <span key={`${m.kind}:${m.id}`} className="provider-model-tag">
-                    <span className={`provider-model-kind kind-${m.kind}`}>
-                      {MODEL_KIND_LABELS[m.kind]}
-                    </span>
-                    {m.id}
-                    <Button variant="ghost" onClick={() => handleRemoveModel(m.id)} title="移除">
-                      ×
-                    </Button>
-                  </span>
-                ))}
-              </div>
+              <table className="provider-model-table" aria-label="已选择的模型">
+                <thead>
+                  <tr>
+                    <th scope="col">模型名称</th>
+                    <th scope="col">类型</th>
+                    <th scope="col">上下文窗口</th>
+                    <th scope="col">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {enabledModelsWithKind(selected).map((model) => {
+                    const contextWindow = resolveContextWindow(model.id, selected.modelContextWindows?.[model.id]);
+                    const isWindowPreset = CONTEXT_WINDOW_PRESETS.some(({ value }) => value === contextWindow);
+                    return (
+                      <tr key={`${selected.id}:${model.kind}:${model.id}`}>
+                        <th scope="row">
+                          <span className="provider-model-name">{model.id}</span>
+                        </th>
+                        <td>
+                          <span className={`provider-model-kind kind-${model.kind}`}>
+                            {MODEL_KIND_LABELS[model.kind]}
+                          </span>
+                        </td>
+                        <td>
+                          {model.kind === "chat" ? (
+                            <select className="provider-model-context"
+                              aria-label={`${model.id} 的上下文窗口`}
+                              value={contextWindow}
+                              onChange={(event) => patchProvider(selected.id, {
+                                modelContextWindows: {
+                                  ...selected.modelContextWindows,
+                                  [model.id]: Number(event.currentTarget.value),
+                                },
+                              })}>
+                              {!isWindowPreset && (
+                                <option value={contextWindow}>{contextWindow.toLocaleString()} tokens</option>
+                              )}
+                              {CONTEXT_WINDOW_PRESETS.map(({ value, label }) => (
+                                <option key={value} value={value}>{label}</option>
+                              ))}
+                            </select>
+                          ) : <span className="provider-model-context-empty" aria-label="不适用">–</span>}
+                        </td>
+                        <td>
+                          <div className="provider-model-row-actions">
+                            <ProviderModelTest provider={selected} model={model.id} kind={model.kind}
+                              decisionEndpoint={decisionEndpoint} />
+                            <Button variant="ghost" size="sm" className="provider-model-delete"
+                              aria-label={`删除 ${model.id}`} onClick={() => handleRemoveModel(model.id)}>
+                              删除
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
           )}
+          </> : <p className="provider-empty">点击左侧「添加」配置模型服务。</p>}
         </div>
       </div>
 
@@ -398,7 +424,7 @@ export default function ProviderSettingsSection({ settings, onChange }: Props) {
           onConfirm={handleAddProvider}
         />
       )}
-      {showAddModel && (
+      {selected && showAddModel && (
         <AddModelModal
           providerName={selected.name}
           onClose={() => setShowAddModel(false)}

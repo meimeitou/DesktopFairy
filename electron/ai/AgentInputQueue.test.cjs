@@ -28,7 +28,12 @@ it('withdraw and consume have exactly one winner; consumed ids remain idempotent
   q.enqueue('t', input('b'));
   expect(q.pending('t')).toEqual([]);
   q.acknowledge('t', ['b']);
-  expect(new AgentInputQueue(dir).snapshot('t')[0].saved).toBe(true);
+  const restored = new AgentInputQueue(dir);
+  restored.enqueue('t', input('b'));
+  expect(restored.snapshot('t')).toEqual([]);
+  expect(JSON.parse(fs.readFileSync(restored.file('t'), 'utf8'))).toEqual({
+    topicId: 't', rows: [], acknowledgedIds: ['b'],
+  });
   q.clear('t');
   expect(new AgentInputQueue(dir).snapshot('t')).toEqual([]);
 });
@@ -40,4 +45,21 @@ it('does not acknowledge a write that failed', () => {
   try { expect(() => q.consume('t', 'r')).toThrow('disk full'); }
   finally { fs.writeFileSync = write; }
   expect(q.pending('t')).toHaveLength(1);
+});
+
+it('compacts legacy confirmed rows but preserves injected attachments and pending inputs', () => {
+  const q = new AgentInputQueue(dir);
+  const row = (id, status, saved) => ({ ...input(id), status, saved, requestId: 'r' });
+  fs.writeFileSync(q.file('t'), JSON.stringify({ topicId: 't', rows: [
+    row('confirmed', 'injected', true), row('unconfirmed', 'injected'), row('pending', 'pending'),
+  ] }));
+  expect(q.snapshot('t').map(({ message }) => message.id)).toEqual(['unconfirmed', 'pending']);
+  expect(JSON.parse(fs.readFileSync(q.file('t'), 'utf8'))).toMatchObject({
+    rows: [{ apiMessage: input('unconfirmed').apiMessage }, { status: 'pending' }],
+    acknowledgedIds: ['confirmed'],
+  });
+  const restored = new AgentInputQueue(dir);
+  restored.enqueue('t', input('confirmed'));
+  restored.acknowledge('t', ['pending']);
+  expect(restored.snapshot('t').map(({ message }) => message.id)).toEqual(['unconfirmed', 'pending']);
 });

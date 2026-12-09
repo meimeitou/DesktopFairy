@@ -1,6 +1,6 @@
-import { Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, Input } from "@cherrystudio/ui";
-import { Form, FormItem, useForm } from "../Form";
-import { Checkbox, Radio } from "../Choice";
+import { Button, Dialog, DialogContent, DialogHeader, DialogTitle, Input } from "@cherrystudio/ui";
+import { Form, FormItem } from "../Form";
+import { Radio } from "../Choice";
 
 import type { CuratedModelKind } from "../../shared/modelKind";
 import { MODEL_KIND_LABELS } from "../../shared/modelKind";
@@ -15,7 +15,7 @@ export default function AddModelModal({ providerName, onClose, onConfirm }: Prop
   return (
     <Dialog open={true} onOpenChange={(next) => { if (!next) (onClose)(); }}>
       <DialogContent className={"provider-form-modal"} style={{ maxWidth: 420 }}>
-        <DialogHeader><DialogTitle>{"添加模型"}</DialogTitle></DialogHeader>
+        <DialogHeader><DialogTitle>为 {providerName} 添加模型</DialogTitle></DialogHeader>
         
       <Form
         layout="vertical"
@@ -44,6 +44,7 @@ export default function AddModelModal({ providerName, onClose, onConfirm }: Prop
               { value: "chat", label: MODEL_KIND_LABELS.chat },
               { value: "embedding", label: MODEL_KIND_LABELS.embedding },
               { value: "rerank", label: MODEL_KIND_LABELS.rerank },
+              { value: "decision", label: MODEL_KIND_LABELS.decision },
             ]}
           />
         </FormItem>

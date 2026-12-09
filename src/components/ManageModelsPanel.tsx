@@ -37,8 +37,9 @@ export default function ManageModelsPanel({ provider, onChange }: Props) {
       models: provider.models ?? [],
       embeddingModels: provider.embeddingModels ?? [],
       rerankModels: provider.rerankModels ?? [],
+      decisionModels: provider.decisionModels ?? [],
     }),
-    [provider.models, provider.embeddingModels, provider.rerankModels]
+    [provider.models, provider.embeddingModels, provider.rerankModels, provider.decisionModels]
   );
 
   const enabledCount = enabledModelCount(originalLists);
@@ -49,6 +50,7 @@ export default function ManageModelsPanel({ provider, onChange }: Props) {
         ...(provider.models ?? []),
         ...(provider.embeddingModels ?? []),
         ...(provider.rerankModels ?? []),
+        ...(provider.decisionModels ?? []),
       ])
     );
     setKindFilter("all");
@@ -75,12 +77,12 @@ export default function ManageModelsPanel({ provider, onChange }: Props) {
               typeof m.id === "string" &&
               (m.kind === "chat" ||
                 m.kind === "embedding" ||
-                m.kind === "rerank")
+                m.kind === "rerank" || m.kind === "decision")
           )
         : [];
       setRemoteModels(catalog);
       if (catalog.length === 0) {
-        warning("未返回可用的对话 / Embedding / Rerank 模型");
+        warning("未返回可用的对话 / Embedding / Rerank / 决策模型");
       }
     } catch (e) {
       error(`拉取失败：${(e as Error).message || e}`);
@@ -101,6 +103,7 @@ export default function ManageModelsPanel({ provider, onChange }: Props) {
       ...originalLists.models,
       ...originalLists.embeddingModels,
       ...originalLists.rerankModels,
+      ...originalLists.decisionModels,
       ...Array.from(draft),
     ]);
     return [...ids].sort((a, b) => a.localeCompare(b));

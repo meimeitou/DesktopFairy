@@ -1,6 +1,6 @@
-const { Server } = require('ssh2');
+const { Server, utils } = require('ssh2');
 const { generateKeyPairSync } = require('crypto');
-const { execOnSavedHost } = require('./sshService.cjs');
+const { execOnSavedHost, configureSshHostVerifier } = require('./sshService.cjs');
 const cache = require('./sudoPasswordCache.cjs');
 
 const key = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs1', format: 'pem' });
@@ -60,6 +60,10 @@ beforeAll(async () => {
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   port = server.address().port;
+  const publicKey = utils.parseKey(key).getPublicSSH();
+  configureSshHostVerifier(async ({ key: presented }) => {
+    if (!presented.equals(publicKey)) throw new Error('Unexpected fixture host key');
+  });
 });
 afterAll(() => { cache.clearTopic(topicId); server.close(); });
 beforeEach(() => { received = []; commands = []; behavior = 'password'; acceptedPassword = ' correct '; connectDelayMs = 0; connections = []; cache.clearTopic(topicId); });
