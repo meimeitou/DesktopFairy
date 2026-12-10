@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       'toggle_click_through',
       'open_settings_window',
       'pi:extensions:pick',
+      'pi:extensions:search',
       'pi:extensions:install',
       'open_chat_window',
       'open_chat_with_text',

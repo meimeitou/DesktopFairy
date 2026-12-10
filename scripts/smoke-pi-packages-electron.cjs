@@ -39,9 +39,27 @@ async function enableFromSettings(win, source) {
     button?.click();
     Boolean(button);
   }`), text);
+  const selectView = (label) => until(() => page(`{
+    const tab = [...document.querySelectorAll('[role="tab"]')].find(
+      item => item.textContent.trim().startsWith(${JSON.stringify(label)}) && item.checkVisibility());
+    if (tab && tab.getAttribute('aria-selected') !== 'true') {
+      tab.focus();
+      tab.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    }
+    tab?.getAttribute('aria-selected') === 'true';
+  }`), label);
   await win.loadFile(path.join(root, 'dist/index.html'), { query: { window: 'chat', view: 'settings' } });
   await click('工具');
   await click('Pi 扩展');
+  await selectView('已安装');
+  await until(() => page(`{
+    const rows = [...document.querySelectorAll('ul[aria-label="已安装的扩展"] li')];
+    rows.length === 3 && ['todo', 'pi-web-core', 'Pi MCP'].every(name => rows.some(row =>
+      row.querySelector('p')?.textContent === name && row.textContent.includes('内置') && !row.querySelector('button')));
+  }`), 'built-in extensions listed without management actions');
+  assert(!settings?.piExtensions?.length);
+  await selectView('发现扩展');
+  await page('document.querySelector(\'section[aria-label="Pi 扩展"] summary\').click()');
   await page(`{
     const input = document.querySelector('input[aria-label="Pi 包来源"]');
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(source)});
@@ -50,8 +68,38 @@ async function enableFromSettings(win, source) {
   await click('安装 Pi 包');
   const installed = await until(() => settings?.piExtensions?.[0], 'package saved from settings');
   assert.equal(installed.enabled, false);
+  await selectView('已安装');
   await click('启用');
   const enabled = await until(() => settings?.piExtensions?.find((entry) => entry.enabled), 'package enabled from settings');
+  if (process.env.DESKTOPFAIRY_PI_NPM_TEST === '1') {
+    await selectView('发现扩展');
+    async function search(name) {
+      await page(`{
+        const input = document.querySelector('input[aria-label="搜索 Pi 扩展"]');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(name)});
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }`);
+      await click('搜索');
+    }
+    const resultButton = (label) => `document.querySelector('button[aria-label="${label}"]')`;
+    await search('pi-web-core');
+    await until(() => page(`${resultButton('pi-web-core 已内置')}?.disabled`), 'built-in package cannot be installed again from search');
+    await search('pi-subagents');
+    await until(() => page(`{
+      const button = ${resultButton('安装 pi-subagents')};
+      button?.click();
+      Boolean(button);
+    }`), 'install pi-subagents from search results');
+    const fromSearch = await until(() => settings?.piExtensions?.find((entry) => entry.source === 'npm:pi-subagents'), 'catalog install saved');
+    assert.equal(fromSearch.enabled, false);
+    await until(() => page(`${resultButton('pi-subagents 已安装')}?.disabled`), 'catalog result marked installed');
+    await selectView('已安装');
+    await until(() => page(`[...document.querySelectorAll('ul[aria-label="已安装的扩展"] li')].some(
+      row => row.textContent.includes('npm:pi-subagents') && row.textContent.includes('未启用'))`), 'catalog package listed as disabled');
+    await selectView('发现扩展');
+    await until(() => page(`${resultButton('pi-subagents 已安装')}?.disabled`), 'catalog results retained across tabs');
+    console.log('PASS Pi catalog search and install from settings');
+  }
   return enabled.path;
 }
 
