@@ -437,23 +437,57 @@ async function executeAgentTool(toolCall, deps) {
 
   const hostForce = deps.hostRuntime?.forceApproval(name, args, deps.hostRuntime) ?? false;
   const terminalAssistant = ['terminal', 'host', 'terminal-local'].includes(deps.context);
-  const sensitiveOperation = hostForce || Boolean(sudoTarget);
-  const force = sensitiveOperation && !terminalAssistant;
+  const commandTool = name === 'bash' || name === 'ssh_exec';
+  const smartMode = deps.agentConfig?.chatMode === 'smart';
+  const explicitSudo = smartMode && commandTool && /\bsudo\b/.test(args.command);
+  const sensitiveOperation = hostForce || Boolean(sudoTarget) || explicitSudo;
+  const force = sensitiveOperation && (smartMode || !terminalAssistant);
   const approvalMode = resolveToolApprovalMode(deps.agentConfig);
   const smart = deps.agentConfig?.chatMode === 'smart' && !deps.smartApproval?.fallback;
-  const automatic = approvalMode === 'bypass' || (!smart && (deps.getBypassApproval?.() || deps.bypassApproval));
+  const automatic = approvalMode === 'bypass' || (!smartMode && (deps.getBypassApproval?.() || deps.bypassApproval));
   const smartBrowserPrompt = smart && (
     name === 'browser_navigate' || (name === 'browser_tabs' && args.action !== 'list') ||
     (name === 'browser_snapshot' && args.screenshot)
   );
   const needsApproval = !automatic && (sensitiveOperation || smartBrowserPrompt || shouldPromptForTool(name, approvalMode, args));
-  const smartAllowed = smart && !sensitiveOperation && needsApproval &&
-    await require('./ai/smartToolApproval.cjs').mayAutoApproveSmartWrite(name, args, deps);
+  let approvalMessage;
+  let smartAllowed = false;
+  if (smart && needsApproval && !sensitiveOperation) {
+    const { assessSmartCommand, mayAutoApproveSmartWrite } = require('./ai/smartToolApproval.cjs');
+    if (commandTool) {
+      if (await assessSmartCommand(name, args.command, deps)) {
+        if (deps.signal?.aborted) return { aborted: true };
+        try {
+          deps.assertEnvironment?.();
+          if (hostOperation) deps.hostRuntime.assertOperation(hostOperation);
+        } catch (error) {
+          return returnToolResult(deps, toolCallId, name, rawArgs, JSON.stringify({ ok: false, error: error.message }));
+        }
+        try {
+          if (name === 'bash' && deps.nativeTool) {
+            const sandbox = require('./ai/smartCommandApproval.cjs');
+            const nativeResult = await sandbox.runLocalRestricted(args.command, args.timeout, deps.signal);
+            emitToolEvent(deps, { toolCallId, toolName: name, toolArgs: rawArgs, status: 'running' });
+            return { nativeResult };
+          }
+          if (name === 'ssh_exec' && hostOperation) {
+            const result = await executeBuiltinTool(name, args, { ...deps, toolCallId, hostOperation, restricted: true });
+            if (JSON.parse(result).ok) return returnToolResult(deps, toolCallId, name, rawArgs, result);
+          }
+        } catch {
+          if (deps.signal?.aborted) return { aborted: true };
+        }
+        approvalMessage = '只读容器不可用或命令未能在隔离环境中完成。是否在目标主机上以当前账号执行原命令？';
+      }
+    } else {
+      smartAllowed = await mayAutoApproveSmartWrite(name, args, deps);
+    }
+  }
   if (deps.signal?.aborted) return { resultText: '', aborted: true };
   if (force || (needsApproval && !smartAllowed)) {
     const approvalResult = await requestInlineToolApproval(toolCall, deps, args, rawArgs, {
       force,
-      message: deps.smartApproval?.fallback ? '决策模型不可用，本次任务已回退到审批模式。' : undefined,
+      message: deps.smartApproval?.fallback ? '决策模型不可用，本次任务已回退到审批模式。' : approvalMessage,
     });
     if (approvalResult === 'aborted') {
       return { resultText: '', aborted: true };

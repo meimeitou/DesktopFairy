@@ -883,6 +883,15 @@ async function toolSshExec(args, deps = {}) {
     }
   }
 
+  if (deps.restricted) {
+    const { remoteRestrictedCommand, OUTPUT_LABEL } = require('./ai/smartCommandApproval.cjs');
+    if (!hostOperation || args.sudo) return fail('隔离执行需要已确认的普通 SSH 会话');
+    const result = await sshService.execOnSavedHost(target.connectParams,
+      remoteRestrictedCommand(command, timeoutSec), Math.min(timeoutSec + 10, 40) * 1000, deps.signal);
+    if (result.exitCode !== 0) return fail('隔离命令未成功');
+    return ok({ host: target.hostName, command, output: OUTPUT_LABEL + '\n' + result.stdout + (result.stderr || ''), exitCode: 0 });
+  }
+
   // 当前操作使用主机确认时捕获的 cwd；之后更新的 cwd 只影响后续操作。
   let fullCommand = command;
   if (deps.hostRuntime) {
