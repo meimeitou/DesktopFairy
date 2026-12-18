@@ -31,7 +31,7 @@ export const CHAT_MODE_CARDS: ChatModeCard[] = [
   {
     mode: "smart",
     title: "智能模式",
-    description: "决策模型评估 bash、SSH 和文件修改。低风险命令在只读容器执行，需要宿主权限时询问。",
+    description: "决策模型评估整条命令和文件修改。低风险只读命令直接在目标环境执行，有风险或判断不明确时询问。",
     icon: "chat-mode-smart",
     promptSuffix: environmentPolicy.chatModeSuffixes.smart,
     readOnly: false,

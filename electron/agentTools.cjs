@@ -437,14 +437,17 @@ async function executeAgentTool(toolCall, deps) {
 
   const hostForce = deps.hostRuntime?.forceApproval(name, args, deps.hostRuntime) ?? false;
   const terminalAssistant = ['terminal', 'host', 'terminal-local'].includes(deps.context);
-  const commandTool = name === 'bash' || name === 'ssh_exec';
+  const commandTool = name === 'bash' || name === 'ssh_exec' || name === 'Terminal';
   const smartMode = deps.agentConfig?.chatMode === 'smart';
   const explicitSudo = smartMode && commandTool && /\bsudo\b/.test(args.command);
   const sensitiveOperation = hostForce || Boolean(sudoTarget) || explicitSudo;
-  const force = sensitiveOperation && (smartMode || !terminalAssistant);
+  // Task approval can cover sudo in the terminal assistant, but smart-mode
+  // host grants and host settings changes still require individual approval.
+  const force = (sensitiveOperation && !terminalAssistant) || (smartMode && hostForce);
   const approvalMode = resolveToolApprovalMode(deps.agentConfig);
   const smart = deps.agentConfig?.chatMode === 'smart' && !deps.smartApproval?.fallback;
-  const automatic = approvalMode === 'bypass' || (!smartMode && (deps.getBypassApproval?.() || deps.bypassApproval));
+  const taskAllowed = (!smartMode || terminalAssistant) && deps.getBypassApproval?.();
+  const automatic = approvalMode === 'bypass' || taskAllowed || (!smartMode && deps.bypassApproval);
   const smartBrowserPrompt = smart && (
     name === 'browser_navigate' || (name === 'browser_tabs' && args.action !== 'list') ||
     (name === 'browser_snapshot' && args.screenshot)
@@ -453,31 +456,16 @@ async function executeAgentTool(toolCall, deps) {
   let approvalMessage;
   let smartAllowed = false;
   if (smart && needsApproval && !sensitiveOperation) {
-    const { assessSmartCommand, mayAutoApproveSmartWrite } = require('./ai/smartToolApproval.cjs');
+    const { assessSmartCommand, mayAutoApproveSmartWrite, terminalReady } = require('./ai/smartToolApproval.cjs');
     if (commandTool) {
-      if (await assessSmartCommand(name, args.command, deps)) {
-        if (deps.signal?.aborted) return { aborted: true };
-        try {
-          deps.assertEnvironment?.();
-          if (hostOperation) deps.hostRuntime.assertOperation(hostOperation);
-        } catch (error) {
-          return returnToolResult(deps, toolCallId, name, rawArgs, JSON.stringify({ ok: false, error: error.message }));
-        }
-        try {
-          if (name === 'bash' && deps.nativeTool) {
-            const sandbox = require('./ai/smartCommandApproval.cjs');
-            const nativeResult = await sandbox.runLocalRestricted(args.command, args.timeout, deps.signal);
-            emitToolEvent(deps, { toolCallId, toolName: name, toolArgs: rawArgs, status: 'running' });
-            return { nativeResult };
-          }
-          if (name === 'ssh_exec' && hostOperation) {
-            const result = await executeBuiltinTool(name, args, { ...deps, toolCallId, hostOperation, restricted: true });
-            if (JSON.parse(result).ok) return returnToolResult(deps, toolCallId, name, rawArgs, result);
-          }
-        } catch {
-          if (deps.signal?.aborted) return { aborted: true };
-        }
-        approvalMessage = '只读容器不可用或命令未能在隔离环境中完成。是否在目标主机上以当前账号执行原命令？';
+      if (name === 'ssh_exec' && !hostOperation) {
+        approvalMessage = '无法锁定 SSH 目标主机，请确认后执行。';
+      } else if (!await assessSmartCommand(name, args.command, deps)) {
+        approvalMessage = '决策模型未能确认整条命令低风险且只读，请确认后执行。';
+      } else if (name === 'Terminal' && !terminalReady(deps)) {
+        approvalMessage = '终端正在运行命令或有待提交的输入，请检查终端后再确认。';
+      } else {
+        smartAllowed = true;
       }
     } else {
       smartAllowed = await mayAutoApproveSmartWrite(name, args, deps);
@@ -570,6 +558,7 @@ async function executeAgentTool(toolCall, deps) {
     await executeBuiltinTool(name, args, {
       ...deps,
       toolCallId,
+      ...(name === 'Terminal' && smartAllowed ? { requireIdleTerminal: true } : {}),
       ...(sudoTarget ? { approvedSudoTarget: sudoTarget } : {}),
       ...(hostOperation ? { hostOperation } : {}),
     }),

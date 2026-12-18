@@ -770,7 +770,7 @@ export default function HostChatPanel({
           awaitingInteraction={getPendingInteractions(messages).length > 0}
           interactionPanel={<AgentInteractionPanel sessionId={`host:${topicId}`} messages={messages} active={isActive}
             submittingApprovalId={submittingApprovalId} onApprove={handleApproveTool}
-            onDeny={handleDenyTool} onAllowForTask={chatMode === "normal" && !state.taskAuto ? handleAllowForTask : undefined} onAnswer={submitToolAnswer} />}
+            onDeny={handleDenyTool} onAllowForTask={(chatMode === "normal" || chatMode === "smart") && !state.taskAuto ? handleAllowForTask : undefined} onAnswer={submitToolAnswer} />}
           selectedHosts={state.selectedHosts} hostErrors={state.hostErrors}
           onSelectedHostsChange={(hosts) => {
             patchState((s) => ({ ...s, selectedHosts: hosts, hostErrors: undefined }));

@@ -57,8 +57,8 @@ export default function ToolPermissionCard({
       </div>
       <div className="agent-tool-permission-actions">
         {!msg.toolForce && onAllowForTask && (
-          <Button variant="outline" size="sm" disabled={submitting || !canApprove} onClick={() => msg.toolApprovalId && onAllowForTask(msg.toolApprovalId)} title="允许当前操作及本次任务后续的工具调用，任务结束后恢复审批"><Check size={12} />
-            本次全部允许
+          <Button variant="outline" size="sm" disabled={submitting || !canApprove} onClick={() => msg.toolApprovalId && onAllowForTask(msg.toolApprovalId)} title="允许本次任务中所有可批量审批的操作，包括 sudo 命令。任务结束后恢复审批"><Check size={12} />
+            本次始终允许
           </Button>
         )}
         <Button variant="destructive" size="sm" disabled={submitting || !msg.toolApprovalId} onClick={() => msg.toolApprovalId && onDeny?.(msg.toolApprovalId)}>

@@ -65,7 +65,7 @@ it('updates a sender that has read the queue but has not attached to the live st
   expect(received).toHaveLength(2);
 });
 
-it('temporarily enables auto for the live request and leaves force approvals pending', async () => {
+it.each(['normal', 'smart'])('temporarily enables auto for the live %s request and leaves force approvals pending', async (chatMode) => {
   const { waitForToolApproval, dispatchToolApproval } = require('../agentToolApproval.cjs');
   const sender = window();
   const entry = manager.activeStreams.get('input-test');
@@ -81,9 +81,15 @@ it('temporarily enables auto for the live request and leaves force approvals pen
   expect(allowForTask('other::tool')).toBe(false);
   entry.chatMode = 'plan';
   expect(allowForTask('r::origin')).toBe(false);
-  entry.chatMode = 'normal';
+  entry.chatMode = chatMode;
+  if (chatMode === 'smart') {
+    expect(allowForTask('r::origin')).toBe(false);
+    registerAiStreamHandlers({ handle: (channel, fn) => { handlers[channel] = fn; } }, {
+      getWindows: () => [], hostConversationService: { getTopic: () => ({ host: { hostId: 'saved' } }) },
+    });
+  }
   expect(allowForTask('r::origin')).toBe(true);
-  expect(entry).toMatchObject({ chatMode: 'normal', taskAuto: true });
+  expect(entry).toMatchObject({ chatMode, taskAuto: true });
   expect(received).toContainEqual({ channel: 'agent:stream:task_auto', payload: { requestId: 'r' } });
   await expect(origin).resolves.toBe('approved');
   await expect(parallel).resolves.toBe('approved');

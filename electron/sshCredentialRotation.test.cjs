@@ -100,13 +100,21 @@ it.each([
     publishCredentials();
     const stale = { ...resolveSshConnection(settings.getSnapshot(), { hostId: host.id }).connectParams, savedHostId: host.id };
     const addresses = (jumpPort ? [jumpPort, targetPort] : [targetPort]).map((port) => `[127.0.0.1]:${port}`);
-    await expect(execOnSavedHost(stale, 'id', 3000)).rejects.toThrow('尚未受信任');
-    expect(prompts).toHaveLength(0);
+    const controller = new AbortController();
+    configureSshHostVerifier(createSshHostVerifier(trustFile, async () => {
+      controller.abort();
+      return true;
+    }));
+    await expect(execOnSavedHost(stale, 'id', 3000, controller.signal)).rejects.toThrow('已取消');
+    configureSshHostVerifier(createSshHostVerifier(trustFile, confirmFingerprint));
+    await expect(execOnSavedHost(stale, 'id', 3000)).rejects.toThrow('未获信任');
+    expect(prompts.map(({ address }) => address)).toEqual([addresses[0]]);
     expect(await handlers['ssh:test'](event, stale)).toMatchObject({ ok: false, error: expect.stringContaining('未获信任') });
     expect(authentications).toHaveLength(0);
     expect(fs.existsSync(trustFile)).toBe(false);
     prompts.length = 0;
     approve = true;
+    await expect(execOnSavedHost(stale, 'id', 3000)).resolves.toMatchObject({ exitCode: 0, stdout: 'connected' });
     const original = await handlers['ssh:create'](event, stale);
     expect(prompts.map(({ address }) => address)).toEqual(addresses);
     expect(prompts.every(({ fingerprint }) => /^SHA256:[a-zA-Z0-9+/]{43}$/.test(fingerprint))).toBe(true);
@@ -139,6 +147,7 @@ it.each([
         ok: false,
         error: expect.stringContaining(`SSH 主机 ${addresses[index]} 的指纹已变化`),
       });
+      await expect(execOnSavedHost(connectParams, 'id', 3000)).rejects.toThrow(`SSH 主机 ${addresses[index]} 的指纹已变化`);
       expect(authentications).not.toContain(port);
       expect(prompts).toHaveLength(addresses.length);
     }

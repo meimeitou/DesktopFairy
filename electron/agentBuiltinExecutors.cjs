@@ -369,6 +369,7 @@ async function toolTerminal(args, deps = {}) {
       async exec(commandToRun, _cwd, { onData, signal, timeout }) {
         terminalResult = await runCommandInRenderer(deps.sender, {
           sessionId: deps.terminalSessionId,
+          requireIdle: deps.requireIdleTerminal,
           command: commandToRun,
           timeout: timeout === undefined ? 600_000 : timeout * 1000,
           signal,

@@ -161,7 +161,10 @@ async function getTerminalForeground(sessionId) {
 function trackOsc633CommandState(session, text) {
   if (!text || !session) return;
   if (START_PATTERN.test(text)) session.commandRunning = true;
-  if (END_PATTERN.test(text)) session.commandRunning = false;
+  if (END_PATTERN.test(text)) {
+    session.commandRunning = false;
+    session.pendingUserInput = false;
+  }
 }
 
 async function isTerminalSessionBusy(sessionId) {
@@ -605,7 +608,10 @@ function registerPtyHandlers({ ipcMain }) {
 
   ipcMain.handle('pty:input', async (_event, { sessionId, data }) => {
     const session = sessions.get(sessionId);
-    if (session) session.ptyProcess.write(data);
+    if (session) {
+      session.pendingUserInput = true;
+      session.ptyProcess.write(data);
+    }
   });
 
   ipcMain.handle('pty:resize', async (_event, { sessionId, cols, rows }) => {
@@ -638,7 +644,7 @@ function registerPtyHandlers({ ipcMain }) {
 
 }
 
-function runCommandInSession(sessionId, command, timeout = 60_000, signal) {
+function runCommandInSession(sessionId, command, timeout = 60_000, signal, requireIdle = false) {
   return new Promise((resolve, reject) => {
     const session = sessionId ? sessions.get(sessionId) : null;
     if (!session) {
@@ -725,6 +731,12 @@ function runCommandInSession(sessionId, command, timeout = 60_000, signal) {
       //    - started=true  → output between markers (clean)
       //    - started=false → output from buffer start to end marker
       //      (includes command echo, but exit code is correct)
+      if (session.capture !== cap) return;
+      if (requireIdle && (session.pendingUserInput || session.commandRunning || fg.kind !== 'shell')) {
+        cleanupCapture(session);
+        reject(new Error('终端状态已变化，未发送诊断命令'));
+        return;
+      }
       try {
         session.ptyProcess.write(command + '\n');
       } catch (e) {

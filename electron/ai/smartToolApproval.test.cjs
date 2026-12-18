@@ -126,20 +126,19 @@ it('stops querying a failed decision model until the next task', async () => {
   expect(request).toHaveBeenCalledTimes(3);
 });
 
-it('sends arbitrary bash syntax to the model and executes only via the restricted runner', async () => {
+it('reviews a complete bash script and runs it unchanged only on high confidence', async () => {
   const command = 'for n in 1 2; do printf "%s" "$n"; done';
-  const sandbox = vi.spyOn(require('./smartCommandApproval.cjs'), 'runLocalRestricted')
-    .mockResolvedValue({ content: [{ type: 'text', text: '12' }] });
-  const nativeTool = { execute: vi.fn() };
+  const nativeTool = { execute: vi.fn(async () => '12') };
   const attempt = () => run('bash', { command }, 'smart', {}, { nativeTool });
-  expect((await attempt()).result.nativeResult.content[0].text).toBe('12');
+  expect((await attempt()).result.nativeResult).toBe('12');
+  expect(nativeTool.execute.mock.calls[0][1].command).toBe(command);
   expect(JSON.parse(request.mock.lastCall[1].body).state).toEqual({ environment: 'local', command });
-  request.mockResolvedValueOnce(decision(0.4));
-  expect((await attempt()).approvals).toHaveLength(1);
-  sandbox.mockRejectedValueOnce(new Error('read-only'));
-  expect((await attempt()).approvals[0].message).toContain('以当前账号执行原命令');
-  expect(sandbox).toHaveBeenCalledTimes(2);
-  expect(nativeTool.execute).not.toHaveBeenCalled();
+  for (const answer of [decision(0.89), decision('1'), new DOMException('timeout', 'TimeoutError')]) {
+    if (answer instanceof Error) request.mockRejectedValueOnce(answer);
+    else request.mockResolvedValueOnce(answer);
+    expect((await attempt()).approvals).toHaveLength(1);
+  }
+  expect(nativeTool.execute).toHaveBeenCalledTimes(1);
   expect((await run('bash', { command }, 'normal')).approvals).toHaveLength(1);
   expect((await run('bash', { command }, 'smart', { fallback: true })).approvals).toHaveLength(1);
   snapshot.setSnapshot({});
@@ -155,7 +154,7 @@ it('reviews a bound SSH command and rechecks the captured host after the decisio
     forceApproval: () => false,
     assertOperation: vi.fn(() => { throw new Error('目标主机已变化'); }),
   };
-  const args = { command: 'uptime && df -h .' };
+  const args = { command: 'printf 123 | wc -c' };
   const result = await run('ssh_exec', args, 'smart', {}, { hostRuntime });
   expect(JSON.parse(request.mock.lastCall[1].body).state).toEqual({ command: args.command, environment: 'remote_ssh' });
   expect(result.approvals).toHaveLength(0);
@@ -167,15 +166,80 @@ it('reviews a bound SSH command and rechecks the captured host after the decisio
     .mockResolvedValue({ stdout: 'ok', stderr: '', exitCode: 0 });
   const allowed = await run('ssh_exec', args, 'smart', {}, { hostRuntime });
   expect(allowed.approvals).toHaveLength(0);
-  expect(execRemote.mock.calls[0][1]).toContain('/usr/bin/podman --remote=false');
-  expect(execRemote.mock.calls[0][1]).toContain('--network=none');
-  expect(execRemote.mock.calls[0][1]).not.toContain(args.command);
-  execRemote.mockResolvedValueOnce({ exitCode: 125, stdout: '', stderr: 'sandbox unavailable' });
-  expect((await run('ssh_exec', args, 'smart', {}, { hostRuntime })).approvals[0].message).toContain('只读容器');
+  expect(execRemote.mock.calls[0][1]).toBe(args.command);
+  execRemote.mockResolvedValueOnce({ exitCode: 1, stdout: '', stderr: 'no matches' });
+  const failed = await run('ssh_exec', args, 'smart', {}, { hostRuntime });
+  expect(failed.approvals).toHaveLength(0);
+  expect(JSON.parse(failed.result.resultText).exitCode).toBe(1);
   expect(execRemote).toHaveBeenCalledTimes(2);
   request.mockResolvedValueOnce(decision(0.8));
   expect((await run('ssh_exec', args, 'smart', {}, { hostRuntime })).approvals).toHaveLength(1);
   hostRuntime.forceApproval = () => true;
   expect((await run('ssh_exec', args, 'smart', {}, { hostRuntime })).approvals).toHaveLength(1);
   expect(request).toHaveBeenCalledTimes(4);
+});
+
+it.each(['normal', 'smart'])('offers task approval for bound terminal SSH sudo in %s mode', async (mode) => {
+  snapshot.setSnapshot({ ...config, sshHosts: [{ id: 'saved', name: 'fixture', host: 'localhost', user: 'tester' }] });
+  const hostRuntime = {
+    defaultHostId: 'saved',
+    fingerprintOf: () => 'fingerprint',
+    forceApproval: () => false,
+  };
+  const execute = vi.fn(async () => 'ok');
+  const attempt = (taskAuto) => run('ssh_exec', { command: 'id', sudo: true }, mode, {}, {
+    context: 'host', hostRuntime, nativeTool: { execute }, getBypassApproval: () => taskAuto,
+  });
+  expect((await attempt(false)).approvals).toMatchObject([{ force: false }]);
+  expect((await attempt(true)).approvals).toHaveLength(0);
+  expect(execute).toHaveBeenCalledTimes(1);
+  if (mode === 'smart') {
+    hostRuntime.forceApproval = () => true;
+    expect((await attempt(true)).approvals).toMatchObject([{ force: true }]);
+  }
+});
+
+it('assesses a complete SSH pipeline and executes it once on the bound host', async () => {
+  snapshot.setSnapshot({ ...config, sshHosts: [{ id: 'saved', name: 'fixture', host: 'localhost', user: 'tester', authMethod: 'password', password: 'fixture' }] });
+  const hostRuntime = {
+    defaultHostId: 'saved', fingerprintOf: () => 'fingerprint',
+    captureOperation: () => ({ hostId: 'saved' }), assertOperation: vi.fn(), forceApproval: () => false,
+  };
+  const execRemote = vi.spyOn(require('../sshService.cjs'), 'execOnSavedHost')
+    .mockResolvedValue({ exitCode: 0, stdout: 'fixture', stderr: '' });
+  const command = 'hostname && uname -a && cat /etc/os-release | head -5 && uptime';
+  const result = await run('ssh_exec', { command }, 'smart', {}, { hostRuntime });
+  expect(result.approvals).toHaveLength(0);
+  expect(JSON.parse(request.mock.lastCall[1].body).state.command).toBe(command);
+  expect(execRemote.mock.calls[0][1]).toBe(command);
+  expect(result.result.resultText).toContain('fixture');
+  request.mockResolvedValueOnce(decision(0.5));
+  expect((await run('ssh_exec', { command }, 'smart', {}, { hostRuntime })).approvals).toHaveLength(1);
+  expect(execRemote).toHaveBeenCalledTimes(1);
+});
+
+it('reviews diagnostics in the live terminal and asks when there is pending user input', async () => {
+  const session = {};
+  vi.spyOn(require('../sshService.cjs'), 'getOwnedSession').mockReturnValue(session);
+  const execute = vi.spyOn(require('../terminalAgentService.cjs'), 'runCommandInRenderer')
+    .mockResolvedValue({ exitCode: 0, output: 'fixture' });
+  const attempt = (command) => run('Terminal', { command }, 'smart', {}, {
+    context: 'terminal', terminalSessionId: 'ssh_fixture',
+  });
+  const command = 'cat /etc/os-release | head -5';
+  expect((await attempt(command)).approvals).toHaveLength(0);
+  expect(execute.mock.calls[0][1]).toMatchObject({ command, requireIdle: true });
+  const risky = 'pwd && echo bad > file';
+  request.mockResolvedValueOnce(decision(0.01));
+  expect((await attempt(risky)).approvals).toHaveLength(1);
+  expect(JSON.parse(request.mock.lastCall[1].body).state).toEqual({ environment: 'interactive_terminal', command: risky });
+  session.pendingUserInput = true;
+  expect((await attempt('pwd')).approvals).toHaveLength(1);
+  expect(execute).toHaveBeenCalledTimes(1);
+});
+
+it('returns the actual local working directory for approved pwd', async () => {
+  const { approvals, result } = await run('bash', { command: 'pwd' });
+  expect(approvals).toHaveLength(0);
+  expect(result.nativeResult.content[0].text.trim()).toBe(await fs.realpath(directory));
 });

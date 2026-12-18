@@ -34,7 +34,10 @@ function stripAnsi(str) {
 function trackOsc633CommandState(session, text) {
   if (!text || !session) return;
   if (START_PATTERN.test(text)) session.commandRunning = true;
-  if (END_PATTERN.test(text)) session.commandRunning = false;
+  if (END_PATTERN.test(text)) {
+    session.commandRunning = false;
+    session.pendingUserInput = false;
+  }
 }
 
 function isSshSessionBusy(sessionId) {
@@ -182,7 +185,7 @@ function configureSshHostVerifier(verifier) {
   verifyHost = verifier;
 }
 
-function connectVerified(client, config, interactive, onError) {
+function connectVerified(client, config, isCurrent, onError) {
   let active = true;
   let verificationError;
   client.once('close', () => { active = false; });
@@ -194,9 +197,9 @@ function connectVerified(client, config, interactive, onError) {
   client.connect({
     ...config,
     hostVerifier(key, accept) {
-      const isActive = () => active;
-      void verifyHost({ host: config.host, port: config.port, key, interactive, isActive }).then(
-        () => { if (active) accept(true); },
+      const isActive = () => active && isCurrent();
+      void verifyHost({ host: config.host, port: config.port, key, isActive }).then(
+        () => { if (active) accept(isCurrent()); },
         (error) => {
           verificationError = error.message;
           if (active) accept(false);
@@ -217,7 +220,7 @@ function sshConnectionError(error) {
 // 返回 { conn, jumpConn? } 或 { error }。
 // jumpAuth = { authMethod, password, privateKeyPath }；authMethod 缺省按 'auto' 处理，
 // 与 ssh CLI 一致（agent + ~/.ssh 默认私钥 + 密码）。
-function connectWithJump(connectConfig, proxyJump, jumpAuth = {}, interactive = false) {
+function connectWithJump(connectConfig, proxyJump, jumpAuth = {}, isCurrent = () => true) {
   const jump = parseProxyJump(proxyJump);
   if (!jump) {
     // 直连
@@ -226,7 +229,7 @@ function connectWithJump(connectConfig, proxyJump, jumpAuth = {}, interactive = 
       let settled = false;
       const done = (r) => { if (!settled) { settled = true; resolve(r); } };
       conn.on('ready', () => done({ conn }));
-      connectVerified(conn, connectConfig, interactive, (error) => done({ error }));
+      connectVerified(conn, connectConfig, isCurrent, (error) => done({ error }));
     });
   }
   // 跳板链：先连 jump，再 forwardOut 到目标 host:port
@@ -261,13 +264,13 @@ function connectWithJump(connectConfig, proxyJump, jumpAuth = {}, interactive = 
         const targetConn = new Client();
         const targetCfg = { ...connectConfig, sock: stream };
         targetConn.on('ready', () => done({ conn: targetConn, jumpConn }));
-        connectVerified(targetConn, targetCfg, interactive, (error) => {
+        connectVerified(targetConn, targetCfg, isCurrent, (error) => {
           try { jumpConn.end(); } catch { /* already closed */ }
           done({ error: `目标连接失败: ${error}` });
         });
       });
     });
-    connectVerified(jumpConn, jumpConfig, interactive, (error) => done({ error: `跳板连接失败: ${error}` }));
+    connectVerified(jumpConn, jumpConfig, isCurrent, (error) => done({ error: `跳板连接失败: ${error}` }));
   });
 }
 
@@ -308,7 +311,7 @@ function registerSshHandlers({ ipcMain }) {
       password: proxyJumpPassword,
       privateKeyPath: proxyJumpPrivateKeyPath,
     } : undefined;
-    const result = await connectWithJump(built.config, proxyJump, jumpAuth, true);
+    const result = await connectWithJump(built.config, proxyJump, jumpAuth);
     if (result.error) return { error: result.error };
 
     const { conn, jumpConn } = result;
@@ -402,6 +405,7 @@ function registerSshHandlers({ ipcMain }) {
   ipcMain.handle('ssh:input', (event, { sessionId, data }) => {
     const session = sessions.get(sessionId);
     if (session?.stream) {
+      session.pendingUserInput = true;
       try { session.stream.write(data); } catch { /* dead */ }
     }
     return undefined;
@@ -446,7 +450,7 @@ function registerSshHandlers({ ipcMain }) {
       password: proxyJumpPassword,
       privateKeyPath: proxyJumpPrivateKeyPath,
     } : undefined;
-    const testResult = await connectWithJump(built.config, proxyJump, jumpAuth, true);
+    const testResult = await connectWithJump(built.config, proxyJump, jumpAuth);
     if (testResult.error) return { ok: false, error: testResult.error };
     try { testResult.conn.end(); } catch { /* already closed */ }
     try { testResult.jumpConn?.end(); } catch { /* already closed */ }
@@ -515,7 +519,7 @@ function stopSshActiveCapture(sessionId) {
 // 在 SSH 远程会话中执行命令。与 ptyService.runCommandInSession 对应，
 // 但写入 ssh2 stream 而非 ptyProcess。远程 shell 无 shell 集成 hook，
 // 走 fallback printf 路径（$? 在交互式 shell 中保留上一条命令的退出码）。
-function runCommandInSshSession(sessionId, command, timeout = 60_000, signal) {
+function runCommandInSshSession(sessionId, command, timeout = 60_000, signal, requireIdle = false) {
   return new Promise((resolve, reject) => {
     const session = sessionId ? sessions.get(sessionId) : null;
     if (!session) {
@@ -559,6 +563,11 @@ function runCommandInSshSession(sessionId, command, timeout = 60_000, signal) {
 
     session.capture = cap;
 
+    if (requireIdle && (session.pendingUserInput || session.commandRunning)) {
+      cleanupSshCapture(session);
+      reject(new Error('终端状态已变化，未发送诊断命令'));
+      return;
+    }
     // 写入命令 — 跳过前台进程检测（无法对远程 shell 执行 ps）。
     // 风险：若远程正在 vim/less 等，命令会被盲写进去。由用户确保 shell 空闲。
     try {
@@ -628,7 +637,7 @@ async function withOneShotConnection(connectParams, { timeoutMs = 30_000, signal
     signal?.removeEventListener('abort', onOverallAbort);
   };
 
-  const connectPromise = connectWithJump(built.config, connectParams?.proxyJump, jumpAuth);
+  const connectPromise = connectWithJump(built.config, connectParams?.proxyJump, jumpAuth, () => !overallSettled);
   // The tracked chain marks a consumed connection FIRST; the recycle handler
   // is registered after it, so on the normal path it observes consumed=true.
   // A late success after timeout (overallSettled) is still recycled.

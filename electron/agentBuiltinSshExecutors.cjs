@@ -482,16 +482,12 @@ async function askForMissingCredential({ settings, hostId, deps }) {
 /**
  * sudo 等提权密码询问：弹 secret 密文输入卡，返回用户输入的密码或 null（取消）。
  */
-async function askSudoPassword({ deps, hostName, connectParams, attempt = 0, signal = deps.signal }) {
+async function askSudoPassword({ deps, hostName, attempt, signal }) {
   const { askUserInStream } = require('./agentToolApproval.cjs');
-  const hasConnectionPassword = typeof connectParams?.password === 'string' && connectParams.password.length > 0;
-  const question = `${attempt > 0 ? '上次 sudo 密码认证失败，请重新选择或输入。' : ''}主机「${hostName}」需要 sudo 密码（通常为当前登录用户的密码）。验证成功后仅在当前会话内缓存 10 分钟：`;
-  const questions = [{
-    question, header: '提权', secret: true, options: [],
-    ...(hasConnectionPassword ? { secretDefaultLabel: `使用当前连接用户 ${connectParams.user || ''} 的已保存密码` } : {}),
-   }];
+  const question = `${attempt > 0 ? '上次 sudo 密码认证失败。' : ''}请输入主机「${hostName}」的 sudo 密码。验证成功后仅在当前会话内缓存 10 分钟。`;
+  const questions = [{ question, header: '提权', secret: true, options: [] }];
   const uniqueId = require('crypto').randomBytes(12).toString('hex');
-   const askToolCallId = `asksudo_${uniqueId}`;
+  const askToolCallId = `asksudo_${uniqueId}`;
   const askResult = await askUserInStream({
     requestId: deps.requestId,
     safeSend: deps.safeSend,
@@ -501,21 +497,10 @@ async function askSudoPassword({ deps, hostName, connectParams, attempt = 0, sig
     questions,
   });
   if (askResult.kind === 'aborted') return null;
-  const answer = String(askResult.answers?.[question] || '');
-  let password = null;
-  let error = null;
-  if (hasConnectionPassword) {
-    try {
-      const choice = JSON.parse(answer);
-      if (choice?.source === 'connection') password = connectParams.password;
-      else if (choice?.source === 'manual' && typeof choice.password === 'string') password = choice.password;
-      else error = '请选择密码来源或手动输入密码';
-    } catch { error = '密码回答格式无效，请重新选择或输入'; }
-  } else password = answer || null;
-  // 终态只记录是否收讫，不回显密码或带密码的回答结构。
-  askResult.close(error || (password ? '已收到密码' : '已取消'), !error && !!password);
-  if (error) throw new Error(error);
-  return password || null;
+  const password = askResult.answers?.[question];
+  const received = typeof password === 'string' && password.length > 0;
+  askResult.close(received ? '已收到密码' : '已取消', received);
+  return received ? password : null;
 }
 
 // Pi resolves tool paths using local filesystem conventions. Each invocation
@@ -883,15 +868,6 @@ async function toolSshExec(args, deps = {}) {
     }
   }
 
-  if (deps.restricted) {
-    const { remoteRestrictedCommand, OUTPUT_LABEL } = require('./ai/smartCommandApproval.cjs');
-    if (!hostOperation || args.sudo) return fail('隔离执行需要已确认的普通 SSH 会话');
-    const result = await sshService.execOnSavedHost(target.connectParams,
-      remoteRestrictedCommand(command, timeoutSec), Math.min(timeoutSec + 10, 40) * 1000, deps.signal);
-    if (result.exitCode !== 0) return fail('隔离命令未成功');
-    return ok({ host: target.hostName, command, output: OUTPUT_LABEL + '\n' + result.stdout + (result.stderr || ''), exitCode: 0 });
-  }
-
   // 当前操作使用主机确认时捕获的 cwd；之后更新的 cwd 只影响后续操作。
   let fullCommand = command;
   if (deps.hostRuntime) {
@@ -916,7 +892,11 @@ async function toolSshExec(args, deps = {}) {
             sudo: args.sudo === true,
             sudoCache: { topicId: deps.topicId, hostId: target.hostId },
             onPasswordPrompt: async (passwordSignal, attempt) => {
-              const password = await askSudoPassword({ deps, hostName: target.hostName, connectParams: target.connectParams, attempt, signal: passwordSignal });
+              // sshService 已先查过 sudo 缓存。连接密码只尝试一次，避免重复提交错误凭据。
+              const login = target.connectParams.password;
+              const password = attempt === 0 && typeof login === 'string' && login && !/[\r\n\0]/.test(login)
+                ? login
+                : await askSudoPassword({ deps, hostName: target.hostName, attempt, signal: passwordSignal });
               if (hostOperation) deps.hostRuntime.assertOperation(hostOperation);
               return password;
             },

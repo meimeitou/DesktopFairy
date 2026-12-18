@@ -151,22 +151,13 @@ describe('sudo password source question', () => {
     } finally { snapshot.setSnapshot(null); }
   }
 
-  it('offers the connection password without exposing it and sends it only after selection', async () => {
+  it('tries the SSH password without an Ask card or exposing it in events', async () => {
     acceptedPassword = 'ssh-password';
-    const { result, events } = await runTool(() => JSON.stringify({ source: 'connection' }));
-    const question = JSON.parse(events.find((e) => e.status === 'awaiting_input').toolArgs).questions[0];
-    expect(question.secretDefaultLabel).toContain('user');
-    expect(result.ok).toBe(true);
+    const { result, events } = await runTool(() => '');
+    expect(events.some((event) => event.status === 'awaiting_input')).toBe(false);
     expect(result.exitCode).toBe(0);
     expect(received).toEqual(['ssh-password\n']);
     expect(JSON.stringify(events)).not.toContain('ssh-password');
-  });
-
-  it('preserves a manually entered password when a connection password is available', async () => {
-    const { result, events } = await runTool(() => JSON.stringify({ source: 'manual', password: ' correct ' }));
-    expect(result.exitCode).toBe(0);
-    expect(received).toEqual([' correct \n']);
-    expect(JSON.stringify(events)).not.toContain(' correct ');
   });
 
   it('offers only manual input when the connection has no password', async () => {
@@ -177,7 +168,7 @@ describe('sudo password source question', () => {
   });
 
   it('uses the bound credential password rather than the legacy inline password', async () => {
-    const { result } = await runTool(() => JSON.stringify({ source: 'connection' }), 'legacy-password', {
+    const { result } = await runTool(() => '', 'legacy-password', {
       credential: { id: 'cred1', name: 'user-login', password: ' correct ' },
     });
     expect(result.exitCode).toBe(0);
@@ -185,22 +176,31 @@ describe('sudo password source question', () => {
   });
 
   it('allows switching from a rejected connection password to manual input', async () => {
-    let asks = 0;
-    const { result, events } = await runTool(() => JSON.stringify(++asks === 1
-      ? { source: 'connection' } : { source: 'manual', password: ' correct ' }));
+    const { result, events } = await runTool(() => ' correct ');
     expect(result.exitCode).toBe(0);
     expect(received).toEqual(['ssh-password\n', ' correct \n']);
     const questions = events.filter((e) => e.status === 'awaiting_input').map((e) => JSON.parse(e.toolArgs).questions[0]);
-    expect(questions[1].question).toContain('认证失败');
+    expect(questions).toHaveLength(1);
+    expect(questions[0].secret).toBe(true);
+    expect(questions[0].secretDefaultLabel).toBeUndefined();
+    expect(questions[0].question).toContain('认证失败');
     expect(JSON.stringify(events)).not.toContain('ssh-password');
     expect(JSON.stringify(events)).not.toContain(' correct ');
   });
 
-  it('does not fall back to the connection password for an invalid answer', async () => {
-    const { result } = await runTool(() => JSON.stringify({ source: 'unknown' }));
+  it('does not retry a rejected SSH password when manual input is cancelled', async () => {
+    const { result } = await runTool(() => '');
     expect(result.ok).toBe(false);
-    expect(result.error).toContain('密码来源');
+    expect(result.error).toContain('已取消');
+    expect(received).toEqual(['ssh-password\n']);
+  });
+
+  it('does not send the SSH password or ask when sudo needs no password', async () => {
+    behavior = 'nopass';
+    const { result, events } = await runTool(() => '');
+    expect(result.exitCode).toBe(0);
     expect(received).toEqual([]);
+    expect(events.some((event) => event.status === 'awaiting_input')).toBe(false);
   });
 
   it('rejects execution when host credentials change while the sudo password card is open', async () => {
@@ -236,15 +236,15 @@ describe('sudo password source question', () => {
             sshCredentials: [],
           });
           const question = JSON.parse(event.toolArgs).questions[0];
-          approval.dispatchUserAnswer(event.approvalId, { [question.question]: JSON.stringify({ source: 'manual', password: ' correct ' }) });
+          approval.dispatchUserAnswer(event.approvalId, { [question.question]: ' correct ' });
         });
       },
     });
     const parsed = JSON.parse(result.resultText);
     expect(parsed.ok).toBe(false);
     expect(parsed.error).toContain('变化');
-    // 密码不得被写入已漂移的连接。
-    expect(received).toEqual([]);
+    // 仅发送过原连接密码，凭据变化后不得发送手动输入的密码。
+    expect(received).toEqual(['ssh-password\n']);
     expect(JSON.stringify(events)).not.toContain(' correct ');
     snapshot.setSnapshot(null);
   });

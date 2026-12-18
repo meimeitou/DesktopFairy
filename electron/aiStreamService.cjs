@@ -14,6 +14,12 @@ function registerAiStreamHandlers(ipcMain, deps) {
   const { getWindows, getParentWindow } = deps;
   ipcMain.handle('terminal:context:reply', (event, payload) => acceptTerminalSnapshot(event.sender, payload));
 
+  function isTerminalTopic(topicId) {
+    if (String(topicId).startsWith('terminal:')) return true;
+    const topic = deps.hostConversationService?.getTopic(topicId);
+    return Boolean(topic?.host || topic?.origin === 'terminal');
+  }
+
   function assertHttpUrl(raw) {
     let u;
     try {
@@ -110,8 +116,7 @@ function registerAiStreamHandlers(ipcMain, deps) {
     const apiConfig = resolved.apiConfig;
     const selected = require('./hostSelection.cjs').validateSelectedHosts(payload?.selectedHosts, settingsSnapshot.getSnapshot()?.sshHosts || []);
     if (selected.hosts.length) {
-      const topic = deps.hostConversationService?.getTopic(topicId);
-      if (!String(topicId).startsWith('terminal:') && !topic?.host && topic?.origin !== 'terminal') {
+      if (!isTerminalTopic(topicId)) {
         selected.errors.selection = '此聊天入口不支持选择机器，请使用终端页。';
       }
     }
@@ -295,7 +300,8 @@ function registerAiStreamHandlers(ipcMain, deps) {
     if (typeof topicId !== 'string' || typeof requestId !== 'string' || !requestId) return false;
     const entry = manager.activeStreams.get(topicId);
     if (entry?.requestId !== requestId || entry.status !== 'streaming' ||
-        !entry.listeners.has(event.sender) || entry.controller.signal.aborted || entry.chatMode !== 'normal') return false;
+        !entry.listeners.has(event.sender) || entry.controller.signal.aborted) return false;
+    if (entry.chatMode !== 'normal' && !(entry.chatMode === 'smart' && isTerminalTopic(topicId))) return false;
 
     const { isPendingRequestApproval, approveRequestApprovals } = require('./agentToolApproval.cjs');
     if (!isPendingRequestApproval(requestId, approvalId)) return false;

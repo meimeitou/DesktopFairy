@@ -819,7 +819,7 @@ export default function TerminalAgentDrawer({
           <AgentInteractionPanel sessionId={`terminal:${activeTabId}`} messages={activeState.messages} active={isOpen && isActive}
             submittingApprovalId={submittingApprovalId}
             onApprove={handleApproveTool} onDeny={handleDenyTool}
-            onAllowForTask={chatMode === "normal" && !activeState.taskAuto ? handleAllowForTask : undefined} onAnswer={submitToolAnswer} />
+            onAllowForTask={(chatMode === "normal" || chatMode === "smart") && !activeState.taskAuto ? handleAllowForTask : undefined} onAnswer={submitToolAnswer} />
           {!activeState.selectedHosts?.length && (
             <div className="terminal-agent-context">
               <Button variant="ghost" size="sm" aria-expanded={contextPreview?.tabId === activeTabId} onClick={() => {
