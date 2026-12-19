@@ -3,6 +3,7 @@ import { Book, Globe, MessageSquare, Settings, SquareTerminal, X } from "lucide-
 import { lazy, Suspense, useEffect, useState } from "react";
 
 import ChatBrowserPane from "../components/chat/ChatBrowserPane";
+import UpdateBadge from "../components/UpdateBadge";
 import "./ChatApp.css";
 
 const ChatPage = lazy(() => import("./ChatPage"));
@@ -140,6 +141,8 @@ function ChatWindow() {
         </nav>
 
         <div className="chat-app-topbar-drag" aria-hidden />
+
+        <UpdateBadge />
 
         <Button
           variant="ghost"

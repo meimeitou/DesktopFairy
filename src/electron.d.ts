@@ -170,6 +170,9 @@ declare global {
       onBrowserPaneOpen?: (
         callback: (payload: { url: string; tabId?: string }) => void
       ) => () => void;
+      onUpdateStatus?: (
+        callback: (status: import("./shared/updateStatus").UpdateStatus) => void
+      ) => () => void;
     };
   }
 

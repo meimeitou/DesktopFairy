@@ -122,6 +122,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
       'knowledge:open_file',
       'knowledge:open_vault',
       'chat:topics:updateMeta',
+      'update:get_status',
+      'update:install',
     ];
 
     if (allowedChannels.includes(channel)) {
@@ -357,5 +359,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('browser:pane:open', listener);
     return () => ipcRenderer.removeListener('browser:pane:open', listener);
+  },
+  onUpdateStatus: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('update:status', listener);
+    return () => ipcRenderer.removeListener('update:status', listener);
   },
 });

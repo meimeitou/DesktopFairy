@@ -62,6 +62,7 @@ const {
 const { readSettings, writeSettings, migrateSettingsSecrets, redactSettings } = require('./settingsStorage.cjs');
 const { persistSettingsSync } = require('./settingsSync.cjs');
 const settingsSnapshot = require('./settingsSnapshot.cjs');
+const { registerUpdateHandlers } = require('./updateService.cjs');
 
 registerLive2DSchemes();
 
@@ -1011,6 +1012,9 @@ const setupIPC = () => {
 
   registerFileHandlers(ipcMain);
   registerKnowledgeHandlers(ipcMain);
+  registerUpdateHandlers(ipcMain, {
+    getParentWindow: () => (chatWindow && !chatWindow.isDestroyed() ? chatWindow : null),
+  });
   registerScreenshotHandlers(ipcMain, {
     getWindows: getScreenshotWindows,
     captureToChat: sendChatPrefill,

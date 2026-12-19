@@ -55,7 +55,9 @@ jobs:
             > ```
             > sudo xattr -dr com.apple.quarantine /Applications/DesktopFairy.app
             > ```
-          files: release/DesktopFairy-${{ steps.version.outputs.version }}-arm64.dmg
+          files: |
+            release/DesktopFairy-${{ steps.version.outputs.version }}-arm64.dmg
+            release/DesktopFairy-${{ steps.version.outputs.version }}-arm64.zip
           draft: false
           prerelease: false
 

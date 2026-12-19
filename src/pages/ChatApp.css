@@ -65,9 +65,31 @@ html.chat-window-shell body {
 }
 
 .chat-browser-toggle,
-.chat-window-close {
+.chat-window-close,
+.chat-update-btn {
   flex-shrink: 0;
   -webkit-app-region: no-drag;
+}
+
+.chat-update-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: var(--persimmon);
+}
+
+.chat-update-btn.error {
+  color: var(--rust);
+}
+
+.chat-update-spin {
+  animation: chat-update-spin 0.8s linear infinite;
+}
+
+@keyframes chat-update-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .chat-browser-toggle {

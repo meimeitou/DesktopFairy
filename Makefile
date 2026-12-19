@@ -43,8 +43,11 @@ build-adhoc: node_modules ## Build ad-hoc signed DMG (no Apple Developer account
 		ditto release/mac-arm64/DesktopFairy.app "$$stage/DesktopFairy.app"; \
 		ln -s /Applications "$$stage/Applications"; \
 		hdiutil create -volname DesktopFairy -srcfolder "$$stage" \
-		-ov -format UDZO release/DesktopFairy-$(VERSION)-arm64.dmg
+		-ov -format UDZO release/DesktopFairy-$(VERSION)-arm64.dmg; \
+		ditto -c -k --keepParent "$$stage/DesktopFairy.app" \
+		release/DesktopFairy-$(VERSION)-arm64.zip
 	@echo "DMG: release/DesktopFairy-$(VERSION)-arm64.dmg"
+	@echo "ZIP: release/DesktopFairy-$(VERSION)-arm64.zip"
 
 lint: node_modules ## Run ESLint
 	npm run lint
