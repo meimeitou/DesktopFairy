@@ -81,7 +81,7 @@ function createAgentTextStream(ctx) {
     );
 
     const selectedHostsPrompt = require('../hostSelection.cjs').buildSelectedHostsPrompt(hostRuntime?.selectedHosts);
-    const terminalContextTool = context === 'terminal' && ctx.terminalContextEnabled && !ctx.compact
+    const terminalContextTool = (context === 'terminal' || context === 'terminal-remote') && ctx.terminalContextEnabled && !ctx.compact
       ? createTerminalContextTool({
         sender, topicId, sessionId: terminalSessionId, assertValid: environment.assertValid,
         initialContext: ctx.queuedInitialInput ? undefined : ctx.terminalContext, runSignal: signal,

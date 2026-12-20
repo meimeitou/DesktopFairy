@@ -156,7 +156,7 @@ describe('chat:topics:fork', () => {
 
   it('host topic fork inherits host state and updates activeHostId', async () => {
     const h = makeHarness();
-    const src = await createTopic(h, { agentId: 'host-assistant', hostId: 'h1' });
+    const src = await createTopic(h, { agentId: 'personal-assistant', hostId: 'h1' });
     const r = await h.handlers['chat:topics:fork']({}, {
       sourceTopicId: src.id,
       uptoMessageId: 'a1',

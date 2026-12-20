@@ -171,6 +171,12 @@ function search(vaults, args, id) {
   }
   return { hits: hits.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path)).slice(0, limit), errors };
 }
+function listNotes(vault, args) {
+  assertRoot(vault);
+  const db = open(vault);
+  const limit = Math.max(1, Math.min(80, Math.floor(Number(args.limit) || 40)));
+  return db.prepare('SELECT path, title FROM files ORDER BY path LIMIT ?').all(limit);
+}
 function resolveLink(vault, args) {
   resolveFile(vault, args.sourcePath);
   let link = String(args.link || '').trim().replace(/^!?(?:\[\[)/, '').replace(/\]\]$/, '').split('|')[0];
@@ -226,6 +232,7 @@ parentPort.on('message', async ({ id, method, vaults = [], args = {} }) => {
     if (method === 'scan') result = await scan(vaults[0], args.rebuild, id);
     else if (method === 'search') result = search(vaults, args, id);
     else if (method === 'directories') result = await listDirectories(vaults[0], args);
+    else if (method === 'notes') result = listNotes(vaults[0], args);
     else if (method === 'read') result = readLines(vaults[0], args);
     else if (method === 'resolve') result = resolveLink(vaults[0], args);
     else if (method === 'drop') {

@@ -1,0 +1,23 @@
+.workspace-split-resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--split-left, 50%);
+  z-index: 8;
+  width: 8px;
+  margin-left: -4px;
+  cursor: col-resize;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+}
+
+.workspace-split-resize:hover,
+.workspace-split-resize:active {
+  background: color-mix(in srgb, var(--bone-400) 28%, transparent);
+}
+
+body.workspace-split-resizing,
+body.workspace-split-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}

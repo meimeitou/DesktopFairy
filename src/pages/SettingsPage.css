@@ -5,7 +5,7 @@
 .settings-standalone {
   width: 100%;
   height: 100vh;
-  background: var(--ink-900);
+  background: var(--content-bg);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -27,15 +27,86 @@
   overflow: hidden;
 }
 
-.settings-sidebar {
-  flex-shrink: 0;
-  width: 250px;
+.settings-back {
+  margin: 12px 12px 0;
+  justify-content: flex-start;
+  min-height: 32px;
+  padding: 4px 12px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--bone-300);
+}
+
+.settings-search {
+  display: block;
+  padding: 12px 12px 0;
+}
+
+.agent-settings-section,
+.knowledge-settings-section {
   display: flex;
   flex-direction: column;
-  background: var(--animal-bg-color);
-  overflow: hidden;
+  gap: 12px;
+}
+
+.agent-settings-list,
+.knowledge-settings-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.agent-settings-list-item,
+.knowledge-settings-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--bone-300);
+}
+
+.agent-settings-list-item.active,
+.knowledge-settings-item.active {
+  background: var(--ink-600);
+  color: var(--bone-100);
+}
+
+.knowledge-settings-item {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.knowledge-settings-item small {
+  color: var(--bone-500);
+  font-size: 11px;
+}
+
+.settings-search input {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--settings-border);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--content-bg) 55%, var(--menu-bg));
+  color: var(--bone-200);
+  font-size: 13px;
+}
+
+.settings-sidebar {
+  position: relative;
+  flex-shrink: 0;
+  width: 288px;
+  display: flex;
+  flex-direction: column;
+  background: var(--menu-bg);
+  overflow: visible;
   user-select: none;
-  border-right: 1px solid var(--hairline);
+  border-right: 1px solid var(--settings-border);
   border-radius: 12px 0 0 12px;
 }
 
@@ -50,21 +121,34 @@
 .settings-menu {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 0;
   padding: 10px;
   overflow-y: auto;
 }
 
-.settings-menu-group-label {
-  padding: 8px 10px 2px;
-  font-size: 12px;
-  font-weight: 400;
-  color: var(--bone-500);
-  letter-spacing: 0.01em;
-  user-select: none;
+.settings-menu-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
-.settings-menu-group-label:first-child {
-  padding-top: 4px;
+
+.settings-menu-group + .settings-menu-group {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+
+.settings-menu-group-label {
+  display: block;
+  margin: 0 2px 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bone-100) 8%, transparent);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--bone-200);
+  letter-spacing: 0.02em;
+  user-select: none;
 }
 
 .settings-menu-divider {
@@ -78,14 +162,17 @@
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
+  min-height: 32px;
   height: 32px;
+  padding: 4px 12px;
   text-align: left;
   color: var(--bone-400);
-  font-size: 14px;
-  font-weight: 400;
-  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+  border-radius: 6px;
   border: 1px solid transparent;
   /* library Button has 3D shadow; flat pill like the demo nav */
   box-shadow: none;
@@ -95,13 +182,13 @@
   background: color-mix(in srgb, var(--bone-400) 6%, transparent);
 }
 
-/* Active: Cherry settings nav — muted fill, medium weight, no marker. */
+/* Active settings nav: muted fill, medium weight. */
 .settings-menu-item.active,
 .settings-menu-item.active:hover:not(:disabled) {
   color: var(--bone-100);
-  background: var(--ink-600);
+  background: color-mix(in srgb, var(--bone-100) 8%, transparent);
   border-color: transparent;
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .settings-menu-icon {
@@ -135,13 +222,13 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--animal-bg-color);
+  background: var(--content-bg);
   border-radius: 0 12px 12px 0;
 }
 
 .settings-page-header {
   flex-shrink: 0;
-  padding: 22px 28px 0;
+  padding: 0;
   background: transparent;
 }
 
@@ -154,25 +241,27 @@
 
 .settings-page-title {
   margin: 0;
-  font-size: 20px;
+  min-width: 0;
+  font-size: 24px;
   font-weight: 600;
   letter-spacing: -0.02em;
-  line-height: 1.2;
+  line-height: 1.25;
   color: var(--bone-100);
+  overflow-wrap: anywhere;
 }
 /* removed: legacy .toggle */
 
 .settings-page-desc {
   margin: 0;
-  max-width: 52ch;
-  font-size: 13px;
-  line-height: 1.55;
-  color: var(--bone-500);
+  max-width: 62ch;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--settings-muted);
 }
 
 .settings-persist-error {
   flex-shrink: 0;
-  margin: 0 28px;
+  margin: 0;
   padding: 8px 14px;
   font-size: 12px;
   line-height: 1.5;
@@ -184,28 +273,42 @@
 .settings-content-body {
   flex: 1;
   overflow-y: auto;
-  padding: 18px 28px 32px;
+  padding: 24px 32px 96px;
 }
 
-.settings-content-body:has(.provider-settings) {
+.settings-content-body:has(.provider-settings),
+.settings-content-body:has(.vault-page) {
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  padding-bottom: 18px;
+  padding-bottom: 24px;
 }
 
 .settings-content-inner {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  max-width: 720px;
+  gap: 24px;
+  width: 100%;
+  max-width: 784px;
+  margin-inline: auto;
 }
 
-.settings-content-inner:has(.provider-settings) {
-  max-width: none;
+.settings-content-inner.is-wide {
+  max-width: 72rem;
+}
+
+.settings-content-inner:has(.provider-settings),
+.settings-content-inner:has(.vault-page) {
   flex: 1;
   min-height: 0;
-  gap: 0;
+  height: 100%;
+  gap: 16px;
+}
+
+.settings-content-inner:has(.provider-settings) .provider-settings,
+.settings-content-inner:has(.vault-page) .vault-page {
+  flex: 1;
+  min-height: 0;
 }
 
 .settings-frame {
@@ -221,11 +324,11 @@
 
 
 .settings-section {
-  padding: 20px 22px;
-  border: 1px solid var(--hairline);
+  padding: 4px 20px;
+  border: 1px solid var(--settings-border);
   border-radius: 12px;
-  background: color-mix(in srgb, var(--bone-400) 7%, transparent);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--bone-400) 3%, transparent);
+  background: var(--settings-card);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.18);
 }
 
 .settings-section.provider-settings,
@@ -239,13 +342,14 @@
 
 .settings-section h3,
 .settings-section h4 {
-  margin: 0 0 16px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--hairline);
-  font-size: 14px;
+  margin: 12px 0 4px;
+  padding: 0;
+  border-bottom: none;
+  font-size: 15px;
   font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--bone-200);
+  line-height: 1.4;
+  letter-spacing: 0;
+  color: var(--bone-100);
   text-transform: none;
 }
 
@@ -264,10 +368,10 @@
 }
 
 .settings-section-lead {
-  margin: -4px 0 18px;
-  font-size: 13px;
-  line-height: 1.55;
-  color: var(--bone-500);
+  margin: 8px 0 4px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--settings-muted);
 }
 
 .settings-content-inner > .settings-section-lead {
@@ -287,7 +391,7 @@
 }
 
 .field-hint-ok {
-  color: var(--animal-success-color-active);
+  color: var(--success-bright);
 }
 
 .field-hint-error {
@@ -310,9 +414,112 @@
   margin-bottom: 7px;
 }
 
-/* 裸 input 方形规则已删：45 个 .field 内已全部使用库 Input（胶囊），
-   全局皮肤见 index.css body [class^=animal-wrapper]。
-   number 输入去旋转按钮的规则仍适用于库 Input 内层。 */
+/* Orca settings rows: label on the left, control on the right. */
+.settings-content .settings-section:not(.provider-settings) .field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin: 0;
+  padding: 12px 0;
+  border-top: 1px solid var(--settings-border);
+}
+
+.settings-content .settings-section:not(.provider-settings) .field:first-child,
+.settings-content .settings-section:not(.provider-settings) > .settings-section-lead + .field,
+.settings-content .settings-section:not(.provider-settings) > .field-hint:first-child + .field,
+.settings-content .settings-section:not(.provider-settings) > h3 + .field,
+.settings-content .settings-section:not(.provider-settings) > h4 + .field {
+  border-top: none;
+}
+
+.settings-content .settings-section:not(.provider-settings) .field > label,
+.settings-content .settings-section:not(.provider-settings) .field > .field-head {
+  flex: 1 1 12rem;
+  min-width: 0;
+  margin: 0;
+}
+
+.settings-content .settings-section:not(.provider-settings) .field > label,
+.settings-content .settings-section:not(.provider-settings) .field > .field-head > label,
+.settings-content .settings-section:not(.provider-settings) .field > .field-head > span {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--bone-100);
+}
+
+.settings-content .settings-section:not(.provider-settings) .field > [data-slot="input"],
+.settings-content .settings-section:not(.provider-settings) .field > .df-select,
+.settings-content .settings-section:not(.provider-settings) .field > .field-with-action,
+.settings-content .settings-section:not(.provider-settings) .field > .field-number-row {
+  flex: 0 1 22rem;
+  width: 22rem;
+  max-width: 100%;
+  margin-left: auto;
+}
+
+.settings-content .settings-section:not(.provider-settings) .field > .field-with-action {
+  flex-basis: 26rem;
+  width: 26rem;
+}
+
+.settings-content .settings-section:not(.provider-settings) .field > [data-slot="input"][type="number"] {
+  flex-basis: 8rem;
+  width: 8rem;
+}
+
+.settings-content .settings-section:not(.provider-settings) .field > .field-hint,
+.settings-content .settings-section:not(.provider-settings) .field > .field-hint--after,
+.settings-content .settings-section:not(.provider-settings) .field > .selection-accessibility-hint {
+  flex: 1 0 100%;
+  margin: 0;
+}
+
+.settings-content .settings-section:not(.provider-settings) .field:has(
+  [role="radiogroup"],
+  textarea,
+  ul,
+  .model-picker,
+  .live2d-model-toolbar,
+  .live2d-path-row,
+  .live2d-preview,
+  .live2d-action-row,
+  .selection-actions-header,
+  .size-presets,
+  .size-inputs
+) {
+  align-items: stretch;
+}
+
+.settings-content .settings-section:not(.provider-settings) .field:has(
+  [role="radiogroup"],
+  textarea,
+  ul,
+  .model-picker,
+  .live2d-model-toolbar,
+  .live2d-path-row,
+  .live2d-preview,
+  .live2d-action-row,
+  .selection-actions-header,
+  .size-presets,
+  .size-inputs
+) > * {
+  flex: 1 0 100%;
+  width: 100%;
+  max-width: none;
+  margin-left: 0;
+}
+
+.settings-content .terminal-settings-tab .settings-section {
+  padding: 4px 20px 8px;
+  border: 1px solid var(--settings-border);
+  border-radius: 12px;
+  background: var(--settings-card);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.18);
+}
+
+/* number 输入去旋转按钮的规则仍适用于库 Input 内层。 */
 .field input[type="number"]::-webkit-outer-spin-button,
 .field input[type="number"]::-webkit-inner-spin-button {
   -webkit-appearance: none;
@@ -355,7 +562,6 @@
   align-items: stretch;
 }
 
-.field-with-action > [class^="animal-wrapper"],
 .field-with-action > input {
   flex: 1;
   min-width: 0;
@@ -368,13 +574,13 @@
 }
 
 .settings-check-btn.success {
-  color: var(--animal-success-color);
-  border-color: var(--animal-success-color);
+  color: var(--success);
+  border-color: var(--success);
 }
 
 .settings-check-btn.failed {
-  color: var(--animal-error-color);
-  border-color: var(--animal-error-color);
+  color: var(--rust);
+  border-color: var(--rust);
 }
 
 .field-icon-btn {
@@ -456,11 +662,11 @@
   display: flex;
   align-items: baseline;
   gap: 10px;
-  margin-bottom: 20px;
-  padding: 20px 22px;
-  border: 1px solid var(--hairline);
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--bone-400) 7%, transparent);
+  margin-bottom: 16px;
+  padding: 16px 20px;
+  border: 1px solid var(--settings-border);
+  border-radius: 12px;
+  background: var(--settings-card);
 }
 
 .about-version-name {
@@ -484,13 +690,13 @@
 .about-roadmap {
   list-style: none;
   margin: 0;
-  padding: 6px 8px;
+  padding: 4px 8px;
   display: flex;
   flex-direction: column;
   gap: 0;
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--settings-border);
   border-radius: 12px;
-  background: color-mix(in srgb, var(--bone-400) 7%, transparent);
+  background: var(--settings-card);
   overflow: hidden;
 }
 
@@ -562,7 +768,7 @@
       0 0 / 28px 28px,
     radial-gradient(circle, color-mix(in srgb, var(--persimmon) 12%, transparent) 1px, transparent 1px)
       7px 7px / 14px 14px,
-    var(--animal-primary-color-bg);
+    var(--persimmon-soft);
   border-color: color-mix(in srgb, var(--persimmon) 55%, transparent);
   border-bottom-color: color-mix(in srgb, var(--persimmon) 70%, transparent);
   color: var(--bone-100);
@@ -574,11 +780,7 @@
 }
 
 .live2d-settings.settings-section {
-  padding: 0;
-  border: none;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
+  padding: 12px 20px 16px;
 }
 
 
@@ -646,9 +848,9 @@
 
 .live2d-check .field-head > label,
 .live2d-check .field-head > span {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--bone-200);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--bone-100);
 }
 
 .live2d-check .df-radio {
@@ -670,7 +872,7 @@
   gap: 8px;
 }
 
-.live2d-bubble-test [class^="animal-wrapper"] {
+.live2d-bubble-test input {
   flex: 1;
   min-width: 0;
 }
@@ -755,7 +957,7 @@
 
 .model-picker-btn.active .model-picker-source {
   background: color-mix(in srgb, var(--persimmon) 35%, transparent);
-  color: var(--animal-primary-color-active);
+  color: var(--persimmon-bright);
 }
 
 .error-text {
@@ -764,24 +966,24 @@
 
 
 .selection-settings.settings-section {
-  padding: 0;
-  border: none;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
+  padding: 4px 20px 12px;
 }
 
 .selection-toggle-row {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 10px 0;
-  margin: 4px 0 16px;
-  border-top: 1px solid var(--hairline);
-  border-bottom: 1px solid var(--hairline);
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--bone-300);
+  padding: 12px 0;
+  margin: 0;
+  border-top: 1px solid var(--settings-border);
+  border-bottom: none;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--bone-100);
+}
+
+.selection-toggle-row > :last-child {
+  margin-left: auto;
 }
 /* removed: legacy .toggle */
 
@@ -845,8 +1047,8 @@
 .field-hint {
   margin: 0 0 10px;
   font-size: 12px;
-  line-height: 1.55;
-  color: var(--bone-600);
+  line-height: 1.45;
+  color: var(--settings-muted);
 }
 
 .field-hint.warn {
@@ -1170,8 +1372,8 @@
   border-radius: 999px;
   font-size: 10px;
   font-weight: 500;
-  background: var(--animal-success-color-bg);
-  color: var(--animal-success-color-active);
+  background: var(--success-soft);
+  color: var(--success-bright);
 }
 
 
@@ -1295,7 +1497,7 @@
 }
 
 .agent-mcp-test-result.ok {
-  color: var(--animal-success-color-active);
+  color: var(--success-bright);
 }
 
 .agent-mcp-test-result.err {
@@ -1319,11 +1521,8 @@
   margin-bottom: 12px;
 }
 
-.agent-tool-search [class^="animal-wrapper"] {
+.agent-tool-search input {
   width: 100%;
-}
-
-.agent-tool-search [class^="animal-wrapper"] input {
   font-size: 12px;
 }
 
@@ -1680,7 +1879,7 @@
 }
 
 .tools-mcp-log-level.info {
-  color: var(--animal-success-color-active);
+  color: var(--success-bright);
 }
 
 .tools-mcp-log-source {
@@ -1695,10 +1894,12 @@
   color: var(--bone-500);
 }
 
-/* ---- MCP 编辑弹窗（cherry-studio 风格分组表单） ---- */
+/* ---- MCP 编辑弹窗分组表单 ---- */
 
-.mcp-edit-modal [class*="animal-body"] {
-  align-items: stretch;
+.mcp-edit-modal .ssh-form-group,
+.mcp-edit-modal .agent-mcp-preview,
+.mcp-edit-modal .agent-mcp-form-actions {
+  width: 100%;
 }
 
 .mcp-form-label-row {
@@ -1785,4 +1986,42 @@
   font-size: 12px;
   white-space: pre-wrap;
   word-break: break-all;
+}
+
+@media (max-width: 860px) {
+  .settings-layout {
+    flex-direction: column;
+  }
+
+  .settings-sidebar {
+    width: 100% !important;
+    max-height: none;
+    border-right: none;
+    border-bottom: 1px solid var(--hairline);
+    border-radius: 12px 12px 0 0;
+  }
+
+  .settings-sidebar-resize {
+    display: none;
+  }
+
+  .settings-menu {
+    flex-direction: row;
+    flex-wrap: wrap;
+    max-height: 148px;
+  }
+
+  .settings-menu-item {
+    width: auto;
+    padding-inline: 10px;
+  }
+
+  .settings-menu-group,
+  .settings-menu-group-label {
+    width: 100%;
+  }
+
+  .settings-content-body {
+    padding: 20px 16px 64px;
+  }
 }

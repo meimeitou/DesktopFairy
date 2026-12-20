@@ -13,4 +13,3 @@
 .vault-directory-message { display: flex; gap: 8px; align-items: center; padding: 8px; font-size: 12px; overflow-wrap: anywhere; }
 .vault-directory-footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--hairline); font-size: 12px; color: var(--bone-500); }
 .vault-directory-select :is(button, input):focus-visible { outline: 2px solid var(--persimmon); outline-offset: 2px; }
-.vault-directory-select [class^="animal-wrapper"] input:focus-visible { outline: none; }

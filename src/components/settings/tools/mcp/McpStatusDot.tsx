@@ -1,7 +1,7 @@
 import type { McpRuntimeState } from "../../../../shared/mcpServer";
 
 const MCP_STATUS_COLOR: Record<McpRuntimeState, string> = {
-  connected: "var(--animal-success-color)",
+  connected: "var(--success)",
   connecting: "var(--amber)",
   error: "var(--rust)",
   disabled: "var(--bone-600)",

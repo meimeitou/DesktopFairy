@@ -1,0 +1,23 @@
+.live2d-preview {
+  position: relative;
+  height: 220px;
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--ink-800) 80%, transparent);
+}
+
+.live2d-preview.is-empty,
+.live2d-preview-fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: var(--bone-500);
+  font-size: 13px;
+}
+
+.live2d-preview canvas {
+  width: 100%;
+  height: 100%;
+}

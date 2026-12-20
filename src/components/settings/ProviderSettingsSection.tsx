@@ -169,8 +169,8 @@ export default function ProviderSettingsSection({ settings, onChange }: Props) {
 
   const query = search.trim().toLowerCase();
   const rows = settings.providers.filter((provider) =>
-    [provider.name, provider.type, provider.apiHost].some((value) => value.toLowerCase().includes(query)));
-  const endpointPreview = selected?.apiHost.trim() ? getEndpointPreview(selected.apiHost, selected.type) : "";
+    [provider.name, provider.type, provider.apiHost].some((value) => (value || "").toLowerCase().includes(query)));
+  const endpointPreview = selected?.apiHost?.trim() ? getEndpointPreview(selected.apiHost, selected.type) : "";
   const decisionEndpoint = selected ? decisionModelEndpoint(selected) : "";
 
   return (

@@ -4,14 +4,9 @@ import {
   getEnabledAgentBuiltinTools,
   normalizeAgentConfig,
   createPersonalAssistantDefaults,
-  createTerminalAssistantDefaults,
-  createHostAssistantDefaults,
   findAgentById,
   PERSONAL_ASSISTANT_ID,
-  TERMINAL_ASSISTANT_ID,
-  HOST_ASSISTANT_ID,
   PERSONAL_DEFAULT_DISABLED_TOOL_IDS,
-  HOST_DEFAULT_DISABLED_TOOL_IDS,
   isAgentBackend,
   getAgentBackendLabel,
   type AgentConfig,
@@ -24,22 +19,14 @@ function makeAgent(overrides: Partial<AgentConfig> = {}): AgentConfig {
 
 describe('agent', () => {
   describe('builtin defaults', () => {
-    it('personal assistant has chatMode "normal" and Terminal disabled', () => {
+    it('personal assistant has chatMode "normal" and unified tool preferences', () => {
       const agent = createPersonalAssistantDefaults()
       expect(agent.id).toBe(PERSONAL_ASSISTANT_ID)
       expect(agent.builtinRole).toBe('personal-assistant')
       expect(agent.chatMode).toBe(DEFAULT_CHAT_MODE)
       expect(agent.disabledToolIds).toEqual(PERSONAL_DEFAULT_DISABLED_TOOL_IDS)
-      expect(agent.maxTurns).toBe(30)
-    })
-
-    it('terminal assistant disables file/bash tools and keeps Terminal', () => {
-      const agent = createTerminalAssistantDefaults()
-      expect(agent.id).toBe(TERMINAL_ASSISTANT_ID)
-      expect(agent.builtinRole).toBe('terminal-assistant')
-      expect(agent.disabledToolIds).toEqual([])
       expect(agent.toolOverrides).toEqual({})
-      expect(agent.disabledToolIds).not.toContain('Terminal')
+      expect(agent.maxTurns).toBe(30)
     })
   })
 
@@ -91,11 +78,12 @@ describe('agent', () => {
       expect(ids).not.toContain('WebSearch')
     })
 
-    it('should include bash in full-auto mode', () => {
+    it('enables bash by default in ordinary chat, including full-auto', () => {
       const agent = makeAgent({ chatMode: 'full-auto' })
-      const tools = getEnabledAgentBuiltinTools(agent)
-      const ids = tools.map((t) => t.id)
-      expect(ids).toContain('bash')
+      expect(getEnabledAgentBuiltinTools(agent).map((t) => t.id)).toContain('bash')
+      expect(
+        getEnabledAgentBuiltinTools(makeAgent({ chatMode: 'full-auto', toolOverrides: { bash: false } })).map((t) => t.id),
+      ).not.toContain('bash')
     })
 
     it('should exclude AskUserQuestion in full-auto mode', () => {
@@ -130,22 +118,27 @@ describe('agent', () => {
       expect(ids).not.toContain('Terminal')
     })
 
-    it('terminal assistant in terminal context: Terminal on, file/bash off', () => {
-      const agent = createTerminalAssistantDefaults()
+    it('personal assistant in local terminal context: Terminal on, file tools on, bash off', () => {
+      const agent = createPersonalAssistantDefaults()
       const tools = getEnabledAgentBuiltinTools(agent, 'terminal')
       const ids = tools.map((t) => t.id)
       expect(ids).toContain('Terminal')
+      expect(ids).toContain('read')
+      expect(ids).toContain('write')
       expect(ids).not.toContain('bash')
-      expect(ids).not.toContain('read')
-      expect(ids).not.toContain('write')
-      expect(ids).not.toContain('edit')
-      expect(ids).not.toContain('find')
-      expect(ids).not.toContain('ls')
-      expect(ids).not.toContain('grep')
     })
 
-    it('terminal context force-disables bash even when enabled in disabledToolIds', () => {
-      const agent = createTerminalAssistantDefaults({ disabledToolIds: [] })
+    it('personal assistant in bound terminal context: Terminal on, file tools on, bash off', () => {
+      const agent = createPersonalAssistantDefaults()
+      const ids = getEnabledAgentBuiltinTools(agent, 'terminal-remote').map((t) => t.id)
+      expect(ids).toContain('Terminal')
+      expect(ids).toContain('read')
+      expect(ids).toContain('write')
+      expect(ids).not.toContain('bash')
+    })
+
+    it('terminal context force-disables bash even when enabled in preferences', () => {
+      const agent = createPersonalAssistantDefaults({ toolOverrides: { bash: true } })
       const ids = getEnabledAgentBuiltinTools(agent, 'terminal').map((t) => t.id)
       expect(ids).not.toContain('bash')
     })
@@ -153,7 +146,7 @@ describe('agent', () => {
     it('should allow disabling Terminal explicitly in terminal context', () => {
       const agent = makeAgent({
         chatMode: 'normal',
-        disabledToolIds: ['Terminal'],
+        toolOverrides: { Terminal: false },
       })
       const tools = getEnabledAgentBuiltinTools(agent, 'terminal')
       const ids = tools.map((t) => t.id)
@@ -230,7 +223,7 @@ describe('agent', () => {
         disabledToolIds: ['Task', 'MultiEdit', 'Terminal'],
       })
       // MultiEdit is legacy-mapped to edit (kept); Task is unknown (stripped)
-      expect(result.disabledToolIds).toEqual(['edit', 'Terminal'])
+      expect(result.disabledToolIds).toEqual(['edit'])
     })
 
     it('should keep AskUserQuestion enabled even if present in disabledToolIds', () => {
@@ -238,7 +231,7 @@ describe('agent', () => {
         disabledToolIds: ['AskUserQuestion', 'Terminal'],
         chatMode: 'normal',
       })
-      expect(result.disabledToolIds).toEqual(['Terminal'])
+      expect(result.disabledToolIds).toEqual([])
       const ids = getEnabledAgentBuiltinTools(result).map((t) => t.id)
       expect(ids).toContain('AskUserQuestion')
     })
@@ -269,9 +262,9 @@ describe('agent', () => {
 
   describe('findAgentById', () => {
     it('finds by id and returns undefined for missing/empty', () => {
-      const agents = [createPersonalAssistantDefaults(), createTerminalAssistantDefaults()]
-      expect(findAgentById(agents, TERMINAL_ASSISTANT_ID)?.builtinRole).toBe(
-        'terminal-assistant',
+      const agents = [createPersonalAssistantDefaults(), createPersonalAssistantDefaults({ id: 'custom', builtinRole: undefined })]
+      expect(findAgentById(agents, PERSONAL_ASSISTANT_ID)?.builtinRole).toBe(
+        'personal-assistant',
       )
       expect(findAgentById(agents, 'nope')).toBeUndefined()
       expect(findAgentById(agents, undefined)).toBeUndefined()
@@ -299,70 +292,43 @@ describe('agent', () => {
   })
 })
 
-describe('createHostAssistantDefaults', () => {
-  it('fills host assistant fields', () => {
-    const agent = createHostAssistantDefaults()
-    expect(agent.id).toBe(HOST_ASSISTANT_ID)
-    expect(agent.builtinRole).toBe('host-assistant')
-    expect(agent.name).toBe('主机助手')
-    expect(agent.avatar).toBe('🐧')
-    expect(agent.mcpServerIds).toEqual([])
-    expect(agent.enabledSkillIds).toEqual([])
-    expect(agent.knowledgeBaseIds).toEqual([])
-    expect(agent.maxTurns).toBe(30)
-    expect(agent.chatMode).toBe(DEFAULT_CHAT_MODE)
-    expect(agent.soul).toContain('ssh')
-    expect(agent.disabledToolIds).toEqual(HOST_DEFAULT_DISABLED_TOOL_IDS)
-  })
-
-  it('migration strips legacy McpManager from persisted host assistant disabledToolIds', () => {
-    const agent = normalizeAgentConfig({
-      ...createHostAssistantDefaults(),
-      disabledToolIds: ['Terminal', 'bash', 'read', 'write', 'edit', 'glob', 'grep', 'McpManager'],
-    })
-    expect(agent.disabledToolIds).not.toContain('McpManager')
-    expect(agent.disabledToolIds).toContain('bash')
-    // 其他智能体不受迁移影响
+describe('normalizeAgentConfig scene-gated tools', () => {
+  it('strips Terminal from persisted disabled lists because environment policy owns it', () => {
     const personal = normalizeAgentConfig({
       ...createPersonalAssistantDefaults(),
       disabledToolIds: ['Terminal', 'McpManager'],
     })
-    expect(personal.disabledToolIds).toContain('McpManager')
+    expect(personal.disabledToolIds).toEqual(['McpManager'])
+    expect(personal.disabledToolIds).not.toContain('Terminal')
   })
 })
 
 describe('getEnabledAgentBuiltinTools host context', () => {
-  it('exposes ssh_* tools in host context; McpManager and local machine tools stay blocked', () => {
-    const agent = createHostAssistantDefaults({ disabledToolIds: [] })
+  it('exposes ssh_* and McpManager in host context; local machine tools stay blocked', () => {
+    const agent = createPersonalAssistantDefaults({ disabledToolIds: [] })
     const ids = getEnabledAgentBuiltinTools(agent, 'host').map((t) => t.id)
-    for (const id of ['ssh_read', 'ssh_glob', 'ssh_grep', 'ssh_write', 'ssh_edit', 'ssh_cwd', 'ssh_exec', 'ssh_hosts']) {
+    for (const id of ['ssh_read', 'ssh_glob', 'ssh_grep', 'ssh_write', 'ssh_edit', 'ssh_cwd', 'ssh_exec', 'ssh_hosts', 'McpManager']) {
       expect(ids).toContain(id)
     }
-    // host: no MCP, ever — McpManager 与本机工具一律 blocked（含 override 强开）。
-    for (const id of ['bash', 'read', 'write', 'edit', 'find', 'ls', 'grep', 'Terminal', 'McpManager']) {
+    for (const id of ['bash', 'read', 'write', 'edit', 'find', 'ls', 'grep', 'Terminal']) {
       expect(ids).not.toContain(id)
     }
-    const forced = getEnabledAgentBuiltinTools(
-      { ...agent, toolOverrides: { McpManager: true } },
-      'host',
-    ).map((t) => t.id)
-    expect(forced).not.toContain('McpManager')
   })
 
-  it('local chat opts in to SSH tools while the terminal exposes them by default', () => {
-    const local = getEnabledAgentBuiltinTools(createPersonalAssistantDefaults({ toolOverrides: {} }), 'local').map((t) => t.id)
-    const localWithSsh = getEnabledAgentBuiltinTools(createPersonalAssistantDefaults({ toolOverrides: { ssh_read: true } }), 'local').map((t) => t.id)
-    const term = getEnabledAgentBuiltinTools(createTerminalAssistantDefaults({ disabledToolIds: [] }), 'terminal').map((t) => t.id)
+  it('local chat and terminal expose SSH tools by default', () => {
+    const local = getEnabledAgentBuiltinTools(createPersonalAssistantDefaults(), 'local').map((t) => t.id)
+    const term = getEnabledAgentBuiltinTools(createPersonalAssistantDefaults(), 'terminal').map((t) => t.id)
     for (const id of ['ssh_read', 'ssh_glob', 'ssh_grep', 'ssh_write', 'ssh_edit', 'ssh_cwd', 'ssh_exec', 'ssh_hosts']) {
-      expect(local).not.toContain(id)
+      expect(local).toContain(id)
       expect(term).toContain(id)
     }
-    expect(localWithSsh).toContain('ssh_read')
+    expect(local).toContain('bash')
     expect(term).toContain('Terminal')
+    expect(term).toContain('read')
   })
 
   it('plan mode blocks ssh_write/ssh_edit/ssh_cwd but keeps ssh_read', () => {
-    const agent = createHostAssistantDefaults({ chatMode: 'plan', disabledToolIds: [] })
+    const agent = createPersonalAssistantDefaults({ chatMode: 'plan', disabledToolIds: [] })
     const ids = getEnabledAgentBuiltinTools(agent, 'host').map((t) => t.id)
     expect(ids).not.toContain('ssh_write')
     expect(ids).not.toContain('ssh_edit')

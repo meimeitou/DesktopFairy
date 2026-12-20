@@ -9,7 +9,7 @@
   width: 26px;
   height: 26px;
   padding: 0;
-  color: var(--animal-text-color-secondary);
+  color: var(--bone-400);
 }
 
 .context-usage-btn > span {
@@ -25,7 +25,7 @@
 }
 
 .context-usage-btn.open {
-  color: var(--animal-primary-color);
+  color: var(--persimmon);
 }
 
 .context-usage-track {

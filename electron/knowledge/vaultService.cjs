@@ -163,6 +163,7 @@ async function query(method, args = {}, signal) {
 function registerKnowledgeHandlers(ipcMain) {
   ipcMain.handle('knowledge:list_bases', () => listBases());
   ipcMain.handle('knowledge:list_directories', (_event, args) => query('directories', args));
+  ipcMain.handle('knowledge:list_notes', (_event, args) => query('notes', args));
   ipcMain.handle('knowledge:select_vaults', async () => {
     const result = await dialog.showOpenDialog({ title: '选择 Obsidian vault 或 Markdown 目录', properties: ['openDirectory', 'multiSelections'] });
     if (result.canceled) return [];

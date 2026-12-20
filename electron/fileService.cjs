@@ -1,7 +1,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { dialog } = require('electron');
+const { dialog, shell } = require('electron');
 
 const TEXT_EXTENSIONS = new Set([
   '.txt', '.md', '.markdown', '.json', '.js', '.ts', '.tsx', '.jsx',
@@ -189,11 +189,22 @@ async function saveTempFile(_event, payload) {
   return meta;
 }
 
+async function openFilePath(_event, filePath) {
+  const target = String(filePath || '');
+  if (!target || !path.isAbsolute(target) || !fs.existsSync(target)) {
+    throw new Error('文件不存在');
+  }
+  const error = await shell.openPath(target);
+  if (error) throw new Error(error);
+  return { ok: true };
+}
+
 function registerFileHandlers(ipcMain) {
   ipcMain.handle('file:select', selectFiles);
   ipcMain.handle('file:read', readFileContent);
   ipcMain.handle('file:stat_path', statFilePath);
   ipcMain.handle('file:save_temp', saveTempFile);
+  ipcMain.handle('file:open_path', openFilePath);
 }
 
 module.exports = { registerFileHandlers, IMAGE_EXTENSIONS, TEXT_EXTENSIONS };

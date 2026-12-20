@@ -8,10 +8,7 @@ import {
 import {
   AGENT_BACKEND_KEY,
   createPersonalAssistantDefaults,
-  createTerminalAssistantDefaults,
   upgradeDefaultPersonalSoul,
-  upgradeDefaultTerminalSoul,
-  TERMINAL_DEFAULT_DISABLED_TOOL_IDS,
   findAgentById,
   isAgentBackend,
   normalizeAgentConfig,
@@ -95,11 +92,9 @@ export interface AppSettings {
   customModels: CustomLive2DModel[];
   /** IDs of system providers the user has deliberately deleted */
   deletedSystemProviderIds: string[];
-  /** All agents; first two builtin slots are protected by id. */
+  /** All agents; the builtin personal assistant is protected by id. */
   agents: AgentConfig[];
-  /** The agent bound to the terminal page (builtin terminal assistant). */
-  terminalAgentId: string;
-  /** Currently selected agent on the chat page. */
+  /** Currently selected agent on the chat page; also used by terminal/host conversations. */
   activeChatAgentId: string;
   /** WebSearch tool provider configuration */
   webSearch: WebSearchConfig;
@@ -142,9 +137,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   deletedSystemProviderIds: [],
   agents: [
     createPersonalAssistantDefaults(),
-    createTerminalAssistantDefaults(),
   ],
-  terminalAgentId: TERMINAL_ASSISTANT_ID,
   activeChatAgentId: PERSONAL_ASSISTANT_ID,
   webSearch: { ...DEFAULT_WEB_SEARCH_CONFIG },
   terminal: { ...DEFAULT_TERMINAL_SETTINGS },
@@ -242,7 +235,6 @@ function migrateLegacyAgentSettings(
   settings: Omit<AppSettings, "agents"> & Partial<Pick<AppSettings, "agents">>,
 ): {
   agents: AgentConfig[];
-  terminalAgentId: string;
   activeChatAgentId: string;
 } {
   const legacy = settings as AppSettings & {
@@ -271,11 +263,6 @@ function migrateLegacyAgentSettings(
   const oldUser = typeof oldAgent?.user === "string" ? oldAgent.user : "";
   const oldDisabled = Array.isArray(oldAgent?.disabledToolIds)
     ? oldAgent.disabledToolIds.filter(
-        (id): id is string => typeof id === "string",
-      )
-    : undefined;
-  const oldTerminalDisabled = Array.isArray(oldAgent?.terminalDisabledToolIds)
-    ? oldAgent.terminalDisabledToolIds.filter(
         (id): id is string => typeof id === "string",
       )
     : undefined;
@@ -322,16 +309,8 @@ function migrateLegacyAgentSettings(
     chatMode: normalizeChatMode(oldAgentChatMode ?? oldChatMode),
     reasoningEffort: oldReasoningEffort as AgentConfig["reasoningEffort"],
   });
-  const terminal = createTerminalAssistantDefaults({
-    user: oldUser,
-    providerId: oldProviderId,
-    modelName: oldModelName,
-    disabledToolIds: oldTerminalDisabled,
-  });
-
   return {
-    agents: [personal, terminal],
-    terminalAgentId: TERMINAL_ASSISTANT_ID,
+    agents: [personal],
     activeChatAgentId: PERSONAL_ASSISTANT_ID,
   };
 }
@@ -356,57 +335,49 @@ export function finalizeSettings(
   for (const raw of sourceAgents) {
     // Pass the raw agent as fallback so pre-normalized fields (e.g. migrated
     // soul) survive instead of being replaced by builtin defaults.
-    if (raw && (raw.id === HOST_ASSISTANT_ID || raw.builtinRole === "host-assistant")) continue;
+    if (
+      raw &&
+      (raw.id === HOST_ASSISTANT_ID ||
+        raw.id === TERMINAL_ASSISTANT_ID ||
+        raw.builtinRole === "host-assistant" ||
+        raw.builtinRole === "terminal-assistant")
+    ) {
+      continue;
+    }
     let agent = normalizeAgentConfig(raw, raw);
-    if ((agent.id === settings.terminalAgentId || agent.id === TERMINAL_ASSISTANT_ID) && !agent.toolOverrides) {
+    if (agent.id === PERSONAL_ASSISTANT_ID) {
       agent = {
         ...agent,
-        disabledToolIds: [],
-        toolOverrides: Object.fromEntries(agent.disabledToolIds
-          .filter((id) => !TERMINAL_DEFAULT_DISABLED_TOOL_IDS.includes(id))
-          .map((id) => [id, false])),
+        soul: upgradeDefaultPersonalSoul(agent.soul),
+        toolOverrides: agent.toolOverrides ?? {},
       };
-    }
-    if (agent.id === settings.terminalAgentId || agent.id === TERMINAL_ASSISTANT_ID) {
-      agent = { ...agent, soul: upgradeDefaultTerminalSoul(agent.soul) };
-    }
-    if (agent.id === PERSONAL_ASSISTANT_ID) {
-      agent = { ...agent, soul: upgradeDefaultPersonalSoul(agent.soul) };
     }
     if (seenIds.has(agent.id)) continue;
     seenIds.add(agent.id);
     normalized.push(agent);
   }
 
-  // Invariant: the terminal assistant always exists (terminal page depends on
-  // it). The personal assistant is deletable; if every chat agent was removed,
-  // fall activeChatAgentId back to the first non-terminal agent.
-  if (!findAgentById(normalized, TERMINAL_ASSISTANT_ID)) {
-    normalized.push(createTerminalAssistantDefaults());
+  // Invariant: the personal assistant always exists and is the default agent.
+  if (!findAgentById(normalized, PERSONAL_ASSISTANT_ID)) {
+    const fallback = normalized[0];
+    const assistantModel = settings.defaultModels?.assistant;
+    normalized.unshift(
+      createPersonalAssistantDefaults({
+        ...(assistantModel?.providerId && assistantModel.modelName
+          ? {
+              providerId: assistantModel.providerId,
+              modelName: assistantModel.modelName,
+            }
+          : fallback?.providerId && fallback.modelName
+            ? { providerId: fallback.providerId, modelName: fallback.modelName }
+            : {}),
+      }),
+    );
   }
-
-  const terminalAgentId = findAgentById(normalized, settings.terminalAgentId)
-    ? settings.terminalAgentId
-    : (migrated?.terminalAgentId ??
-      (findAgentById(normalized, TERMINAL_ASSISTANT_ID)
-        ? TERMINAL_ASSISTANT_ID
-        : normalized[0].id));
-  const activeChatAgentId = findAgentById(
-    normalized,
-    migrated?.activeChatAgentId ?? settings.activeChatAgentId,
-  )
-    ? (migrated?.activeChatAgentId ?? settings.activeChatAgentId)
-    : undefined;
-  const activeChatAgentIdFinal =
-    activeChatAgentId === terminalAgentId ||
-    activeChatAgentId === HOST_ASSISTANT_ID
-      ? (normalized.find(
-          (a) => a.id !== terminalAgentId && a.builtinRole !== "host-assistant",
-        )?.id ?? terminalAgentId)
-      : (activeChatAgentId ??
-        (normalized.find(
-          (a) => a.id !== terminalAgentId && a.builtinRole !== "host-assistant",
-        )?.id ?? terminalAgentId));
+  const requestedActiveId = migrated?.activeChatAgentId ?? settings.activeChatAgentId;
+  const activeChatAgentIdFinal = findAgentById(normalized, requestedActiveId)
+    ? requestedActiveId
+    : (normalized.find((a) => a.id === PERSONAL_ASSISTANT_ID)?.id ?? normalized[0].id);
 
   const defaultModels: DefaultModels = {};
   for (const role of DEFAULT_MODEL_ROLES) {
@@ -453,8 +424,7 @@ export function finalizeSettings(
     ),
     customModels: normalizeCustomModels(settings.customModels),
     agents: normalized,
-    terminalAssistantVersion: 1,
-    terminalAgentId,
+    terminalAssistantVersion: 2,
     activeChatAgentId: activeChatAgentIdFinal,
     webSearch: normalizeWebSearchConfig(settings.webSearch),
     terminal: normalizeTerminalSettings(settings.terminal),
@@ -486,6 +456,8 @@ export function finalizeSettings(
     agent?: unknown;
     chatMode?: unknown;
     defaultDecisionModel?: unknown;
+    terminalAgentId?: unknown;
+    terminalAssistantMigrationSource?: unknown;
   };
   delete legacy.temperature;
   delete legacy.ttsEnabled;
@@ -494,6 +466,8 @@ export function finalizeSettings(
   delete legacy.agent;
   delete legacy.chatMode;
   delete legacy.defaultDecisionModel;
+  delete legacy.terminalAgentId;
+  delete legacy.terminalAssistantMigrationSource;
   void legacyAgent;
   return next;
 }
@@ -793,10 +767,17 @@ export function getChatApiConfig(
   return getAgentApiConfig(settings, agent);
 }
 
-/** Agents selectable on the chat page (excludes terminal/host-bound ones). */
+/** Agents selectable on the chat page. */
 export function getChatAgents(settings: AppSettings): AgentConfig[] {
-  return settings.agents.filter(
-    (a) => a.id !== settings.terminalAgentId && a.builtinRole !== "host-assistant",
+  return settings.agents;
+}
+
+/** Current default assistant: chat selection, then 小雅. */
+export function getDefaultAssistant(settings: AppSettings): AgentConfig | undefined {
+  return (
+    findAgentById(settings.agents, settings.activeChatAgentId) ??
+    findAgentById(settings.agents, PERSONAL_ASSISTANT_ID) ??
+    settings.agents[0]
   );
 }
 
@@ -824,13 +805,13 @@ export function removeAgentFromSettings(
   settings: AppSettings,
   agentId: string,
 ): AppSettings {
+  if (agentId === PERSONAL_ASSISTANT_ID) {
+    return settings;
+  }
   const agents = settings.agents.filter((a) => a.id !== agentId);
   const activeChatAgentId =
     settings.activeChatAgentId === agentId
-      ? (agents.find(
-          (a) =>
-            a.id !== settings.terminalAgentId && a.builtinRole !== "host-assistant",
-        )?.id ?? "")
+      ? (agents.find((a) => a.id === PERSONAL_ASSISTANT_ID)?.id ?? agents[0]?.id ?? "")
       : settings.activeChatAgentId;
   return { ...settings, agents, activeChatAgentId };
 }

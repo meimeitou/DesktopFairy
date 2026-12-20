@@ -15,27 +15,17 @@
       "blocked": [
         "Terminal"
       ],
-      "defaultDisabled": [
-        "bash",
-        "ssh_exec",
-        "ssh_hosts",
-        "ssh_read",
-        "ssh_glob",
-        "ssh_grep",
-        "ssh_write",
-        "ssh_edit",
-        "ssh_cwd"
-      ]
+      "defaultDisabled": []
     },
     "terminal": {
       "blocked": [
-        "bash",
-        "read",
-        "find",
-        "ls",
-        "grep",
-        "write",
-        "edit"
+        "bash"
+      ],
+      "defaultDisabled": []
+    },
+    "terminal-remote": {
+      "blocked": [
+        "bash"
       ],
       "defaultDisabled": []
     },
@@ -43,9 +33,7 @@
       "blocked": [
         "Terminal"
       ],
-      "defaultDisabled": [
-        "bash"
-      ]
+      "defaultDisabled": []
     },
     "host": {
       "blocked": [
@@ -56,8 +44,7 @@
         "find",
         "ls",
         "grep",
-        "Terminal",
-        "McpManager"
+        "Terminal"
       ],
       "defaultDisabled": []
     }

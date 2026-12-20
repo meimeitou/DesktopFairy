@@ -56,13 +56,10 @@ export default function AgentSettingsPanel({
   const effectiveMode = agent.chatMode === "smart" && !smartAvailable ? "normal" : agent.chatMode;
   const [section, setSection] = useState<AgentConfigSection>("basic");
 
-  const isTerminal = agent.id === settings.terminalAgentId;
   const builtinLabel =
     agent.builtinRole === "personal-assistant"
       ? "内置 · 个人助手"
-      : agent.builtinRole === "terminal-assistant"
-        ? "内置 · 终端助手"
-        : undefined;
+      : undefined;
 
   const sections = AGENT_CONFIG_SECTIONS;
   const activeSection = sections.some((item) => item.id === section)
@@ -76,20 +73,14 @@ export default function AgentSettingsPanel({
           <AgentBasicSection settings={settings} agent={agent} onChange={onChange} />
         );
       case "prompt":
-        return <AgentPromptSection agent={agent} onChange={onChange} isTerminal={isTerminal} />;
+        return <AgentPromptSection agent={agent} onChange={onChange} />;
       case "builtin":
         return (
           <AgentToolsSection
             panel="builtin"
             agent={agent}
             onAgentChange={onChange}
-            context={
-              isTerminal || agent.builtinRole === "terminal-assistant"
-                ? "terminal"
-                : agent.builtinRole === "host-assistant"
-                ? "host"
-                : "local"
-            }
+            context="local"
           />
         );
       case "mcp":

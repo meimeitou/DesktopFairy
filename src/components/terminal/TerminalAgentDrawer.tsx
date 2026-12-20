@@ -55,6 +55,7 @@ import {
   getChatApiConfig,
   getAgentBackendGuidance,
   updateAgentInSettings,
+  getDefaultAssistant,
 } from "../../shared/settings";
 import { findAgentById } from "../../shared/agent";
 import {
@@ -84,12 +85,13 @@ import { prepareSkillInvocation, type SkillResendOptions } from "../../shared/sk
 const MAX_INPUT_HEIGHT = 140;
 const DRAWER_MIN_WIDTH = 360;
 
-function getDrawerMaxWidth(): number {
-  return Math.max(DRAWER_MIN_WIDTH, Math.floor(window.innerWidth / 2));
+function getDrawerMaxWidth(maxWidth?: number, minWidth = DRAWER_MIN_WIDTH): number {
+  const fallback = Math.floor(window.innerWidth / 2);
+  return Math.max(minWidth, Math.floor(maxWidth || fallback));
 }
 
-function clampDrawerWidth(width: number): number {
-  return Math.min(Math.max(width, DRAWER_MIN_WIDTH), getDrawerMaxWidth());
+function clampDrawerWidth(width: number, maxWidth?: number, minWidth = DRAWER_MIN_WIDTH): number {
+  return Math.min(Math.max(width, minWidth), getDrawerMaxWidth(maxWidth, minWidth));
 }
 
 const api = window.electronAPI;
@@ -116,8 +118,12 @@ interface TerminalAgentDrawerProps {
   // 当前所有终端 tab 的 id 列表 — 用于清理已关闭 tab 的孤立状态与 inflight 请求。
   tabIds: string[];
   terminalTabs: Tab[];
-  /** 跳到终端设置页的「终端助手」分区 */
+  /** 打开当前默认助手设置 */
   onOpenSettings: () => void;
+  /** 空间不够时盖在终端上方，避免把 xterm 挤没 */
+  overlay?: boolean;
+  maxWidth?: number;
+  minWidth?: number;
 }
 
 type DrawerTabState = AgentSessionState;
@@ -136,6 +142,9 @@ export default function TerminalAgentDrawer({
   tabIds,
   terminalTabs,
   onOpenSettings,
+  overlay = false,
+  maxWidth,
+  minWidth,
 }: TerminalAgentDrawerProps) {
   const [tabStates, setTabStates] = useState<Record<string, DrawerTabState>>(
     {},
@@ -145,10 +154,7 @@ export default function TerminalAgentDrawer({
   const includeTerminalContext = !excludedTabs[activeTabId];
   const settings = useSettings();
   const agentInputs = useAgentInputs(`terminal:${activeTabId}`);
-  const terminalAgent =
-    findAgentById(settings.agents, settings.terminalAgentId) ??
-    settings.agents.find((a) => a.builtinRole === "terminal-assistant") ??
-    null;
+  const terminalAgent = getDefaultAssistant(settings) ?? null;
   const { confirm, dialog: confirmDialog } = useConfirm();
   const [chatMode, setChatMode] = useState<ChatMode>(
     () => terminalAgent?.chatMode ?? "normal",
@@ -183,11 +189,12 @@ export default function TerminalAgentDrawer({
 
   useEffect(() => {
     const onWindowResize = () => {
-      setDrawerWidth((w) => clampDrawerWidth(w));
+      setDrawerWidth((w) => clampDrawerWidth(w, maxWidth, minWidth));
     };
+    onWindowResize();
     window.addEventListener("resize", onWindowResize);
     return () => window.removeEventListener("resize", onWindowResize);
-  }, []);
+  }, [maxWidth, minWidth]);
 
   useEffect(() => {
     if (!isResizing) return;
@@ -215,10 +222,12 @@ export default function TerminalAgentDrawer({
       if (!start) return;
       const next = clampDrawerWidth(
         start.startWidth + (start.startX - e.clientX),
+        maxWidth,
+        minWidth,
       );
       setDrawerWidth(next);
     },
-    [],
+    [maxWidth, minWidth],
   );
 
   const handleResizePointerUp = useCallback(
@@ -475,9 +484,7 @@ export default function TerminalAgentDrawer({
         const currentSettings = getSettingsSnapshot();
         const agent =
           findAgentById(currentSettings.agents, terminalAgent?.id) ??
-          currentSettings.agents.find(
-            (a) => a.builtinRole === "terminal-assistant",
-          );
+          getDefaultAssistant(currentSettings);
         if (!agent) return;
         const guidance = getAgentBackendGuidance(currentSettings, agent);
         const apiConfig = getChatApiConfig(currentSettings, agent);
@@ -685,7 +692,7 @@ export default function TerminalAgentDrawer({
     void handleSend(COMPACT_PROMPT);
   }, [activeState.streaming, activeState.messages.length, handleSend]);
 
-  // 思维强度写回终端助手配置：发送时抽屉重新读 settings，无需改发送链路。
+  // 思维强度写回当前默认助手配置：发送时抽屉重新读 settings，无需改发送链路。
   const handleReasoningEffortChange = useCallback(
     (value: ReasoningEffort) => {
       if (!terminalAgent) return;
@@ -760,7 +767,7 @@ export default function TerminalAgentDrawer({
 
   return (
     <aside
-      className={`terminal-agent-drawer${isOpen ? " open" : ""}${isResizing ? " resizing" : ""}`}
+      className={`terminal-agent-drawer${isOpen ? " open" : ""}${overlay ? " overlay" : ""}${isResizing ? " resizing" : ""}`}
       style={isOpen ? { width: drawerWidth } : undefined}
     >
       <div
@@ -783,7 +790,7 @@ export default function TerminalAgentDrawer({
         <div className="terminal-agent-header">
           <div className="terminal-agent-title">
             <span className="terminal-agent-title-name">
-              {terminalAgent ? `${terminalAgent.name}` : "终端助手"}
+              {terminalAgent ? `${terminalAgent.name}` : "助手"}
             </span>
           </div>
           <div className="terminal-agent-header-actions">
@@ -807,6 +814,9 @@ export default function TerminalAgentDrawer({
             editingMsgId={editingMsgId}
             emptyContent={emptyContent}
             onEditAgent={() => onOpenSettings()}
+            agentName={terminalAgent?.name}
+            agentAvatar={terminalAgent?.avatar}
+            agentSeed={terminalAgent?.id}
           />
         </ToolCancelContext.Provider>
 

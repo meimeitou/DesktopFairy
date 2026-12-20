@@ -1,33 +1,21 @@
 import { Button } from "@cherrystudio/ui";
-import { Maximize2, Minimize2, PanelRightClose, Plus, Pause, Play } from "lucide-react";
+import { Pause, Play } from "lucide-react";
 
 import {
   useCallback,
   useEffect,
   useRef,
   useState,
-  type PointerEvent as ReactPointerEvent,
 } from "react";
 import type { BrowserState, BrowserTab } from "../../shared/browser";
+import { activateWorkspaceTab } from "../../shared/workspaceTabs";
 import ComposerBusyHalo from "./ComposerBusyHalo";
+import WorkspaceSplitResize from "../WorkspaceSplitResize";
+import { useWorkspaceSplitRatio } from "../../hooks/useWorkspaceSplitRatio";
+import { defaultSplitLeftFraction, splitLayoutKey } from "../../shared/workspaceSplitRatio";
 import "./ChatBrowserPane.css";
 
 const api = window.electronAPI;
-
-const MIN_WIDTH = 320;
-const DEFAULT_WIDTH = 420;
-const CLOSE_DRAG_THRESHOLD = 80;
-const WIDTH_STORAGE_KEY = "df.chat.browserPane.width";
-
-function tabLabel(tab: BrowserTab): string {
-  if (tab.title && tab.title !== "新标签页") return tab.title;
-  try {
-    const u = new URL(tab.url);
-    return u.hostname || "新标签页";
-  } catch {
-    return "新标签页";
-  }
-}
 
 type WebviewElement = HTMLElement & {
   src?: string;
@@ -82,13 +70,15 @@ function BrowserWebview({ tab, active, onError }: {
 }
 
 export default function ChatBrowserPane({
-  open,
-  onOpenChange,
-  onMaximizeChange,
+  active,
+  visibleTabIds,
+  focusedTabId,
+  paneFocused = false,
 }: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  onMaximizeChange: (maximized: boolean) => void;
+  active: boolean;
+  visibleTabIds?: string[];
+  focusedTabId?: string | null;
+  paneFocused?: boolean;
 }) {
   const [tabState, setTabState] = useState<BrowserState>({ tabs: [], activeTabId: null, paused: [] });
   const [error, setError] = useState("");
@@ -103,98 +93,30 @@ export default function ChatBrowserPane({
     } catch (e) { setError(`浏览器连接失败：${String(e)}`); }
   }, []);
   const tabs = tabState.tabs;
-  const activeTabId = tabState.activeTabId;
+  const shownTabIds = visibleTabIds?.length ? visibleTabIds : (tabState.activeTabId ? [tabState.activeTabId] : []);
+  const splitContentRef = useRef<HTMLElement | null>(null);
+  const splitRatio = useWorkspaceSplitRatio(
+    shownTabIds.length > 1,
+    splitLayoutKey("browser", "browser"),
+    defaultSplitLeftFraction("browser", "browser"),
+  );
+  const activeTabId = focusedTabId && shownTabIds.includes(focusedTabId)
+    ? focusedTabId
+    : (shownTabIds[0] ?? tabState.activeTabId);
   const [copied, setCopied] = useState(false);
-  const [maximized, setMaximized] = useState(false);
-  const [width, setWidth] = useState(() => {
-    const stored = Number(localStorage.getItem(WIDTH_STORAGE_KEY));
-    return Number.isFinite(stored) && stored > 0
-      ? Math.max(MIN_WIDTH, stored)
-      : DEFAULT_WIDTH;
-  });
   const urlInputRef = useRef<HTMLInputElement>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const dragStateRef = useRef<{ startX: number; startWidth: number } | null>(
-    null,
-  );
-  const widthRef = useRef(width);
 
-  const onOpenChangeRef = useRef(onOpenChange);
-  useEffect(() => { onOpenChangeRef.current = onOpenChange; }, [onOpenChange]);
   useEffect(() => {
     let receivedState = false;
     const offState = api.onBrowserState?.((state) => { receivedState = true; setTabState(state); });
-    const offOpen = api.onBrowserPaneOpen?.(() => onOpenChangeRef.current(true));
     void api.invoke("browser:ui", { action: "state" }).then((state) => {
       if (!receivedState && (state as BrowserState & { ok: boolean })?.ok) setTabState(state as BrowserState);
     }).catch((e: Error) => reportError(e.message));
-    return () => { offState?.(); offOpen?.(); };
+    return () => { offState?.(); };
   }, [reportError]);
   const controlledTab = tabs.find((tab) => tab.id === activeTabId && (tab.control || tab.pending));
   const paused = tabState.paused.filter((task) => task.tabId === activeTabId || !tabs.some((tab) => tab.id === task.tabId));
-
-  const handleNewTab = () => {
-    void command({ action: "open" });
-  };
-
-  const handleToggleMaximize = () => {
-    setMaximized((v) => !v);
-  };
-
-  useEffect(() => {
-    onMaximizeChange(maximized);
-  }, [maximized, onMaximizeChange]);
-
-  useEffect(() => {
-    if (!open) setMaximized(false);
-  }, [open]);
-
-  const handleResizePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (maximized) return;
-    dragStateRef.current = { startX: e.clientX, startWidth: width };
-    widthRef.current = width;
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      /* synthetic/unowned pointer — drag still works via bubbling */
-    }
-  };
-
-  const handleResizePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
-    const drag = dragStateRef.current;
-    if (!drag) return;
-    const paneRight = drag.startX + drag.startWidth;
-    const next = paneRight - e.clientX;
-    if (next < MIN_WIDTH - CLOSE_DRAG_THRESHOLD) {
-      dragStateRef.current = null;
-      try {
-        e.currentTarget.releasePointerCapture(e.pointerId);
-      } catch {
-        /* nothing captured */
-      }
-      setWidth(drag.startWidth);
-      widthRef.current = drag.startWidth;
-      onOpenChange(false);
-      return;
-    }
-    widthRef.current = Math.max(MIN_WIDTH, next);
-    setWidth(widthRef.current);
-  };
-
-  const handleResizePointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!dragStateRef.current) return;
-    dragStateRef.current = null;
-    try {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    } catch {
-      /* nothing captured */
-    }
-    try {
-      localStorage.setItem(WIDTH_STORAGE_KEY, String(widthRef.current));
-    } catch {
-      /* localStorage unavailable */
-    }
-  };
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
   const displayUrl =
@@ -231,48 +153,8 @@ export default function ChatBrowserPane({
   }, []);
 
   return (
-    <div
-      className={`chat-browser-pane${open ? "" : " collapsed"}${maximized ? " maximized" : ""}`}
-      style={maximized ? undefined : { width: `${width}px` }}
-    >
-      {open && controlledTab?.control ? <ComposerBusyHalo /> : null}
-      <div
-        className="chat-browser-pane-resize"
-        role="separator"
-        aria-orientation="vertical"
-        onPointerDown={handleResizePointerDown}
-        onPointerMove={handleResizePointerMove}
-        onPointerUp={handleResizePointerUp}
-      />
-      <header className="browser-topbar">
-        <div className="browser-tabstrip">
-          {tabs.map((tab) => (
-            <Button variant="ghost" key={tab.id} className={`browser-tab${tab.id === activeTabId ? " active" : ""}`} onClick={() => void command({ action: "activate", tabId: tab.id })} title={tab.control ? `${tab.title} · 智能体正在操作` : tab.url}>
-              <span className="browser-tab-label">{tabLabel(tab)}</span>
-              <span
-                className="browser-tab-close"
-                role="button"
-                tabIndex={-1}
-                aria-label="关闭标签页"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void command({ action: "close", tabId: tab.id });
-                }}
-              >
-                ×
-              </span>
-            </Button>
-          ))}
-          <Button variant="ghost" size="sm" className="browser-tab-add" onClick={handleNewTab} title="新标签页"><Plus size={16} /></Button>
-        </div>
-        <Button variant="ghost" size="sm" className="browser-pane-action" onClick={handleToggleMaximize} title={maximized ? "恢复" : "最大化"}>
-          {maximized ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
-        </Button>
-        <Button variant="ghost" size="sm" className="browser-pane-action" onClick={() => onOpenChange(false)} title="关闭面板">
-          <PanelRightClose size={16} />
-        </Button>
-      </header>
-
+    <div className="chat-browser-pane">
+      {active && controlledTab?.control ? <ComposerBusyHalo /> : null}
       <div className="browser-urlbar">
         <input
           ref={urlInputRef}
@@ -312,18 +194,40 @@ export default function ChatBrowserPane({
         </div>
       ))}
       {error ? <div className="browser-control-error" role="alert">{error}</div> : null}
-      <main className="browser-content">
+      <main
+        ref={splitContentRef}
+        className={`browser-content${shownTabIds.length > 1 ? " split" : ""}`}
+        style={shownTabIds.length > 1 ? { ["--split-left" as string]: `${splitRatio.leftFraction * 100}%` } : undefined}
+      >
+        {shownTabIds.length > 1 && (
+          <WorkspaceSplitResize
+            containerRef={splitContentRef}
+            leftFraction={splitRatio.leftFraction}
+            onResizeStart={splitRatio.onResizeStart}
+            onReset={splitRatio.resetRatio}
+          />
+        )}
         {tabs.length === 0 ? (
-          <div className="browser-empty">点击对话中的链接，或按 + 打开新标签页</div>
+          <div className="browser-empty">点击顶部 + 新建浏览器标签页，或打开对话中的链接</div>
         ) : (
-          tabs.map((tab) => (
-            <BrowserWebview
-              key={`${tab.id}:${tab.generation || 1}`}
-              tab={tab}
-              active={tab.id === activeTabId}
-              onError={reportError}
-            />
-          ))
+          tabs.map((tab) => {
+            const shown = shownTabIds.includes(tab.id);
+            const order = shownTabIds.indexOf(tab.id);
+            const focused = shown && paneFocused && tab.id === activeTabId;
+            return (
+              <div
+                key={`${tab.id}:${tab.generation || 1}`}
+                className={`browser-split-pane${shown ? " active" : ""}${focused ? " focused" : ""}`}
+                data-split-side={shown && shownTabIds.length > 1 ? (order === 0 ? "left" : "right") : undefined}
+                style={shown && shownTabIds.length > 1 ? { order } : undefined}
+                onMouseDown={() => {
+                  if (shownTabIds.length > 1) activateWorkspaceTab(`browser:${tab.id}`);
+                }}
+              >
+                <BrowserWebview tab={tab} active={shown} onError={reportError} />
+              </div>
+            );
+          })
         )}
         {controlledTab ? <div className="browser-input-shield" aria-hidden="true" /> : null}
       </main>

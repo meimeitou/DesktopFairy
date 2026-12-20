@@ -81,6 +81,9 @@ export default function HostChatPanel({
   topic,
   host,
   isActive,
+  visible = isActive,
+  paneOrder,
+  onMouseDown,
   onStatusChange,
   onTopicRenamed,
   onTopicForked,
@@ -91,6 +94,9 @@ export default function HostChatPanel({
   topic: ChatTopic;
   host: SshHost | null;
   isActive: boolean;
+  visible?: boolean;
+  paneOrder?: number;
+  onMouseDown?: () => void;
   onStatusChange: (topicId: string, status: { streaming: boolean; awaiting: boolean }) => void;
   onTopicRenamed: (topicId: string, name: string) => void;
   onTopicForked?: (topic: ChatTopic) => void;
@@ -142,7 +148,7 @@ export default function HostChatPanel({
   );
   const { messages, input, streaming, sessionReady, attachments } = state;
 
-  // 终端页的本机与主机对话统一使用终端助手，以迁移后的 topic 为准。
+  // 终端页的本机与主机对话使用 topic 绑定的助手。
   const agent = findAgentById(settings.agents, topic.agentId) ?? null;
   const effectiveKbIds = useMemo(
     () => kbIdsOverride ?? resolveKnowledgeBaseIds(topic.knowledgeBaseIds, agent?.knowledgeBaseIds),
@@ -705,7 +711,12 @@ export default function HostChatPanel({
   }, [topicId, streaming, awaiting, onStatusChange]);
 
   return (
-    <div className={`host-chat-panel${isActive ? " active" : ""}`}>
+    <div
+      className={`host-chat-panel${visible ? " active" : ""}${isActive ? " focused" : ""}`}
+      data-split-side={paneOrder == null ? undefined : paneOrder === 0 ? "left" : "right"}
+      style={paneOrder == null ? undefined : { order: paneOrder }}
+      onMouseDown={onMouseDown}
+    >
       <div className="host-chat-main">
         <header className="host-chat-header">
           <span className="host-chat-header-title">
@@ -756,6 +767,9 @@ export default function HostChatPanel({
               window.dispatchEvent(new CustomEvent("knowledge:reveal"));
             }}
             onEditAgent={onEditAgent}
+            agentName={agent?.name}
+            agentAvatar={agent?.avatar}
+            agentSeed={agent?.id}
           />
         </ToolCancelContext.Provider>
         {maxTurnsPending && !streaming && (
@@ -789,6 +803,7 @@ export default function HostChatPanel({
           streaming={streaming}
           editingMessage={!!editingMsgId}
           hasMessages={messages.length > 0}
+          autoFocus={isActive}
           chatMode={chatMode}
           taskAuto={state.taskAuto}
           onChatModeChange={handleChatModeChange}

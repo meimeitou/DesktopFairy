@@ -1,0 +1,780 @@
+import type { BrowserState } from "./browser";
+import { getWorkspaceNav, patchWorkspaceNav, type WorkspaceNavState } from "./workspaceNav";
+
+export type WorkspaceTabKind = "chat" | "terminal" | "knowledge" | "browser";
+export type WorkspaceSplitSide = "left" | "right";
+
+export const WORKSPACE_TAB_COLORS = [
+  { id: "blue", label: "蓝色", value: "#3b82f6" },
+  { id: "purple", label: "紫色", value: "#a855f7" },
+  { id: "pink", label: "粉色", value: "#ec4899" },
+  { id: "red", label: "红色", value: "#ef4444" },
+  { id: "orange", label: "橙色", value: "#f97316" },
+  { id: "yellow", label: "黄色", value: "#eab308" },
+] as const;
+
+export interface WorkspaceTab {
+  id: string;
+  kind: WorkspaceTabKind;
+  refId: string;
+  pinned?: boolean;
+  color?: string | null;
+  title?: string;
+}
+
+export interface WorkspaceSplit {
+  leftTabId: string;
+  rightTabId: string;
+  focus: WorkspaceSplitSide;
+}
+
+export interface WorkspaceTabsState {
+  tabs: WorkspaceTab[];
+  activeTabId: string | null;
+  closed: boolean;
+  split: WorkspaceSplit | null;
+  splits: WorkspaceSplit[];
+}
+
+export interface WorkspaceTabGroup {
+  id: string;
+  tabs: WorkspaceTab[];
+  split: boolean;
+}
+
+const STORAGE_KEY = "df.workspace.tabs";
+const listeners = new Set<() => void>();
+
+let state: WorkspaceTabsState = loadTabs();
+let holdSync = false;
+let closedKey = "";
+let lastSyncedKey = "";
+/** 刚关掉的标签。导航还停在旧会话时，同步不能把它加回来。 */
+const suppressedTabIds = new Set<string>();
+
+function emit() {
+  persistTabs();
+  for (const listener of listeners) listener();
+}
+
+function tabId(kind: WorkspaceTabKind, refId: string) {
+  return `${kind}:${refId}`;
+}
+
+function normalizeTab(tab: WorkspaceTab): WorkspaceTab | null {
+  if (!tab || typeof tab.id !== "string" || typeof tab.kind !== "string" || typeof tab.refId !== "string") return null;
+  if (tab.kind === "knowledge") return null;
+  const next: WorkspaceTab = { id: tab.id, kind: tab.kind, refId: tab.refId };
+  if (tab.pinned) next.pinned = true;
+  if (typeof tab.color === "string" && tab.color) next.color = tab.color;
+  if (typeof tab.title === "string" && tab.title.trim()) next.title = tab.title.trim();
+  return next;
+}
+
+function sortPinned(tabs: WorkspaceTab[]) {
+  return [...tabs.filter((tab) => tab.pinned), ...tabs.filter((tab) => !tab.pinned)];
+}
+
+function readSplit(raw: unknown, tabs: WorkspaceTab[]): WorkspaceSplit | null {
+  if (!raw || typeof raw !== "object") return null;
+  const split = raw as WorkspaceSplit;
+  if (typeof split.leftTabId !== "string" || typeof split.rightTabId !== "string") return null;
+  if (split.leftTabId === split.rightTabId) return null;
+  if (!tabs.some((tab) => tab.id === split.leftTabId) || !tabs.some((tab) => tab.id === split.rightTabId)) return null;
+  return {
+    leftTabId: split.leftTabId,
+    rightTabId: split.rightTabId,
+    focus: split.focus === "right" ? "right" : "left",
+  };
+}
+
+function readSplits(raw: unknown, tabs: WorkspaceTab[], fallback: unknown): WorkspaceSplit[] {
+  const source = Array.isArray(raw) ? raw : fallback ? [fallback] : [];
+  const splits: WorkspaceSplit[] = [];
+  const used = new Set<string>();
+  for (const item of source) {
+    const split = readSplit(item, tabs);
+    if (!split || used.has(split.leftTabId) || used.has(split.rightTabId)) continue;
+    splits.push(split);
+    used.add(split.leftTabId);
+    used.add(split.rightTabId);
+  }
+  return splits;
+}
+
+function findSplit(splits: WorkspaceSplit[], tabIdValue: string | null | undefined) {
+  if (!tabIdValue) return null;
+  return splits.find((split) => split.leftTabId === tabIdValue || split.rightTabId === tabIdValue) ?? null;
+}
+
+function repairSplits(tabs: WorkspaceTab[], splits: WorkspaceSplit[]) {
+  return readSplits(splits, tabs, null);
+}
+
+function upsertSplit(splits: WorkspaceSplit[], next: WorkspaceSplit) {
+  return [
+    ...splits.filter((split) => (
+      split.leftTabId !== next.leftTabId
+      && split.rightTabId !== next.rightTabId
+      && split.leftTabId !== next.rightTabId
+      && split.rightTabId !== next.leftTabId
+    )),
+    next,
+  ];
+}
+
+function withSplits(
+  partial: Omit<WorkspaceTabsState, "split" | "splits"> & { splits: WorkspaceSplit[]; split?: WorkspaceSplit | null },
+): WorkspaceTabsState {
+  const splits = repairSplits(partial.tabs, partial.splits);
+  const split = findSplit(splits, partial.activeTabId) ?? (
+    partial.split && splits.some((item) => item.leftTabId === partial.split?.leftTabId && item.rightTabId === partial.split?.rightTabId)
+      ? splits.find((item) => item.leftTabId === partial.split?.leftTabId && item.rightTabId === partial.split?.rightTabId) ?? null
+      : null
+  );
+  return { ...partial, splits, split };
+}
+
+function loadTabs(): WorkspaceTabsState {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return { tabs: [], activeTabId: null, closed: false, split: null, splits: [] };
+    const parsed = JSON.parse(raw) as WorkspaceTabsState & { splits?: unknown };
+    const tabs = sortPinned(
+      Array.isArray(parsed.tabs)
+        ? parsed.tabs.map((tab) => normalizeTab(tab)).filter((tab): tab is WorkspaceTab => Boolean(tab && typeof tab.refId === "string"))
+        : [],
+    );
+    const activeTabId = tabs.some((tab) => tab.id === parsed.activeTabId) ? parsed.activeTabId : tabs[0]?.id ?? null;
+    const splits = readSplits(parsed.splits, tabs, parsed.split);
+    return withSplits({ tabs, activeTabId, closed: false, splits, split: findSplit(splits, activeTabId) });
+  } catch {
+    return { tabs: [], activeTabId: null, closed: false, split: null, splits: [] };
+  }
+}
+
+function persistTabs() {
+  try {
+    const tabs = state.tabs.filter((tab) => tab.kind !== "browser");
+    const ids = new Set(tabs.map((tab) => tab.id));
+    const splits = state.splits.filter((split) => ids.has(split.leftTabId) && ids.has(split.rightTabId));
+    const split = state.split && ids.has(state.split.leftTabId) && ids.has(state.split.rightTabId)
+      ? state.split
+      : null;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      tabs,
+      activeTabId: tabs.find((tab) => tab.id === state.activeTabId)?.id ?? null,
+      split,
+      splits,
+    }));
+  } catch {
+    /* localStorage unavailable */
+  }
+}
+
+function keepTabMeta(previous: WorkspaceTab | undefined, tab: WorkspaceTab): WorkspaceTab {
+  if (!previous) return tab;
+  return {
+    ...tab,
+    ...(previous.pinned ? { pinned: true } : {}),
+    ...(previous.color ? { color: previous.color } : {}),
+    ...(previous.title ? { title: previous.title } : {}),
+  };
+}
+
+function focusSplitForTab(split: WorkspaceSplit | null, tabIdValue: string) {
+  if (!split) return split;
+  if (tabIdValue === split.leftTabId) return { ...split, focus: "left" as const };
+  if (tabIdValue === split.rightTabId) return { ...split, focus: "right" as const };
+  return split;
+}
+
+function focusSplitsForTab(splits: WorkspaceSplit[], tabIdValue: string) {
+  return splits.map((split) => focusSplitForTab(split, tabIdValue) ?? split);
+}
+
+function neighborTabId(tabIdValue: string) {
+  const tabs = state.tabs;
+  const active = state.activeTabId;
+  if (active && active !== tabIdValue && tabs.some((tab) => tab.id === active)) return active;
+  const index = tabs.findIndex((tab) => tab.id === tabIdValue);
+  return tabs[index - 1]?.id ?? tabs[index + 1]?.id ?? null;
+}
+
+export function getWorkspaceTabs(): WorkspaceTabsState {
+  return state;
+}
+
+export function subscribeWorkspaceTabs(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function resetWorkspaceTabs() {
+  state = { tabs: [], activeTabId: null, closed: false, split: null, splits: [] };
+  holdSync = false;
+  closedKey = "";
+  lastSyncedKey = "";
+  suppressedTabIds.clear();
+  emit();
+}
+
+export function releaseWorkspaceTabHold() {
+  holdSync = false;
+  closedKey = "";
+  if (state.closed) {
+    state = { ...state, closed: false };
+    emit();
+  }
+}
+
+export function moveWorkspaceTab(tabs: WorkspaceTab[], tabIdValue: string, toIndex: number) {
+  const from = tabs.findIndex((tab) => tab.id === tabIdValue);
+  if (from < 0) return tabs;
+  const nextIndex = Math.max(0, Math.min(Math.trunc(toIndex), tabs.length - 1));
+  if (from === nextIndex) return tabs;
+  const next = tabs.slice();
+  const [moved] = next.splice(from, 1);
+  next.splice(nextIndex, 0, moved);
+  return next;
+}
+
+export function tabDropIndex(
+  tabs: Array<{ id: string; left: number; width: number }>,
+  dragId: string,
+  clientX: number,
+) {
+  const remaining = tabs.filter((tab) => tab.id !== dragId);
+  for (let index = 0; index < remaining.length; index += 1) {
+    if (clientX < remaining[index].left + remaining[index].width / 2) return index;
+  }
+  return remaining.length;
+}
+
+export function tabDropIndicator(
+  tabs: Array<{ id: string }>,
+  dragId: string,
+  dropIndex: number,
+): { id: string; side: "left" | "right" } | null {
+  const remaining = tabs.filter((tab) => tab.id !== dragId);
+  if (remaining.length === 0) return null;
+  if (dropIndex <= 0) return { id: remaining[0].id, side: "left" };
+  if (dropIndex >= remaining.length) return { id: remaining[remaining.length - 1].id, side: "right" };
+  return { id: remaining[dropIndex].id, side: "left" };
+}
+
+export function pageDropSide(
+  rect: { left: number; width: number },
+  clientX: number,
+): WorkspaceSplitSide {
+  return clientX < rect.left + rect.width / 2 ? "left" : "right";
+}
+
+export function workspaceTabGroups(
+  tabs: WorkspaceTab[] = state.tabs,
+  splits: WorkspaceSplit[] = state.splits,
+): WorkspaceTabGroup[] {
+  const groups: WorkspaceTabGroup[] = [];
+  const consumed = new Set<string>();
+  for (const tab of tabs) {
+    if (consumed.has(tab.id)) continue;
+    const split = findSplit(splits, tab.id);
+    const left = split ? tabs.find((item) => item.id === split.leftTabId) : undefined;
+    const right = split ? tabs.find((item) => item.id === split.rightTabId) : undefined;
+    if (left && right) {
+      groups.push({ id: left.id, tabs: [left, right], split: true });
+      consumed.add(left.id);
+      consumed.add(right.id);
+      continue;
+    }
+    groups.push({ id: tab.id, tabs: [tab], split: false });
+  }
+  return groups;
+}
+
+export function splitTabIds(tabIdValue: string, splits: WorkspaceSplit[] = state.splits) {
+  const split = findSplit(splits, tabIdValue);
+  if (!split) return [tabIdValue];
+  return [split.leftTabId, split.rightTabId];
+}
+
+export function reorderWorkspaceTabs(tabIdValue: string, toIndex: number) {
+  const groups = workspaceTabGroups();
+  const from = groups.findIndex((group) => group.tabs.some((tab) => tab.id === tabIdValue));
+  if (from < 0) return;
+  const nextIndex = Math.max(0, Math.min(Math.trunc(toIndex), groups.length - 1));
+  if (from === nextIndex) return;
+  const nextGroups = groups.slice();
+  const [moved] = nextGroups.splice(from, 1);
+  nextGroups.splice(nextIndex, 0, moved);
+  const tabs = sortPinned(nextGroups.flatMap((group) => group.tabs));
+  if (tabs === state.tabs) return;
+  state = { ...state, tabs };
+  emit();
+}
+
+export function openWorkspaceTab(kind: WorkspaceTabKind, refId: string, activate = true) {
+  if (typeof refId !== "string" || !refId) return;
+  releaseWorkspaceTabHold();
+  const id = tabId(kind, refId);
+  suppressedTabIds.delete(id);
+  const exists = state.tabs.some((tab) => tab.id === id);
+  const tabs = sortPinned(exists ? state.tabs : [...state.tabs, { id, kind, refId }]);
+  state = {
+    ...state,
+    tabs,
+    activeTabId: activate ? id : state.activeTabId ?? id,
+    closed: false,
+  };
+  emit();
+  if (activate) activateWorkspaceTab(id);
+}
+
+function currentResourceKey(nav: WorkspaceNavState, browserActiveTabId: string | null) {
+  if (nav.surface === "chat") return nav.chat.activeTopicId ? `chat:${nav.chat.activeTopicId}` : "";
+  if (nav.surface === "terminal") return nav.terminal.activeTabId ? `terminal:${nav.terminal.activeTabId}` : "";
+  if (nav.surface === "knowledge") return `knowledge:${nav.knowledgeId || "knowledge"}`;
+  if (nav.surface === "browser") return browserActiveTabId ? `browser:${browserActiveTabId}` : "";
+  return "";
+}
+
+function terminalTabIds(nav: WorkspaceNavState) {
+  return new Set(nav.terminal.groups.flatMap((group) => group.items.map((item) => item.tabId).filter(Boolean)));
+}
+
+export function syncWorkspaceTabs(nav: WorkspaceNavState, browser: BrowserState) {
+  const chatIds = new Set(nav.chat.topics.map((topic) => topic.id));
+  const hostIds = terminalTabIds(nav);
+  const browserIds = new Set(browser.tabs.map((tab) => tab.id));
+  const chatReady = Boolean(nav.chat.ready) || nav.chat.topics.length > 0 || Boolean(nav.chat.activeTopicId);
+  const terminalReady = Boolean(nav.terminal.ready) || nav.terminal.groups.length > 0 || Boolean(nav.terminal.activeTabId);
+  const previous = new Map(state.tabs.map((tab) => [tab.id, tab]));
+  const chatById = new Map(nav.chat.topics.map((topic) => [topic.id, topic]));
+
+  let tabs = state.tabs.filter((tab) => {
+    if (tab.kind === "chat") {
+      if (chatReady && !chatIds.has(tab.refId)) return false;
+      const terminalTabId = chatById.get(tab.refId)?.terminalTabId;
+      if (terminalTabId && terminalReady && !hostIds.has(terminalTabId)) return false;
+      return true;
+    }
+    if (tab.kind === "terminal") return !terminalReady || hostIds.has(tab.refId);
+    if (tab.kind === "browser") return browserIds.has(tab.refId);
+    return false;
+  });
+
+  for (const tab of browser.tabs) {
+    const id = tabId("browser", tab.id);
+    if (suppressedTabIds.has(id)) continue;
+    if (!tabs.some((item) => item.id === id)) {
+      tabs = [...tabs, keepTabMeta(previous.get(id), { id, kind: "browser", refId: tab.id })];
+    }
+  }
+
+  for (const topic of nav.chat.topics) {
+    if (!topic.terminalTabId || !hostIds.has(topic.terminalTabId)) continue;
+    const id = tabId("chat", topic.id);
+    if (suppressedTabIds.has(id)) continue;
+    if (!tabs.some((item) => item.id === id)) {
+      tabs = [...tabs, keepTabMeta(previous.get(id), { id, kind: "chat", refId: topic.id })];
+    }
+  }
+
+  tabs = sortPinned(tabs.map((tab) => keepTabMeta(previous.get(tab.id), tab)));
+
+  let activeTabId = tabs.some((tab) => tab.id === state.activeTabId) ? state.activeTabId : null;
+  const key = currentResourceKey(nav, browser.activeTabId);
+  for (const id of [...suppressedTabIds]) {
+    if (id !== key) suppressedTabIds.delete(id);
+  }
+  if (holdSync && key === closedKey) {
+    state = withSplits({ tabs, activeTabId, closed: true, splits: repairSplits(tabs, state.splits) });
+    emit();
+    return;
+  }
+  holdSync = false;
+  closedKey = "";
+
+  const chatDraft = nav.surface === "chat" && Boolean(nav.chat.ready) && !nav.chat.activeTopicId;
+  if (chatDraft) {
+    activeTabId = null;
+  } else if (nav.surface === "chat" && nav.chat.activeTopicId) {
+    const id = tabId("chat", nav.chat.activeTopicId);
+    if (!suppressedTabIds.has(id) && !tabs.some((tab) => tab.id === id)) {
+      tabs = sortPinned([...tabs, { id, kind: "chat", refId: nav.chat.activeTopicId }]);
+    }
+    if (!activeTabId && tabs.some((tab) => tab.id === id)) activeTabId = id;
+  } else if (nav.surface === "terminal" && nav.terminal.activeTabId) {
+    const id = tabId("terminal", nav.terminal.activeTabId);
+    if (!suppressedTabIds.has(id) && !tabs.some((tab) => tab.id === id)) {
+      tabs = sortPinned([...tabs, { id, kind: "terminal", refId: nav.terminal.activeTabId }]);
+    }
+    if (!activeTabId && tabs.some((tab) => tab.id === id)) activeTabId = id;
+  } else if (nav.surface === "browser" && browser.activeTabId) {
+    const id = tabId("browser", browser.activeTabId);
+    if (!suppressedTabIds.has(id) && !tabs.some((tab) => tab.id === id)) {
+      tabs = sortPinned([...tabs, { id, kind: "browser", refId: browser.activeTabId }]);
+    }
+    if (!activeTabId && tabs.some((tab) => tab.id === id)) activeTabId = id;
+  } else if (!activeTabId) {
+    activeTabId = tabs[0]?.id ?? null;
+  }
+
+  let splits = chatDraft ? state.splits : repairSplits(tabs, state.splits);
+  const resourceChanged = Boolean(key) && key !== lastSyncedKey;
+  if (key) lastSyncedKey = key;
+  if (!chatDraft && resourceChanged && tabs.some((tab) => tab.id === key)) {
+    splits = focusSplitsForTab(splits, key);
+    activeTabId = key;
+  } else if (!chatDraft) {
+    const split = findSplit(splits, activeTabId);
+    if (split && (activeTabId === split.leftTabId || activeTabId === split.rightTabId)) {
+      const focusedId = split.focus === "right" ? split.rightTabId : split.leftTabId;
+      if (tabs.some((tab) => tab.id === focusedId)) activeTabId = focusedId;
+    }
+  }
+
+  const next = withSplits({
+    tabs,
+    activeTabId: chatDraft ? null : activeTabId,
+    closed: false,
+    splits: chatDraft ? state.splits : splits,
+    split: chatDraft ? state.split : findSplit(splits, activeTabId) ?? state.split,
+  });
+  const unchanged = next.activeTabId === state.activeTabId
+    && next.split?.leftTabId === state.split?.leftTabId
+    && next.split?.rightTabId === state.split?.rightTabId
+    && next.split?.focus === state.split?.focus
+    && next.splits.length === state.splits.length
+    && next.splits.every((split, index) => {
+      const prev = state.splits[index];
+      return split.leftTabId === prev?.leftTabId && split.rightTabId === prev?.rightTabId && split.focus === prev.focus;
+    })
+    && tabs.length === state.tabs.length
+    && tabs.every((tab, index) => {
+      const prev = state.tabs[index];
+      return tab.id === prev?.id && tab.pinned === prev.pinned && tab.color === prev.color && tab.title === prev.title;
+    });
+  if (unchanged) return;
+  state = next;
+  emit();
+}
+
+function activateNeighbor(tabs: WorkspaceTab[], closedId: string, previousActive: string | null) {
+  if (previousActive && previousActive !== closedId && tabs.some((tab) => tab.id === previousActive)) {
+    return previousActive;
+  }
+  return tabs[tabs.length - 1]?.id ?? null;
+}
+
+function liveTerminalIds() {
+  return terminalTabIds(getWorkspaceNav());
+}
+
+function alreadyBoundSplit(terminalTabId: string, chatTopicId: string) {
+  const terminalId = `terminal:${terminalTabId}`;
+  const chatId = `chat:${chatTopicId}`;
+  return state.splits.some((split) => split.leftTabId === chatId && split.rightTabId === terminalId);
+}
+
+function requestBoundHostSplit(tab: WorkspaceTab) {
+  if (typeof window === "undefined") return;
+  const live = liveTerminalIds();
+  if (tab.kind === "terminal" && live.has(tab.refId)) {
+    const topic = getWorkspaceNav().chat.topics.find((item) => item.terminalTabId === tab.refId);
+    if (topic && alreadyBoundSplit(tab.refId, topic.id)) return;
+    window.dispatchEvent(new CustomEvent("host:open-bound", { detail: { tabId: tab.refId, focus: "right" } }));
+    return;
+  }
+  if (tab.kind !== "chat") return;
+  const topic = getWorkspaceNav().chat.topics.find((item) => item.id === tab.refId);
+  if (topic?.terminalTabId && live.has(topic.terminalTabId)) {
+    if (alreadyBoundSplit(topic.terminalTabId, topic.id)) return;
+    window.dispatchEvent(new CustomEvent("host:open-bound", { detail: { tabId: topic.terminalTabId, focus: "left" } }));
+  }
+}
+
+function surfaceForTab(tab: WorkspaceTab) {
+  if (typeof window === "undefined") return;
+  if (tab.kind === "chat") {
+    patchWorkspaceNav({ surface: "chat", settingsOpen: false });
+    window.dispatchEvent(new CustomEvent("chat:select-topic", { detail: tab.refId }));
+    return;
+  }
+  if (tab.kind === "terminal") {
+    patchWorkspaceNav({ surface: "terminal", settingsOpen: false });
+    window.dispatchEvent(new CustomEvent("terminal:select", { detail: tab.refId }));
+    return;
+  }
+  if (tab.kind === "knowledge") {
+    return;
+  }
+  patchWorkspaceNav({ surface: "browser", settingsOpen: false });
+  void window.electronAPI?.invoke("browser:ui", { action: "activate", tabId: tab.refId });
+}
+
+export function activateWorkspaceTab(tabIdValue: string) {
+  const tab = state.tabs.find((item) => item.id === tabIdValue);
+  if (!tab) return;
+  releaseWorkspaceTabHold();
+  const splits = focusSplitsForTab(state.splits, tab.id);
+  state = withSplits({
+    tabs: state.tabs,
+    activeTabId: tab.id,
+    closed: false,
+    splits,
+    split: findSplit(splits, tab.id) ?? state.split,
+  });
+  emit();
+  surfaceForTab(tab);
+  requestBoundHostSplit(tab);
+}
+
+export function focusWorkspaceSplitPane(side: WorkspaceSplitSide) {
+  const split = findSplit(state.splits, state.activeTabId) ?? state.split;
+  if (!split) return;
+  const tabIdValue = side === "right" ? split.rightTabId : split.leftTabId;
+  if (split.focus === side && state.activeTabId === tabIdValue) return;
+  activateWorkspaceTab(tabIdValue);
+}
+
+function placeSplitPair(tabs: WorkspaceTab[], leftTabId: string, rightTabId: string, anchorId: string) {
+  const left = tabs.find((tab) => tab.id === leftTabId);
+  const right = tabs.find((tab) => tab.id === rightTabId);
+  if (!left || !right) return tabs;
+  const anchorIndex = tabs.findIndex((tab) => tab.id === anchorId);
+  const insertAt = tabs
+    .slice(0, anchorIndex < 0 ? tabs.length : anchorIndex)
+    .filter((tab) => tab.id !== leftTabId && tab.id !== rightTabId)
+    .length;
+  const rest = tabs.filter((tab) => tab.id !== leftTabId && tab.id !== rightTabId);
+  rest.splice(insertAt, 0, left, right);
+  return rest;
+}
+
+export function mergeWorkspaceTabOntoPage(
+  dragTabId: string,
+  targetTabId: string,
+  side: WorkspaceSplitSide,
+) {
+  if (!dragTabId || !targetTabId || dragTabId === targetTabId) return false;
+  if (!state.tabs.some((tab) => tab.id === dragTabId) || !state.tabs.some((tab) => tab.id === targetTabId)) {
+    return false;
+  }
+  const dragSplit = findSplit(state.splits, dragTabId);
+  if (dragSplit) return false;
+  const targetSplit = findSplit(state.splits, targetTabId);
+  if (targetSplit && (targetSplit.leftTabId === dragTabId || targetSplit.rightTabId === dragTabId)) return false;
+
+  const leftTabId = targetSplit
+    ? (side === "left" ? dragTabId : targetSplit.leftTabId)
+    : (side === "left" ? dragTabId : targetTabId);
+  const rightTabId = targetSplit
+    ? (side === "left" ? targetSplit.rightTabId : dragTabId)
+    : (side === "left" ? targetTabId : dragTabId);
+  if (!leftTabId || !rightTabId || leftTabId === rightTabId) return false;
+
+  const anchorId = targetSplit?.leftTabId ?? targetTabId;
+  const split: WorkspaceSplit = { leftTabId, rightTabId, focus: side };
+  const activeTabId = side === "right" ? rightTabId : leftTabId;
+  state = withSplits({
+    tabs: sortPinned(placeSplitPair(state.tabs, leftTabId, rightTabId, anchorId)),
+    activeTabId,
+    closed: false,
+    splits: upsertSplit(state.splits, split),
+    split,
+  });
+  emit();
+  const tab = state.tabs.find((item) => item.id === activeTabId);
+  if (tab) surfaceForTab(tab);
+  return true;
+}
+
+export function bindWorkspaceSplit(
+  leftTabId: string,
+  rightTabId: string,
+  focus: WorkspaceSplitSide = "right",
+) {
+  if (!leftTabId || !rightTabId || leftTabId === rightTabId) return false;
+  if (!state.tabs.some((tab) => tab.id === leftTabId) || !state.tabs.some((tab) => tab.id === rightTabId)) {
+    return false;
+  }
+  const split: WorkspaceSplit = { leftTabId, rightTabId, focus };
+  const activeTabId = focus === "right" ? rightTabId : leftTabId;
+  if (
+    state.split?.leftTabId === split.leftTabId
+    && state.split?.rightTabId === split.rightTabId
+    && state.split?.focus === split.focus
+    && state.activeTabId === activeTabId
+    && state.splits.some((item) => item.leftTabId === split.leftTabId && item.rightTabId === split.rightTabId)
+  ) {
+    return true;
+  }
+  state = withSplits({
+    tabs: state.tabs,
+    activeTabId,
+    closed: false,
+    splits: upsertSplit(state.splits, split),
+    split,
+  });
+  emit();
+  const tab = state.tabs.find((item) => item.id === activeTabId);
+  if (tab) surfaceForTab(tab);
+  return true;
+}
+
+export function splitWorkspaceTab(tabIdValue: string, side: WorkspaceSplitSide) {
+  const tab = state.tabs.find((item) => item.id === tabIdValue);
+  if (!tab) return false;
+  const current = findSplit(state.splits, tabIdValue) ?? (
+    state.activeTabId && !findSplit(state.splits, tabIdValue) ? null : state.split
+  );
+  let other: string | null = null;
+  if (current && (current.leftTabId === tabIdValue || current.rightTabId === tabIdValue)) {
+    other = current.leftTabId === tabIdValue ? current.rightTabId : current.leftTabId;
+  } else if (state.split && state.activeTabId && findSplit(state.splits, state.activeTabId)) {
+    other = side === "left" ? state.split.rightTabId : state.split.leftTabId;
+  } else {
+    other = neighborTabId(tabIdValue);
+  }
+  if (!other || other === tabIdValue || !state.tabs.some((item) => item.id === other)) return false;
+  const split: WorkspaceSplit = side === "left"
+    ? { leftTabId: tabIdValue, rightTabId: other, focus: "left" }
+    : { leftTabId: other, rightTabId: tabIdValue, focus: "right" };
+  state = withSplits({
+    tabs: state.tabs,
+    activeTabId: tabIdValue,
+    closed: false,
+    splits: upsertSplit(state.splits, split),
+    split,
+  });
+  emit();
+  surfaceForTab(tab);
+  return true;
+}
+
+export function clearWorkspaceSplit() {
+  const current = findSplit(state.splits, state.activeTabId) ?? state.split;
+  if (!current) return;
+  state = withSplits({
+    tabs: state.tabs,
+    activeTabId: state.activeTabId,
+    closed: state.closed,
+    splits: state.splits.filter((split) => split.leftTabId !== current.leftTabId || split.rightTabId !== current.rightTabId),
+    split: null,
+  });
+  emit();
+}
+
+export function showChatDraft() {
+  releaseWorkspaceTabHold();
+  if (state.activeTabId === null && !state.closed) return;
+  state = withSplits({
+    tabs: state.tabs,
+    activeTabId: null,
+    closed: false,
+    splits: state.splits,
+    split: null,
+  });
+  emit();
+}
+
+function releaseClosedTab(tab: WorkspaceTab) {
+  if (typeof window === "undefined") return;
+  if (tab.kind === "browser") {
+    void window.electronAPI?.invoke("browser:ui", { action: "close", tabId: tab.refId });
+  }
+  if (tab.kind === "terminal") {
+    window.dispatchEvent(new CustomEvent("terminal:close-tab", { detail: tab.refId }));
+  }
+}
+
+export function closeWorkspaceTab(tabIdValue: string) {
+  const closingIds = new Set(splitTabIds(tabIdValue));
+  const closing = state.tabs.filter((tab) => closingIds.has(tab.id));
+  if (closing.length === 0) return;
+  const index = state.tabs.findIndex((tab) => closingIds.has(tab.id));
+  const tabs = state.tabs.filter((tab) => !closingIds.has(tab.id));
+  const splits = state.splits.filter((split) => !closingIds.has(split.leftTabId) && !closingIds.has(split.rightTabId));
+  const activeClosed = Boolean(state.activeTabId && closingIds.has(state.activeTabId));
+  const nextActive = activeClosed
+    ? (tabs[index]?.id ?? tabs[index - 1]?.id ?? null)
+    : activateNeighbor(tabs, tabIdValue, state.activeTabId);
+  state = withSplits({ tabs, activeTabId: nextActive, closed: !nextActive, splits, split: findSplit(splits, nextActive) });
+  for (const tab of closing) suppressedTabIds.add(tab.id);
+  if (!nextActive) {
+    holdSync = true;
+    const focus = closing.find((tab) => tab.id === tabIdValue) ?? closing[0];
+    closedKey = currentResourceKey(getWorkspaceNav(), focus.kind === "browser" ? focus.refId : null);
+  }
+  emit();
+  for (const tab of closing) releaseClosedTab(tab);
+  if (nextActive) activateWorkspaceTab(nextActive);
+}
+
+export function closeOtherWorkspaceTabs(tabIdValue: string) {
+  const keepIds = new Set(splitTabIds(tabIdValue));
+  const keep = new Set(
+    state.tabs.filter((tab) => keepIds.has(tab.id) || tab.pinned).map((tab) => tab.id),
+  );
+  const closing = state.tabs.filter((tab) => !keep.has(tab.id));
+  if (closing.length === 0) return;
+  for (const tab of closing) suppressedTabIds.add(tab.id);
+  for (const tab of closing) releaseClosedTab(tab);
+  const tabs = state.tabs.filter((tab) => keep.has(tab.id));
+  state = withSplits({
+    tabs,
+    activeTabId: tabIdValue,
+    closed: false,
+    splits: repairSplits(tabs, state.splits),
+    split: findSplit(state.splits, tabIdValue),
+  });
+  emit();
+  activateWorkspaceTab(tabIdValue);
+}
+
+export function setWorkspaceTabPinned(tabIdValue: string, pinned: boolean) {
+  const ids = new Set(splitTabIds(tabIdValue));
+  const tabs = sortPinned(state.tabs.map((tab) => (
+    ids.has(tab.id) ? { ...tab, pinned: pinned || undefined } : tab
+  )));
+  state = { ...state, tabs };
+  emit();
+}
+
+export function setWorkspaceTabColor(tabIdValue: string, color: string | null) {
+  const ids = new Set(splitTabIds(tabIdValue));
+  state = {
+    ...state,
+    tabs: state.tabs.map((tab) => (
+      ids.has(tab.id) ? { ...tab, color: color || undefined } : tab
+    )),
+  };
+  emit();
+}
+
+export function setWorkspaceTabTitle(tabIdValue: string, title: string | null) {
+  const nextTitle = title?.trim() || undefined;
+  const ids = new Set(splitTabIds(tabIdValue));
+  state = {
+    ...state,
+    tabs: state.tabs.map((tab) => (
+      ids.has(tab.id) ? { ...tab, title: nextTitle } : tab
+    )),
+  };
+  emit();
+}
+
+export function activateLastWorkspaceTab(kind?: WorkspaceTabKind) {
+  const tabs = kind ? state.tabs.filter((tab) => tab.kind === kind) : state.tabs.filter((tab) => tab.kind !== "browser");
+  const tab = [...tabs].reverse()[0];
+  if (tab) activateWorkspaceTab(tab.id);
+  return Boolean(tab);
+}
+
+export function workspaceSplitTabIds(split: WorkspaceSplit | null) {
+  if (!split) return [];
+  return [split.leftTabId, split.rightTabId];
+}

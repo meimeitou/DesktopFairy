@@ -32,7 +32,7 @@ macOS desktop Live2D companion app. Stack: **Electron** (shell) + **React 19 + T
 | `?window=chat` | `ChatApp` | Chat + Settings tab shell (760×680) |
 | `?window=tip&text=…` | `TipView` | Selection toolbar popup |
 
-**ChatApp** (`src/pages/ChatApp.tsx`) hosts `ChatPage` and `SettingsPage` as tabs, both mounted simultaneously with CSS visibility toggle (tab keep-alive — avoids losing chat state on tab switch). `?window=chat&view=settings` opens directly to settings tab.
+**ChatApp** (`src/pages/ChatApp.tsx`) hosts a left rail plus `ChatPage`, `TerminalPage`, and `KnowledgePage`. Chat, terminal, and the browser pane stay mounted. Browser pages open as top tabs. Settings opens as an overlay. `?window=chat&view=settings` opens the settings overlay.
 
 **Live2D pipeline**: `Live2DCanvas` (React component) → `Live2DController` (owns WebGL context + render loop) → `Live2DModel` (extends `CubismUserModel`, handles asset loading + per-frame update/draw). The `src/live2d/framework/` directory is the unmodified Cubism SDK; `src/live2d/core/` has the WASM type definitions. Import path `@framework` aliases to `src/live2d/framework`.
 

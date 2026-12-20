@@ -18,7 +18,16 @@
 
 .terminal-agent-drawer.open {
   margin-left: 12px;
-  box-shadow: var(--animal-shadow-lg);
+  box-shadow: var(--shadow-lg);
+}
+
+.terminal-agent-drawer.overlay.open {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  margin-left: 0;
+  z-index: 6;
 }
 
 .terminal-agent-drawer.resizing {
@@ -109,7 +118,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 18px 20px 8px;
+  padding: 18px 20px calc(var(--chat-composer-height, 96px) + 24px);
   display: flex;
   flex-direction: column;
   gap: 12px;

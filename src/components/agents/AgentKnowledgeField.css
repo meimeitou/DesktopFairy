@@ -61,7 +61,7 @@
   backdrop-filter: blur(16px);
 }
 
-.agent-kb-pop .animal-input {
+.agent-kb-pop input {
   margin-bottom: 4px;
 }
 

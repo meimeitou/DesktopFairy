@@ -57,10 +57,24 @@ export interface ChatTopic {
   /** Present only for host conversations (Terminal page host-chat view). */
   host?: HostTopicState;
   /**
-   * 会话归属界面。`"terminal"` = 终端页「本机」分组里新建的会话，
-   * 只在终端侧栏出现；缺省则属于聊天页（智能体）列表。
+   * 会话归属界面。`"terminal"` = 终端页会话，
+   * 不进智能体列表；缺省则属于聊天页（智能体）列表。
    */
   origin?: "terminal";
+  /** 绑定的终端标签。连接主机后，左侧对话用它找到右侧终端会话。 */
+  terminalTabId?: string;
+}
+
+export function isBoundTerminalTopic(topic: Pick<ChatTopic, "terminalTabId">) {
+  return typeof topic.terminalTabId === "string" && Boolean(topic.terminalTabId.trim());
+}
+
+export function isAgentRailTopic(topic: ChatTopic) {
+  return !topic.host && topic.origin !== "terminal" && !isBoundTerminalTopic(topic);
+}
+
+export function isChatPageTopic(topic: ChatTopic) {
+  return !topic.host && (isBoundTerminalTopic(topic) || topic.origin !== "terminal");
 }
 
 export interface ChatTopicsStore {
@@ -142,6 +156,11 @@ export function normalizeChatTopicsStore(
           host: normalizeHostTopicState((t as ChatTopic).host),
           origin:
             (t as ChatTopic).origin === "terminal" ? "terminal" : undefined,
+          terminalTabId:
+            typeof (t as ChatTopic).terminalTabId === "string" &&
+            (t as ChatTopic).terminalTabId!.trim()
+              ? (t as ChatTopic).terminalTabId!.trim()
+              : undefined,
         }))
     : [];
   const hostTopicIds = new Set(

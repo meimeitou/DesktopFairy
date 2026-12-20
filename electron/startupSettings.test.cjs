@@ -15,7 +15,8 @@ it('keeps startup alive and originals untouched when topic JSON is damaged', () 
   fs.writeFileSync(topicsFile, '{"topics":[');
   const result = initializeStartupSettings(settingsFile, topicsFile);
   expect(result.migrationError).toBeInstanceOf(SyntaxError);
-  expect(result.settings.agents.find((a) => a.id === 'terminal-assistant').soul).toBe('custom');
+  expect(result.settings.agents.some((a) => a.id === 'terminal-assistant')).toBe(false);
+  expect(result.settings.agents.some((a) => a.id === 'personal-assistant')).toBe(true);
   expect(fs.readFileSync(settingsFile, 'utf8')).toBe(settings);
   expect(fs.readFileSync(topicsFile, 'utf8')).toBe('{"topics":[');
 });
@@ -28,7 +29,8 @@ it('keeps startup alive when migration backup fails', () => {
   fs.writeFileSync(path.join(dir, 'terminal-assistant-migration-v1'), 'not a directory');
   const result = initializeStartupSettings(settingsFile, topicsFile);
   expect(result.migrationError).toBeTruthy();
-  expect(result.settings.agents.some((a) => a.id === 'terminal-assistant')).toBe(true);
+  expect(result.settings.agents.some((a) => a.id === 'personal-assistant')).toBe(true);
+  expect(result.settings.agents.some((a) => a.id === 'terminal-assistant')).toBe(false);
   expect(fs.readFileSync(settingsFile, 'utf8')).toBe(original);
 });
 
@@ -39,7 +41,9 @@ it('migrates normally when files are healthy', () => {
   fs.writeFileSync(topicsFile, '{"topics":[{"id":"one","agentId":"host-assistant"}]}');
   const result = initializeStartupSettings(settingsFile, topicsFile);
   expect(result.migrationError).toBeNull();
-  expect(JSON.parse(fs.readFileSync(topicsFile)).topics[0].agentId).toBe('terminal-assistant');
+  expect(JSON.parse(fs.readFileSync(topicsFile)).topics[0].agentId).toBe('personal-assistant');
+  expect(result.settings.agents.some((a) => a.id === 'personal-assistant')).toBe(true);
+  expect(result.settings.agents.some((a) => a.id === 'host-assistant')).toBe(false);
 });
 
 it('blocks the real topic-list fallback from overwriting corrupt data until recovery', async () => {
@@ -60,5 +64,6 @@ it('blocks the real topic-list fallback from overwriting corrupt data until reco
   fs.writeFileSync(topicsFile, '{"topics":[]}');
   error = null;
   const result = await handlers['chat:topics:list']({});
-  expect(result.topics.length).toBeGreaterThan(0);
+  expect(result.topics).toEqual([]);
+  expect(result.activeId).toBeNull();
 });

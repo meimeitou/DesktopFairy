@@ -1,11 +1,15 @@
 .vault-page { height: 100%; min-height: 0; color: var(--bone-200); display: flex; flex-direction: column; }
-.vault-layout { display: flex; flex: 1; min-height: 0; overflow: hidden; background: var(--animal-bg-color); border-radius: 12px; }
+.vault-layout { display: flex; flex: 1; min-height: 0; overflow: hidden; background: var(--content-bg); border-radius: 12px; }
 .vault-sidebar { width: 238px; flex-shrink: 0; display: flex; flex-direction: column; border-right: 1px solid var(--hairline); padding: 18px 12px 12px; }
 .vault-sidebar-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .vault-sidebar-heading h2 { font-size: 16px; margin: 0; color: var(--bone-100); }
 .vault-sidebar-tools { display: flex; align-items: center; gap: 4px; }
 .vault-sidebar-hint, .vault-readonly, .vault-search-hint { font-size: 12px; line-height: 1.7; color: var(--bone-500); }
-.vault-sidebar-hint { margin: 12px 4px 20px; }
+.vault-sidebar-hint { margin: 12px 4px 20px; text-wrap: pretty; }
+.vault-note-list { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+.vault-inline-preview, .vault-markdown-preview { margin-top: 12px; padding: 12px; border: 1px solid var(--hairline); border-radius: 12px; background: var(--ink-850); }
+.vault-inline-preview header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.vault-inline-preview h2 { margin: 0; font-size: 14px; color: var(--bone-100); }
 .vault-list { display: flex; flex-direction: column; gap: 4px; flex: 1; min-height: 0; overflow-y: auto; }
 .vault-list .vault-list-item { position: relative; display: flex; align-items: stretch; gap: 2px; min-height: 64px; flex-shrink: 0; border-radius: 12px; }
 .vault-list-item-select { display: flex; flex: 1; min-width: 0; height: auto; justify-content: flex-start; gap: 10px; padding: 10px; text-align: left; white-space: normal; }
@@ -31,7 +35,7 @@
 .vault-status { display: flex; flex-wrap: wrap; gap: 8px 20px; font-size: 12px; margin-top: 20px; font-variant-numeric: tabular-nums; }
 .vault-status > span:first-child { font-weight: 700; }
 .vault-errors summary { cursor: pointer; width: fit-content; }
-.vault-settings-modal [class*="animal-body"], .vault-preview-modal [class*="animal-body"] { display: flex; flex-direction: column; align-items: stretch; }
+.vault-settings-modal form, .vault-preview-modal { display: flex; flex-direction: column; align-items: stretch; width: 100%; }
 .vault-config-fields { display: grid; gap: 12px; width: 100%; padding-top: 4px; font-size: 14px; }
 .vault-config-fields .vault-settings-target { margin: 0 0 4px; }
 .vault-config-fields .vault-settings-target strong { color: var(--bone-100); }
@@ -60,7 +64,7 @@
 .vault-source-line code { padding-right: 16px; white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
 .vault-preview-pagination { display: flex; justify-content: space-between; margin-top: 14px; }
 .vault-search-hint { margin-top: 28px; max-width: 65ch; }
-.vault-error { padding: 10px 14px; background: var(--ink-850); color: var(--animal-error-color, var(--bone-100)); font-size: 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; overflow-wrap: anywhere; }
+.vault-error { padding: 10px 14px; background: var(--ink-850); color: var(--rust, var(--bone-100)); font-size: 12px; display: flex; align-items: center; justify-content: space-between; gap: 12px; overflow-wrap: anywhere; }
 .vault-errors { margin-top: 14px; font-size: 12px; color: var(--bone-300); }
 .vault-errors ul { padding-left: 20px; overflow-wrap: anywhere; line-height: 1.8; }
 .vault-empty { display: flex; min-height: 400px; flex-direction: column; align-items: flex-start; justify-content: center; max-width: 58ch; margin: 0 auto; }
@@ -68,7 +72,6 @@
 .vault-empty p { color: var(--bone-500); font-size: 13px; line-height: 1.8; }
 .vault-empty button { margin: 14px 0 8px; }
 .vault-page :is(button, summary, input, textarea):focus-visible { outline: 2px solid var(--persimmon); outline-offset: 3px; }
-.vault-page [class^="animal-wrapper"] :is(input, textarea):focus-visible { outline: none; }
 @media (max-width: 800px) {
   .vault-sidebar { width: 190px; padding-inline: 8px; }
   .vault-heading { flex-direction: column; }

@@ -173,11 +173,8 @@
   border-bottom: 1px solid var(--hairline);
 }
 
-.model-selector-search-wrap [class^="animal-wrapper"] {
+.model-selector-search-wrap input {
   width: 100%;
-}
-
-.model-selector-search-wrap [class^="animal-wrapper"] input {
   font-size: 12px;
 }
 

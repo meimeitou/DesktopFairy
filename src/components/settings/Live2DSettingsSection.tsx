@@ -10,6 +10,7 @@ import {
 } from "../../shared/settings";
 import { notifyLive2DSpeechBubble } from "../../shared/speechBubble";
 import { isLocalModelPath, modelDisplayName } from "../../shared/live2dPaths";
+import Live2DPreview from "./Live2DPreview";
 
 const api = window.electronAPI;
 
@@ -353,6 +354,21 @@ export default function Live2DSettingsSection({ settings, onChange }: Props) {
 
   const hasMotions = caps.motionGroups.length > 0;
   const hasExpressions = caps.expressions.length > 0;
+  const [modelHidden, setModelHidden] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void api.invoke("live2d:is_hidden").then((hidden) => {
+      if (!cancelled) setModelHidden(Boolean(hidden));
+    }).catch(() => {});
+    const off = api.onMainWindowVisibilityChanged?.((visible) => {
+      setModelHidden(!visible);
+    });
+    return () => {
+      cancelled = true;
+      off?.();
+    };
+  }, []);
 
   const tabItems: {
     key: Live2DSettingsTab;
@@ -429,21 +445,33 @@ export default function Live2DSettingsSection({ settings, onChange }: Props) {
           </div>
 
           <div className="field">
+            <FieldHead hint="在设置里预览当前角色。桌宠隐藏时，试演按钮不可用。">
+              预览
+            </FieldHead>
+            <Live2DPreview modelPath={settings.modelPath} />
+          </div>
+
+          <div className="field">
             <FieldHead hint="试播当前模型的动作与表情。模型未配置时按钮不可用。">
               试演
             </FieldHead>
             <div className="live2d-action-row">
-              <Button variant="outline" size="sm" onClick={() => sendCommand("random_motion")} disabled={!hasMotions} title={hasMotions ? "随机播放动作" : "当前模型未配置动作"}>
+              <Button variant="outline" size="sm" onClick={() => sendCommand("random_motion")} disabled={!hasMotions || modelHidden} title={modelHidden ? "桌宠已隐藏，先显示角色后再试演" : hasMotions ? "随机播放动作" : "当前模型未配置动作"}>
                 切换动作
               </Button>
-              <Button variant="outline" size="sm" onClick={() => sendCommand("next_expression")} disabled={!hasExpressions} title={
-                  hasExpressions
+              <Button variant="outline" size="sm" onClick={() => sendCommand("next_expression")} disabled={!hasExpressions || modelHidden} title={
+                  modelHidden
+                    ? "桌宠已隐藏，先显示角色后再试演"
+                    : hasExpressions
                     ? `依次切换表情（共 ${caps.expressions.length} 个）`
                     : "当前模型未配置表情"
                 }>
                 下一个表情
               </Button>
             </div>
+            {modelHidden ? (
+              <p className="live2d-status-line">桌宠当前已隐藏，试演按钮不可用。上方预览仍可查看角色。</p>
+            ) : null}
             {!hasMotions && !hasExpressions ? (
               <p className="live2d-status-line">当前模型没有动作或表情。</p>
             ) : hasExpressions ? (

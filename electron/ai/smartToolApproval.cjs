@@ -71,7 +71,7 @@ async function modelApproves(sample, question, deps) {
 
 function terminalReady(deps) {
   const id = deps.terminalSessionId;
-  if (!id || deps.context !== 'terminal') return false;
+  if (!id || (deps.context !== 'terminal' && deps.context !== 'terminal-remote')) return false;
   const service = id.startsWith('ssh_') ? require('../sshService.cjs') : require('../ptyService.cjs');
   const session = service.getOwnedSession(id, deps.sender);
   return !session.pendingUserInput && !session.commandRunning && !session.capture;

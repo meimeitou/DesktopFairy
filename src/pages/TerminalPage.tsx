@@ -1,6 +1,5 @@
 import { readTerminalAgentRecovery, forgetTerminalAgent, hydrateTerminalAgent } from "../shared/terminalAgentRecovery";
 import { Button } from "@cherrystudio/ui";
-import { Smile } from "lucide-react";
 
 import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { Terminal } from "@xterm/xterm";
@@ -12,8 +11,19 @@ import { SearchAddon } from "@xterm/addon-search";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import "@xterm/xterm/css/xterm.css";
 import "./TerminalPage.css";
+import { publishWorkspaceStatus } from "../shared/workspaceStatus";
+import { openWorkspaceSettings, publishTerminalRail } from "../shared/workspaceNav";
+import { activateWorkspaceTab } from "../shared/workspaceTabs";
+import { connectHostWorkspace, openBoundHostSession } from "../shared/hostWorkspace";
+import { setTerminalSession } from "../shared/terminalSessionRegistry";
 import AgentSettingsModal from "../components/agents/AgentSettingsModal";
-import TerminalAgentDrawer from "../components/terminal/TerminalAgentDrawer";
+import WorkspaceSplitResize from "../components/WorkspaceSplitResize";
+import { useWorkspaceSplitRatio } from "../hooks/useWorkspaceSplitRatio";
+import {
+  defaultSplitLeftFraction,
+  splitLayoutKey,
+  type WorkspaceSplitPaneKind,
+} from "../shared/workspaceSplitRatio";
 import TerminalSelectionTooltip from "../components/terminal/TerminalSelectionTooltip";
 import TerminalContextMenu from "../components/terminal/TerminalContextMenu";
 import TerminalSearchBar from "../components/terminal/TerminalSearchBar";
@@ -34,6 +44,7 @@ import {
   type SshHost,
   type SshCredential,
   type TerminalSettings,
+  getDefaultAssistant,
 } from "../shared/settings";
 import {
   flushSettingsSave,
@@ -51,7 +62,6 @@ import type { CursorStyle } from "../shared/terminalSettings";
 import TerminalEmptyState from "../components/terminal/TerminalEmptyState";
 import type { ChatTopic } from "../shared/chatSession";
 import { takeTerminalCommands } from "../shared/panelHandoff";
-import { TERMINAL_ASSISTANT_ID, findAgentById } from "../shared/agent";
 import { abortTopicStream } from "../services/aiTransport/IpcChatTransport";
 import { pasteTerminalText } from "../shared/terminalPaste";
 import { captureTerminalSnapshot } from "../shared/terminalContext";
@@ -69,8 +79,33 @@ function quoteForUnix(p: string): string {
   return `'${p.replace(/'/g, "'\\''")}'`;
 }
 
+/** xterm 在隐藏或尚未完成 open 时，fit/scroll/refresh 会读到空的 dimensions。 */
+function fitOpenedTerminal(xterm: TerminalType | null, fitAddon: FitAddon | null) {
+  if (!xterm || !fitAddon) return false;
+  const host = xterm.element?.parentElement;
+  if (!host || host.clientWidth < 2 || host.clientHeight < 2) return false;
+  try {
+    fitAddon.fit();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function refreshOpenedTerminal(xterm: TerminalType | null, focus = false) {
+  if (!xterm || xterm.rows < 1) return;
+  try {
+    xterm.scrollToBottom();
+    xterm.refresh(0, xterm.rows - 1);
+    if (focus) xterm.focus();
+  } catch {
+    /* renderer dimensions are not ready */
+  }
+}
+
 function TerminalInstance({
   isActive,
+  visible = isActive,
   tabId,
   cwd,
   launchCommand,
@@ -86,9 +121,15 @@ function TerminalInstance({
   onSearchAddonDispose,
   onContextMenu,
   requestPasteConfirm,
+  fitKey,
+  paneOrder,
+  onMouseDown,
 }: {
   isActive: boolean;
+  visible?: boolean;
   tabId: string;
+  paneOrder?: number;
+  onMouseDown?: () => void;
   cwd?: string;
   launchCommand?: string;
   sshHost?: SshHost;
@@ -103,6 +144,7 @@ function TerminalInstance({
   onSearchAddonDispose?: (tabId: string) => void;
   onContextMenu?: (tabId: string, x: number, y: number) => void;
   requestPasteConfirm: (normalized: string) => Promise<boolean>;
+  fitKey?: string;
 }) {
   const terminalRef = useRef<HTMLDivElement>(null);
   const shellRef = useRef<HTMLDivElement>(null);
@@ -163,7 +205,7 @@ function TerminalInstance({
     xterm.loadAddon(searchAddon);
     onSearchAddonReady?.(tabId, xterm, searchAddon);
     xterm.open(terminalRef.current);
-    fitAddon.fit();
+    fitOpenedTerminal(xterm, fitAddon);
 
     xtermRef.current = xterm;
     fitAddonRef.current = fitAddon;
@@ -355,7 +397,7 @@ function TerminalInstance({
       if (resizeTimerRef.current) clearTimeout(resizeTimerRef.current);
       resizeTimerRef.current = setTimeout(() => {
         requestAnimationFrame(() => {
-          if (fitAddonRef.current) fitAddonRef.current.fit();
+          fitOpenedTerminal(xtermRef.current, fitAddonRef.current);
         });
       }, 100);
     };
@@ -411,29 +453,25 @@ function TerminalInstance({
     xterm.options.fontFamily = terminalSettings.fontFamily;
     xterm.options.scrollback = terminalSettings.scrollback;
     xterm.options.cursorStyle = toXtermCursorStyle(terminalSettings.cursorStyle);
-    fitAddonRef.current?.fit();
+    fitOpenedTerminal(xterm, fitAddonRef.current);
   }, [terminalSettings]);
 
   useEffect(() => {
-    if (!isActive || !terminalRef.current || !fitAddonRef.current) return;
+    if (!visible || !terminalRef.current || !fitAddonRef.current) return;
 
     const el = terminalRef.current;
 
     const doFit = () => {
-      fitAddonRef.current?.fit();
       const xterm = xtermRef.current;
-      if (xterm) {
-        // fit() triggers an internal reflow that preserves the viewport's top
-        // edge rather than its bottom — call scrollToBottom immediately to
-        // correct the apparent "jump to middle" when switching tabs.
-        xterm.scrollToBottom();
-        requestAnimationFrame(() => {
-          // Second pass after reflow settles, then refresh + focus.
-          xterm.scrollToBottom();
-          xterm.refresh(0, xterm.rows - 1);
-          xterm.focus();
-        });
-      }
+      if (!fitOpenedTerminal(xterm, fitAddonRef.current) || !xterm) return;
+      // fit() triggers an internal reflow that preserves the viewport's top
+      // edge rather than its bottom — call scrollToBottom immediately to
+      // correct the apparent "jump to middle" when switching tabs.
+      refreshOpenedTerminal(xterm);
+      requestAnimationFrame(() => {
+        // Second pass after reflow settles, then refresh. Focus only when this pane is focused.
+        refreshOpenedTerminal(xterm, isActiveRef.current);
+      });
     };
 
     if (el.clientWidth > 0 && el.clientHeight > 0) {
@@ -452,12 +490,30 @@ function TerminalInstance({
     });
     ro.observe(el);
     return () => ro.disconnect();
+  }, [visible]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const timer = window.setTimeout(() => {
+      const xterm = xtermRef.current;
+      if (!fitOpenedTerminal(xterm, fitAddonRef.current) || !xterm) return;
+      refreshOpenedTerminal(xterm);
+    }, 240);
+    return () => window.clearTimeout(timer);
+  }, [fitKey, visible]);
+
+  useEffect(() => {
+    if (!isActive) return;
+    xtermRef.current?.focus();
   }, [isActive]);
 
   return (
     <div
       ref={shellRef}
-      className={`terminal-instance${isActive ? " active" : ""}`}
+      className={`terminal-instance${visible ? " active" : ""}${isActive ? " focused" : ""}`}
+      data-split-side={paneOrder == null ? undefined : paneOrder === 0 ? "left" : "right"}
+      style={paneOrder == null ? undefined : { order: paneOrder }}
+      onMouseDown={onMouseDown}
     >
       {/* xterm 必须挂在无 padding 的内容盒上。FitAddon 读的是父元素 border-box，
           padding 留在外层时画面会按外框尺寸布局，再被内边距挤偏。 */}
@@ -468,12 +524,49 @@ function TerminalInstance({
 
 export default function TerminalPage({
   isActive = false,
+  hideSidebar = false,
+  splitWithChat = false,
+  visibleTabIds,
+  focusedTabId = null,
 }: {
   isActive?: boolean;
+  hideSidebar?: boolean;
+  splitWithChat?: boolean;
+  visibleTabIds?: string[];
+  focusedTabId?: string | null;
 }) {
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string>("");
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [companionTabId, setCompanionTabId] = useState<string>("");
+  const pageRef = useRef<HTMLDivElement>(null);
+  const [pageWidth, setPageWidth] = useState(0);
+
+  useEffect(() => {
+    const sessions = tabs
+      .filter((tab) => tab.kind !== "settings")
+      .map((tab) => ({ id: tab.id, title: tab.title || "终端" }));
+    (window as Window & { __dfTerminals?: Array<{ id: string; title: string }> }).__dfTerminals = sessions;
+    publishWorkspaceStatus({ terminalCount: sessions.length });
+  }, [tabs]);
+
+  useEffect(() => {
+    const onSelect = (event: Event) => {
+      const tabId = (event as CustomEvent<string>).detail;
+      if (tabId) setActiveTabId(tabId);
+    };
+    window.addEventListener("terminal:select", onSelect);
+    return () => window.removeEventListener("terminal:select", onSelect);
+  }, []);
+
+  useEffect(() => {
+    const el = pageRef.current;
+    if (!el) return;
+    const update = () => setPageWidth(el.clientWidth);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   const [awaitingReconnect, setAwaitingReconnect] = useState<Set<string>>(new Set());
   const recoveredTabIds = useRef(new Set<string>());
   useEffect(() => {
@@ -495,7 +588,6 @@ export default function TerminalPage({
       setAwaitingReconnect((prev) => new Set([...prev, ...recovered.map((tab) => tab.id)]));
       setTabs((prev) => [...prev, ...recovered.filter((r) => !prev.some((t) => t.id === r.id))]);
       setActiveTabId((prev) => prev || recovered[0].id);
-      setDrawerOpen(true);
     })();
     return () => { active = false; };
   }, []);
@@ -581,6 +673,7 @@ export default function TerminalPage({
   const handleSessionReady = useCallback(
     (tabId: string, sessionId: string, kind: "terminal" | "ssh") => {
       sessionMapRef.current.set(tabId, { sessionId, kind });
+      setTerminalSession(tabId, sessionId);
       flushPendingCommands(tabId);
     },
     [flushPendingCommands],
@@ -589,6 +682,7 @@ export default function TerminalPage({
   const handleSessionEnd = useCallback((tabId: string) => {
     sessionMapRef.current.delete(tabId);
     pendingCommandMapRef.current.delete(tabId);
+    setTerminalSession(tabId, null);
   }, []);
 
   // SSH 会话退出时自动关闭对应 tab。用 ref 持有 activeTabId 保持稳定 identity，
@@ -651,7 +745,6 @@ export default function TerminalPage({
       (t) => t.kind === "terminal" || t.kind === "ssh",
     );
     if (!hasSession) {
-      setDrawerOpen(false);
       setSearchEntry(null);
       setSelectionTip(null);
       setContextMenu(null);
@@ -679,17 +772,6 @@ export default function TerminalPage({
     closeTabById(tabId);
   }, [closeTabById]);
 
-  const getActiveSessionId = useCallback(() => {
-    return sessionMapRef.current.get(activeTabId)?.sessionId;
-  }, [activeTabId]);
-
-  const getTerminalContext = useCallback((tabId: string, sessionId: string) => {
-    if (sessionMapRef.current.get(tabId)?.sessionId !== sessionId) return;
-    const terminal = searchRegistryRef.current.get(tabId)?.xterm;
-    const snapshot = terminal && captureTerminalSnapshot(terminal);
-    return snapshot && { ...snapshot, sessionId };
-  }, []);
-
   useEffect(() => window.electronAPI.onTerminalContextRequest?.(({ id, tabId, sessionId, mode }) => {
     const terminal = searchRegistryRef.current.get(tabId)?.xterm;
     const matches = () => sessionMapRef.current.get(tabId)?.sessionId === sessionId &&
@@ -707,50 +789,32 @@ export default function TerminalPage({
 
   const handleOpenSettings = useCallback(
     (section?: TerminalSettingsSection) => {
-      if (section) {
-        setSettingsSectionRequest((prev) => ({ section, nonce: prev.nonce + 1 }));
-      }
-      const existing = tabsRef.current.find((t) => t.kind === "settings");
-      if (existing) {
-        activateTab(existing.id);
-        return;
-      }
-      const newId = `settings_${Date.now()}`;
-      setTabs((prev) => [...prev, { id: newId, title: "设置", kind: "settings" }]);
-      activateTab(newId);
+      const tab = section === "appearance" ? "terminal" : section === "credentials" ? "credentials" : "ssh";
+      openWorkspaceSettings({ tab });
     },
-    [activateTab],
+    [],
   );
 
-  // 打开终端助手设置弹窗：与抽屉同款兜底（terminalAgentId 失效时回退 builtinRole）。
-  const terminalAgentId =
-    findAgentById(settings.agents, settings.terminalAgentId)?.id ??
-    settings.agents.find((a) => a.builtinRole === "terminal-assistant")?.id ??
-    null;
+  const defaultAgentId = getDefaultAssistant(settings)?.id ?? null;
   const [agentSettingsOpen, setAgentSettingsOpen] = useState(false);
   const [editingTopicAgentId, setEditingTopicAgentId] = useState<string | null>(null);
-
-  // 助手抽屉右上角的齿轮：原地打开助手设置弹窗。
-  const handleOpenTerminalAgentSettings = useCallback(() => {
-    setAgentSettingsOpen(true);
-  }, []);
 
   // 侧栏分组标题的编辑按钮：跳到终端设置的 SSH 分区并弹出该主机的编辑窗。
   const handleEditHostFromSidebar = useCallback(
     (hostId: string) => {
-      setHostEditRequest((prev) => ({ hostId, nonce: prev.nonce + 1 }));
-      handleOpenSettings("ssh");
+      openWorkspaceSettings({ tab: "ssh", hostId });
     },
-    [handleOpenSettings],
+    [],
   );
 
   const handleConnectSsh = useCallback((hostId: string) => {
     const host = settings.sshHosts.find((h) => h.id === hostId);
-    if (!host) return;
+    if (!host) return "";
     const newId = `ssh_${Date.now()}_${Math.random().toString(36).slice(2)}`;
     setTabs((prev) => [...prev, { id: newId, title: host.name, kind: "ssh", sshHostId: hostId }]);
     activateTab(newId);
     handleSettingsChange({ sshRecent: appendSshRecent(settings.sshRecent, host) });
+    return newId;
   }, [settings.sshHosts, settings.sshRecent, handleSettingsChange, activateTab]);
 
   // 快速连接：临时主机不持久化，直接挂到 Tab 上建立 SSH 会话
@@ -760,16 +824,17 @@ export default function TerminalPage({
     setTabs((prev) => [...prev, { id: newId, title, kind: "ssh", sshHost: host }]);
     activateTab(newId);
     handleSettingsChange({ sshRecent: appendSshRecent(settings.sshRecent, host) });
+    return newId;
   }, [settings.sshRecent, handleSettingsChange, activateTab]);
 
   const handleOpenRecent = useCallback(
     (entry: SshRecentEntry) => {
       const target = resolveSshRecentTarget(entry, settings.sshHosts);
       if (target.type === "saved") {
-        handleConnectSsh(target.id);
+        void connectHostWorkspace({ kind: "host", hostId: target.id });
         return;
       }
-      handleQuickConnect(target.host);
+      void connectHostWorkspace({ kind: "quick", host: target.host });
     },
     [settings.sshHosts, handleConnectSsh, handleQuickConnect],
   );
@@ -826,10 +891,10 @@ export default function TerminalPage({
       if (creatingTopicRef.current) return;
       creatingTopicRef.current = true;
       try {
-        const agent = findAgentById(settings.agents, settings.terminalAgentId || TERMINAL_ASSISTANT_ID);
+        const agent = getDefaultAssistant(settings);
         const result = (await api.invoke("chat:topics:create", {
           name: "",
-          agentId: settings.terminalAgentId || TERMINAL_ASSISTANT_ID,
+          agentId: agent?.id,
           chatMode: agent?.chatMode ?? "normal",
           knowledgeBaseIds: agent?.knowledgeBaseIds || [],
           hostId,
@@ -846,24 +911,24 @@ export default function TerminalPage({
         creatingTopicRef.current = false;
       }
     },
-    [openConversationTab, refreshTopics, settings.terminalAgentId, settings.agents],
+    [openConversationTab, refreshTopics, settings],
   );
 
-  // 本机对话：使用统一终端助手，带 origin="terminal" 标记，只属于终端页。
+  // 本机对话：使用当前默认助手，带 origin="terminal" 标记，只属于终端页。
   const handleNewLocalConversation = useCallback(async () => {
     if (creatingTopicRef.current) return;
     creatingTopicRef.current = true;
     try {
-      const terminalAgent = findAgentById(settings.agents, settings.terminalAgentId || TERMINAL_ASSISTANT_ID);
+      const defaultAgent = getDefaultAssistant(settings);
       const result = (await api.invoke("chat:topics:create", {
         name: "",
-        agentId: settings.terminalAgentId || TERMINAL_ASSISTANT_ID,
-        chatMode: terminalAgent?.chatMode ?? "normal",
+        agentId: defaultAgent?.id,
+        chatMode: defaultAgent?.chatMode ?? "normal",
         // 标记归属：这类会话只出现在终端页「本机」分组，不进智能体列表。
         origin: "terminal",
         // 与聊天页新建一致：把智能体默认知识库固化到会话上，面板据此发送。
-        ...(terminalAgent && terminalAgent.knowledgeBaseIds.length > 0
-          ? { knowledgeBaseIds: terminalAgent.knowledgeBaseIds }
+        ...(defaultAgent && defaultAgent.knowledgeBaseIds.length > 0
+          ? { knowledgeBaseIds: defaultAgent.knowledgeBaseIds }
           : {}),
       })) as { ok?: boolean; topic?: ChatTopic };
       if (!result?.ok || !result.topic) {
@@ -876,7 +941,7 @@ export default function TerminalPage({
     } finally {
       creatingTopicRef.current = false;
     }
-  }, [openConversationTab, refreshTopics, settings.agents, settings.terminalAgentId]);
+  }, [openConversationTab, refreshTopics, settings]);
 
   // 聊天页与终端页各挂一份 topics（两页都 keep-alive），改动后互相通知刷新。
   useEffect(() => {
@@ -1002,14 +1067,9 @@ export default function TerminalPage({
     [contextMenu, pasteCommandToTab],
   );
 
-  // OSC 0/2 title reports from the shell (e.g. after `cd` or running a command)
-  // are already trimmed + truncated to 30 chars inside TerminalInstance before
-  // being forwarded here. Empty deps: stable identity so TerminalInstance's
-  // useEffect doesn't re-run.
-  const handleTitleChange = useCallback((tabId: string, title: string) => {
-    setTabs((prev) =>
-      prev.map((t) => (t.id === tabId ? { ...t, title } : t)),
-    );
+  // OSC 0/2 会把本机/主机标签改成 shell 提示符。首页 tab 和左栏要保留主机身份标题。
+  const handleTitleChange = useCallback((_tabId: string, _title: string) => {
+    /* keep session titles such as 本机 / host name */
   }, []);
 
   // 空依赖：稳定 identity，避免触发 TerminalInstance 的终端创建 useEffect 重跑。
@@ -1045,11 +1105,12 @@ export default function TerminalPage({
     return () => window.removeEventListener("terminal:run-command", flush);
   }, [activeTabId, pasteCommandToTab]);
 
-  const handleAddTab = useCallback(() => {
+  const handleAddTab = useCallback((title?: string) => {
     const newId = `tab_${Date.now()}_${Math.random().toString(36).slice(2)}`;
-    const newTitle = `终端 ${nextTabIndex.current++}`;
+    const newTitle = typeof title === "string" && title.trim() ? title.trim() : `终端 ${nextTabIndex.current++}`;
     setTabs((prev) => [...prev, { id: newId, title: newTitle, kind: "terminal" as const }]);
     activateTab(newId);
+    return { tabId: newId, title: newTitle };
   }, [activateTab]);
 
   const requestCloseTab = useCallback(async (id: string) => {
@@ -1087,7 +1148,7 @@ export default function TerminalPage({
 
   const handleNewTerminalForGroup = useCallback(
     (group: SidebarGroup) => {
-      if (group.kind === "local") handleAddTab();
+      if (group.kind === "local") handleAddTab("本机");
       else if (group.kind === "host" && group.hostId) handleConnectSsh(group.hostId);
       else if (group.kind === "quick" && group.quickHost) handleQuickConnect(group.quickHost);
     },
@@ -1110,12 +1171,25 @@ export default function TerminalPage({
     (item: SidebarItem) => {
       if (item.tabId) {
         activateTab(item.tabId);
+        const tab = tabsRef.current.find((entry) => entry.id === item.tabId);
+        if (!splitWithChat && !visibleTabIds?.length && tab?.kind === "host-chat") {
+          const topic = topics.find((entry) => entry.id === tab.topicId);
+          const hostId = topic?.host?.hostId;
+          const mate = tabsRef.current.find((entry) =>
+            hostId
+              ? entry.kind === "ssh" && entry.sshHostId === hostId
+              : entry.kind === "terminal",
+          );
+          setCompanionTabId(mate && pageWidth >= 720 ? mate.id : "");
+        } else {
+          setCompanionTabId("");
+        }
         return;
       }
       const topic = topics.find((t) => t.id === item.topicId);
       if (topic) openConversationTab(topic);
     },
-    [activateTab, topics, openConversationTab],
+    [activateTab, topics, openConversationTab, splitWithChat, pageWidth, visibleTabIds],
   );
 
   const handleDeleteSidebarItem = useCallback(
@@ -1144,13 +1218,22 @@ export default function TerminalPage({
   }, [activeTabId, requestCloseTab]);
 
   useEffect(() => {
+    const onCloseTab = (event: Event) => {
+      const tabId = (event as CustomEvent<string>).detail;
+      if (typeof tabId === "string" && tabId) void requestCloseTab(tabId);
+    };
+    window.addEventListener("terminal:close-tab", onCloseTab);
+    return () => window.removeEventListener("terminal:close-tab", onCloseTab);
+  }, [requestCloseTab]);
+
+  useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!isActive) return;
 
       if (e.metaKey && e.key === "t") {
         e.preventDefault();
-        handleAddTab();
-      } else if ((e.metaKey || e.ctrlKey) && e.key === "w") {
+        handleAddTab("本机");
+      } else if (!hideSidebar && (e.metaKey || e.ctrlKey) && e.key === "w") {
         e.preventDefault();
         void handleCloseActiveTab();
       } else if (e.metaKey && e.key === "f") {
@@ -1164,7 +1247,7 @@ export default function TerminalPage({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isActive, handleAddTab, handleCloseActiveTab, activeTabId]);
+  }, [isActive, handleAddTab, handleCloseActiveTab, activeTabId, hideSidebar]);
 
   const toggleSidebar = useCallback(() => {
     setSidebarCollapsed((collapsed) => {
@@ -1201,24 +1284,154 @@ export default function TerminalPage({
   );
 
   const groups = useMemo(
-    () => buildSidebarGroups(tabs, topics, settings.sshHosts, activityAt),
+    () => buildSidebarGroups(tabs, topics, settings.sshHosts, activityAt).map((group) => ({
+      ...group,
+      items: group.items.map((item) => {
+        if (item.kind === "terminal") return { ...item, title: "本机" };
+        if (item.kind === "ssh") return { ...item, title: group.label };
+        return item;
+      }),
+    })),
     [tabs, topics, settings.sshHosts, activityAt],
   );
 
-  const hasSessionTab = tabs.some((t) => t.kind === "terminal" || t.kind === "ssh");
-  // 抽屉按钮压在内容区右下角：只有当前标签是终端/SSH 时才显示，
-  // 否则会盖住对话页的发送按钮。
-  const activeIsSession = tabs.some(
-    (t) => t.id === activeTabId && (t.kind === "terminal" || t.kind === "ssh"),
-  );
   const settingsActive = tabs.some(
     (t) => t.kind === "settings" && t.id === activeTabId,
   );
 
+  const effectiveSidebarCollapsed = hideSidebar || sidebarCollapsed;
+  const paneVisible = (tabId: string) => (
+    visibleTabIds?.length ? visibleTabIds.includes(tabId) : tabId === activeTabId || tabId === companionTabId
+  );
+  const splitPanes = (visibleTabIds?.length ?? 0) > 1 || Boolean(companionTabId);
+  const splitPaneIds = visibleTabIds?.length ? visibleTabIds : [activeTabId, companionTabId].filter((id): id is string => Boolean(id));
+  const splitPaneKind = (tabId: string | undefined): WorkspaceSplitPaneKind => (
+    tabs.find((tab) => tab.id === tabId)?.kind === "host-chat" ? "chat" : "terminal"
+  );
+  const splitLeftKind = splitPaneKind(splitPaneIds[0]);
+  const splitRightKind = splitPaneKind(splitPaneIds[1]);
+  const splitWrapperRef = useRef<HTMLDivElement | null>(null);
+  const splitRatio = useWorkspaceSplitRatio(
+    splitPanes,
+    splitLayoutKey(splitLeftKind, splitRightKind),
+    defaultSplitLeftFraction(splitLeftKind, splitRightKind),
+  );
+  const paneFocused = (tabId: string) => {
+    if (!paneVisible(tabId) || !isActive) return false;
+    if (focusedTabId) return tabId === focusedTabId;
+    return tabId === activeTabId;
+  };
+  const paneOrder = (tabId: string) => {
+    if (!visibleTabIds?.length) return undefined;
+    const index = visibleTabIds.indexOf(tabId);
+    return index < 0 ? undefined : index;
+  };
+  const focusPaneTab = (tabId: string) => {
+    if (!splitPanes) return;
+    activateWorkspaceTab(`terminal:${tabId}`);
+  };
+
+  useEffect(() => {
+    publishTerminalRail({ groups, activeTabId, topicStatus, ready: true });
+  }, [groups, activeTabId, topicStatus]);
+
+  useEffect(() => {
+    const onSelectItem = (event: Event) => {
+      const item = (event as CustomEvent<SidebarItem>).detail;
+      if (item) handleSelectSidebarItem(item);
+    };
+    const onDeleteItem = (event: Event) => {
+      const item = (event as CustomEvent<SidebarItem>).detail;
+      if (item) handleDeleteSidebarItem(item);
+    };
+    const onOpenTopic = (event: Event) => {
+      const topicId = (event as CustomEvent<string>).detail;
+      const topic = topics.find((entry) => entry.id === topicId);
+      if (topic) openConversationTab(topic);
+    };
+    const onNewTerminal = (event: Event) => {
+      const key = (event as CustomEvent<string>).detail;
+      const group = groups.find((entry) => entry.key === key) ?? (key === "local" ? groups.find((entry) => entry.kind === "local") : undefined);
+      if (group) handleNewTerminalForGroup(group);
+      else if (key === "local") handleAddTab("本机");
+      else if (key.startsWith("host:")) handleConnectSsh(key.slice("host:".length));
+    };
+    const onNewConversation = (event: Event) => {
+      const key = (event as CustomEvent<string>).detail;
+      if (key === "local") void connectHostWorkspace({ kind: "local" });
+      else if (key.startsWith("host:")) void connectHostWorkspace({ kind: "host", hostId: key.slice("host:".length) });
+    };
+    const onConnectHost = (event: Event) => {
+      const hostId = (event as CustomEvent<string>).detail;
+      if (hostId) void connectHostWorkspace({ kind: "host", hostId });
+    };
+    const onQuickConnect = (event: Event) => {
+      const host = (event as CustomEvent<SshHost>).detail;
+      if (host) void connectHostWorkspace({ kind: "quick", host });
+    };
+    const onOpenSession = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        requestId?: string;
+        target?: { kind: "local" } | { kind: "host"; hostId: string } | { kind: "quick"; host: SshHost };
+      }>).detail;
+      const target = detail?.target;
+      if (!detail?.requestId || !target) return;
+      try {
+        if (target.kind === "local") {
+          const opened = handleAddTab("本机");
+          window.dispatchEvent(new CustomEvent("terminal:session-opened", {
+            detail: { requestId: detail.requestId, tabId: opened.tabId, title: "本机" },
+          }));
+          return;
+        }
+        if (target.kind === "host") {
+          const tabId = handleConnectSsh(target.hostId);
+          const host = settings.sshHosts.find((item) => item.id === target.hostId);
+          if (!tabId) throw new Error("主机不存在");
+          window.dispatchEvent(new CustomEvent("terminal:session-opened", {
+            detail: { requestId: detail.requestId, tabId, title: host?.name || "终端" },
+          }));
+          return;
+        }
+        const tabId = handleQuickConnect(target.host);
+        window.dispatchEvent(new CustomEvent("terminal:session-opened", {
+          detail: {
+            requestId: detail.requestId,
+            tabId,
+            title: target.host.name || `${target.host.user}@${target.host.host}`,
+          },
+        }));
+      } catch (error) {
+        window.dispatchEvent(new CustomEvent("terminal:session-opened", {
+          detail: { requestId: detail.requestId, error: error instanceof Error ? error.message : "打开终端失败" },
+        }));
+      }
+    };
+    window.addEventListener("terminal:select-item", onSelectItem);
+    window.addEventListener("terminal:delete-item", onDeleteItem);
+    window.addEventListener("terminal:open-topic", onOpenTopic);
+    window.addEventListener("terminal:new-terminal", onNewTerminal);
+    window.addEventListener("terminal:new-conversation", onNewConversation);
+    window.addEventListener("terminal:connect-host", onConnectHost);
+    window.addEventListener("terminal:quick-connect", onQuickConnect);
+    window.addEventListener("terminal:open-session", onOpenSession);
+    return () => {
+      window.removeEventListener("terminal:select-item", onSelectItem);
+      window.removeEventListener("terminal:delete-item", onDeleteItem);
+      window.removeEventListener("terminal:open-topic", onOpenTopic);
+      window.removeEventListener("terminal:new-terminal", onNewTerminal);
+      window.removeEventListener("terminal:new-conversation", onNewConversation);
+      window.removeEventListener("terminal:connect-host", onConnectHost);
+      window.removeEventListener("terminal:quick-connect", onQuickConnect);
+      window.removeEventListener("terminal:open-session", onOpenSession);
+    };
+  }, [groups, topics, handleSelectSidebarItem, handleDeleteSidebarItem, openConversationTab, handleNewTerminalForGroup, handleNewConversationForGroup, handleAddTab, handleConnectSsh, handleQuickConnect, handleNewLocalConversation, handleNewConversation, settings.sshHosts]);
+
   return (
-    <div className="terminal-page">
+    <div ref={pageRef} className={`terminal-page${hideSidebar ? " terminal-page-rail" : ""}`}>
+      {!hideSidebar && (
       <TerminalSidebar
-        collapsed={sidebarCollapsed}
+        collapsed={effectiveSidebarCollapsed}
         onToggleCollapse={toggleSidebar}
         groups={groups}
         activeTabId={activeTabId}
@@ -1234,13 +1447,26 @@ export default function TerminalPage({
         onOpenSettings={() => handleOpenSettings()}
         onOpenAgentSettings={() => setAgentSettingsOpen(true)}
       />
+      )}
 
       <div className="terminal-page-main">
-        <div className="terminal-instances-wrapper">
+        <div
+          ref={splitWrapperRef}
+          className={`terminal-instances-wrapper${splitPanes ? " split" : ""}`}
+          style={splitPanes ? { ["--split-left" as string]: `${splitRatio.leftFraction * 100}%` } : undefined}
+        >
+          {splitPanes && (
+            <WorkspaceSplitResize
+              containerRef={splitWrapperRef}
+              leftFraction={splitRatio.leftFraction}
+              onResizeStart={splitRatio.onResizeStart}
+              onReset={splitRatio.resetRatio}
+            />
+          )}
           {tabs.length === 0 && (
             <TerminalEmptyState
               recent={settings.sshRecent}
-              onOpenLocal={handleAddTab}
+              onOpenLocal={() => void connectHostWorkspace({ kind: "local" })}
               onOpenRecent={handleOpenRecent}
             />
           )}
@@ -1257,7 +1483,10 @@ export default function TerminalPage({
                     settings.sshHosts.find((h) => h.id === topic.host?.hostId) ??
                     null
                   }
-                  isActive={tab.id === activeTabId && isActive}
+                  visible={paneVisible(tab.id)}
+                  isActive={paneFocused(tab.id)}
+                  paneOrder={paneOrder(tab.id)}
+                  onMouseDown={() => focusPaneTab(tab.id)}
                   onStatusChange={handleTopicStatus}
                   onTopicRenamed={handleTopicRenamed}
                   onTopicForked={(topic) => {
@@ -1278,7 +1507,7 @@ export default function TerminalPage({
               return (
                 <TerminalSettingsTab
                   key={tab.id}
-                  isActive={tab.id === activeTabId && isActive}
+                  isActive={paneVisible(tab.id)}
                   settings={settings}
                   onChange={handleSettingsChange}
                   onConnectSsh={handleConnectSsh}
@@ -1289,7 +1518,7 @@ export default function TerminalPage({
               );
             }
             if (awaitingReconnect.has(tab.id)) {
-              return <div key={tab.id} className={`terminal-instance${tab.id === activeTabId ? ' active' : ''}`}>
+              return <div key={tab.id} className={`terminal-instance${paneVisible(tab.id) ? " active" : ""}${paneFocused(tab.id) ? " focused" : ""}`} data-split-side={paneOrder(tab.id) == null ? undefined : paneOrder(tab.id) === 0 ? "left" : "right"} style={paneOrder(tab.id) == null ? undefined : { order: paneOrder(tab.id) }} onMouseDown={() => focusPaneTab(tab.id)}>
                 <div className="terminal-agent-recovery">
                   <p>已恢复待处理补充。请重新连接终端后手动继续，原终端运行状态不会恢复。</p>
                   <Button onClick={() => setAwaitingReconnect((prev) => {
@@ -1304,7 +1533,10 @@ export default function TerminalPage({
               <TerminalInstance
                 key={tab.id}
                 tabId={tab.id}
-                isActive={tab.id === activeTabId && isActive}
+                visible={paneVisible(tab.id)}
+                isActive={paneFocused(tab.id)}
+                paneOrder={paneOrder(tab.id)}
+                onMouseDown={() => focusPaneTab(tab.id)}
                 cwd={tab.cwd}
                 launchCommand={tab.launchCommand}
                 savedHostId={tab.sshHostId}
@@ -1319,6 +1551,7 @@ export default function TerminalPage({
                 onSearchAddonDispose={handleSearchAddonDispose}
                 onContextMenu={handleContextMenu}
                 requestPasteConfirm={requestPasteConfirm}
+                fitKey={`plain:side:${effectiveSidebarCollapsed ? "folded" : "open"}:${paneVisible(tab.id) ? "on" : "off"}:${splitPanes ? "split" : "single"}`}
               />
             );
           })}
@@ -1335,13 +1568,12 @@ export default function TerminalPage({
               x={selectionTip.x}
               y={selectionTip.y}
               onAddToChat={() => {
-                window.dispatchEvent(
-                  new CustomEvent("terminal:add-to-chat", {
-                    detail: { text: selectionTip.text },
-                  }),
-                );
-                setDrawerOpen(true);
+                const text = selectionTip.text;
+                const tabId = selectionTip.tabId;
                 setSelectionTip(null);
+                void openBoundHostSession(tabId, "left").then(() => {
+                  window.dispatchEvent(new CustomEvent("chat:insert-input", { detail: text }));
+                });
               }}
               onClose={() => setSelectionTip(null)}
             />
@@ -1364,7 +1596,7 @@ export default function TerminalPage({
           mode={picker.mode}
           style={picker.style}
           sshHosts={settings.sshHosts}
-          onPickLocal={handleAddTab}
+          onPickLocal={() => handleAddTab("本机")}
           onPickHost={handleConnectSsh}
           onQuickConnect={handleQuickConnect}
           onNewConversation={(hostId) => void handleNewConversation(hostId)}
@@ -1373,30 +1605,9 @@ export default function TerminalPage({
         />
       )}
 
-      {hasSessionTab && (
-        <TerminalAgentDrawer
-          // 抽屉的一切状态都以 activeTabId 为键、发送时还要取该标签的 PTY 会话；
-          // 对话标签没有会话，展开只会挤压面板并产出无会话的请求。
-          isOpen={drawerOpen && activeIsSession}
-          isActive={isActive}
-          onToggle={() => setDrawerOpen((v) => !v)}
-          activeTabId={activeTabId}
-          getActiveSessionId={getActiveSessionId}
-          getTerminalContext={getTerminalContext}
-          terminalTabs={tabs}
-          tabIds={tabs.map((t) => t.id)}
-          onOpenSettings={handleOpenTerminalAgentSettings}
-        />
-      )}
-
-      {activeIsSession && !drawerOpen && (
-        <Button variant="outline" className="terminal-agent-toggle" onClick={() => setDrawerOpen(true)} title="AI 助手">
-          <Smile size={18} />
-        </Button>
-      )}
       <AgentSettingsModal
-        open={agentSettingsOpen && !!terminalAgentId}
-        agentId={terminalAgentId}
+        open={agentSettingsOpen && !!defaultAgentId}
+        agentId={defaultAgentId}
         onClose={() => setAgentSettingsOpen(false)}
       />
       <AgentSettingsModal

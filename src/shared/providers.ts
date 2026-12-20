@@ -103,6 +103,8 @@ function normalizeIdList(value: unknown): string[] {
 export function normalizeProvider(provider: LlmProvider): LlmProvider {
   return {
     ...provider,
+    apiHost: typeof provider.apiHost === "string" ? provider.apiHost : "",
+    apiKey: typeof provider.apiKey === "string" ? provider.apiKey : "",
     modelContextWindows: Object.fromEntries(Object.entries(provider.modelContextWindows || {}).filter(
       ([, value]) => Number.isSafeInteger(value) && value >= 4096 && value <= 10000000,
     )),

@@ -22,7 +22,7 @@ export interface TerminalSidebarProps {
   /** 仅已保存主机有可编辑记录 */
   onEditHost: (hostId: string) => void;
   onOpenSettings: () => void;
-  /** 打开终端助手设置弹窗 */
+  /** 打开当前默认助手设置弹窗 */
   onOpenAgentSettings: () => void;
 }
 

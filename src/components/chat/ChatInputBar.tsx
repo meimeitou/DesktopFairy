@@ -75,12 +75,14 @@ interface Props {
   hostErrors?: Record<string, string>;
   /** 递增时把焦点收回输入框（划词预填后使用） */
   focusSignal?: number;
+  autoFocus?: boolean;
   /** 正在编辑上方用户消息时锁定输入栏 */
   editingMessage?: boolean;
   /** Context window usage for the meter left of model selector */
   contextUsage?: ContextUsageResult | null;
   knowledgeBaseIds?: string[];
   onKnowledgeBaseIdsChange?: (ids: string[]) => void;
+  modelName?: string;
 }
 
 function ChatInputBar({
@@ -114,11 +116,13 @@ function ChatInputBar({
   onSelectedHostsChange,
   hostErrors,
   focusSignal,
+  autoFocus = true,
   editingMessage = false,
   contextUsage,
   knowledgeBaseIds,
   onKnowledgeBaseIdsChange,
   mcp,
+  modelName,
 }: Props) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const dockRef = useRef<HTMLDivElement>(null);
@@ -154,6 +158,14 @@ function ChatInputBar({
     }, 0);
     return () => clearTimeout(t);
   }, [focusSignal]);
+
+  useEffect(() => {
+    if (!autoFocus) return;
+    const el = textareaRef.current;
+    if (!el) return;
+    const t = setTimeout(() => el.focus(), 0);
+    return () => clearTimeout(t);
+  }, [autoFocus]);
 
   const addAttachments = useCallback(
     (files: ChatAttachment[]) => {
@@ -363,7 +375,7 @@ function ChatInputBar({
           selectedSkillIds={selectedSkillIds} onSelectedSkillIdsChange={onSelectedSkillIdsChange}
           selectedHosts={selectedHosts} onSelectedHostsChange={onSelectedHostsChange} hostErrors={hostErrors}
           skillErrors={skillErrors} onKeyDown={handleKeyDown} onPaste={handlePaste}
-          disabled={draftDisabled} autoFocus
+          disabled={draftDisabled} autoFocus={autoFocus}
         />
       </div>
 
@@ -422,6 +434,7 @@ function ChatInputBar({
         </div>
 
         <div className="chat-input-toolbar-right">
+          {modelName ? <span className="chat-input-model-name" title={modelName}>{modelName}</span> : null}
           {showModeSelector && (
             <ReasoningEffortSelector
               value={reasoningEffort}

@@ -53,8 +53,12 @@ it('preserves find preferences and enforces plan and remote tool boundaries', ()
   const plan = names({ chatMode: 'plan', toolOverrides: { bash: true } }, 'local');
   expect(plan).toEqual(expect.arrayContaining(['read', 'grep', 'find', 'ls']));
   expect(plan.some((name) => ['bash', 'edit', 'write'].includes(name))).toBe(false);
-  for (const context of ['host', 'terminal']) {
-    expect(createPiLocalTools(sdk, { context }).size).toBe(0);
-    expect(names({}, context).some((name) => ['read', 'grep', 'find', 'ls'].includes(name))).toBe(false);
-  }
+  expect(names({}, 'local')).toContain('bash');
+  expect(createPiLocalTools(sdk, { context: 'terminal' }).size).toBeGreaterThan(0);
+  expect(createPiLocalTools(sdk, { context: 'terminal-remote' }).size).toBeGreaterThan(0);
+  expect(names({}, 'terminal')).toEqual(expect.arrayContaining(['read', 'grep', 'find', 'ls', 'Terminal']));
+  expect(names({}, 'terminal-remote')).toEqual(expect.arrayContaining(['read', 'grep', 'find', 'ls', 'Terminal']));
+  expect(names({}, 'terminal')).not.toContain('bash');
+  expect(createPiLocalTools(sdk, { context: 'host' }).size).toBe(0);
+  expect(names({}, 'host').some((name) => ['read', 'grep', 'find', 'ls'].includes(name))).toBe(false);
 });

@@ -3,7 +3,7 @@
   height: 100%;
   display: flex;
   flex-direction: row;
-  background: var(--ink-900);
+  background: var(--content-bg);
   border-radius: 12px;
   overflow: hidden;
   color: var(--bone-200);
@@ -41,16 +41,22 @@
 
 
 .chat-agent-header-avatar {
-  font-size: 18px;
-  line-height: 1;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 6px;
 }
 
-.chat-agent-header-avatar img {
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  object-fit: cover;
+.chat-agent-header-avatar img,
+.chat-agent-header-avatar svg {
+  width: 100%;
+  height: 100%;
   display: block;
+  object-fit: cover;
 }
 
 .chat-agent-header-main {
@@ -74,12 +80,29 @@
   white-space: nowrap;
 }
 
+.chat-agent-header-host {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: min(52%, 360px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--bone-300);
+  background: color-mix(in srgb, var(--bone-400) 14%, transparent);
+}
+
 
 .chat-messages {
+  --msg-avatar-col: 48px;
+  --msg-avatar-gap: 8px;
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 18px 40px 8px 20px;
+  padding: 18px 40px calc(var(--chat-composer-height, 96px) + 24px) 20px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -145,9 +168,60 @@
 }
 .msg-user {
   justify-content: flex-end;
+  align-items: flex-start;
+  gap: 8px;
 }
 .msg-assistant {
   justify-content: flex-start;
+  align-items: flex-start;
+  gap: var(--msg-avatar-gap, 8px);
+}
+
+.msg-agent,
+.msg-user-avatar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: var(--msg-avatar-col, 48px);
+  flex-shrink: 0;
+  color: var(--bone-500);
+  font-size: 11px;
+  line-height: 1.2;
+  text-align: center;
+}
+
+.msg-agent-follow {
+  min-height: 1px;
+}
+
+.msg-agent-avatar,
+.msg-agent-avatar.agent-avatar-tile,
+.msg-user-avatar-face {
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 10px;
+  font-size: 28px;
+  line-height: 1;
+}
+
+.msg-agent-avatar img,
+.msg-agent-avatar svg,
+.msg-agent-avatar.agent-avatar-tile img,
+.msg-agent-avatar.agent-avatar-tile svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+
+.msg-user-avatar-face {
+  background: var(--ink-600);
+  color: var(--bone-200);
 }
 
 .msg-bubble {
@@ -164,13 +238,13 @@
   white-space: pre-wrap;
 }
 .msg-user .msg-bubble {
-  /* Cherry `--chat-user`: solid neutral block floating above the message well. */
+  /* User messages sit in a solid block. */
   background: var(--chat-user, var(--ink-750));
   color: var(--bone-100);
   max-width: 78%;
 }
 .msg-assistant .msg-bubble {
-  /* Cherry assistant messages sit directly on the message well: no fill, no border. */
+  /* Assistant messages sit directly on the message well. */
   background: transparent;
   padding: 0;
   color: var(--bone-100);
@@ -393,9 +467,11 @@
 
 .msg-tool {
   min-width: 0;
-  width: 100%;
-  align-self: stretch;
-  max-width: 100%;
+  box-sizing: border-box;
+  margin-left: calc(var(--msg-avatar-col, 48px) + var(--msg-avatar-gap, 8px));
+  width: calc(100% - var(--msg-avatar-col, 48px) - var(--msg-avatar-gap, 8px));
+  max-width: min(92%, 720px);
+  align-self: flex-start;
 }
 
 .msg-tool-steps {
@@ -474,8 +550,8 @@
 }
 
 .msg-tool-step-status-done {
-  background: color-mix(in srgb, var(--cs-success) 15%, transparent);
-  color: var(--cs-success);
+  background: color-mix(in srgb, var(--success) 15%, transparent);
+  color: var(--success);
 }
 
 .msg-tool-step-status-error {
@@ -574,8 +650,8 @@
 }
 
 .msg-tool-status-done {
-  background: color-mix(in srgb, var(--cs-success) 15%, transparent);
-  color: var(--cs-success);
+  background: color-mix(in srgb, var(--success) 15%, transparent);
+  color: var(--success);
 }
 
 .msg-tool-status-error {
@@ -617,7 +693,7 @@
 }
 
 .agent-tool-card-done {
-  border-left-color: color-mix(in srgb, var(--cs-success) 50%, transparent);
+  border-left-color: color-mix(in srgb, var(--success) 50%, transparent);
 }
 
 .agent-tool-card-error,
@@ -665,8 +741,23 @@
   transform: rotate(90deg);
 }
 
+.agent-tool-path-btn {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--persimmon-bright);
+  text-align: left;
+}
+
+.agent-tool-card {
+  border-radius: 8px;
+}
+
 .agent-tool-card-collapsed .agent-tool-header {
   border-bottom: none;
+  padding-top: 6px;
+  padding-bottom: 6px;
 }
 
 .agent-tool-card-collapsed .agent-tool-body {
@@ -716,8 +807,8 @@
 }
 
 .agent-tool-status-done {
-  background: color-mix(in srgb, var(--cs-success) 15%, transparent);
-  color: var(--cs-success);
+  background: color-mix(in srgb, var(--success) 15%, transparent);
+  color: var(--success);
 }
 
 .agent-tool-status-error,
@@ -801,8 +892,8 @@
 }
 
 .agent-tool-exit-ok {
-  background: color-mix(in srgb, var(--cs-success) 15%, transparent);
-  color: var(--cs-success);
+  background: color-mix(in srgb, var(--success) 15%, transparent);
+  color: var(--success);
 }
 
 .agent-tool-exit-err {

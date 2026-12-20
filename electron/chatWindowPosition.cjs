@@ -7,7 +7,7 @@ function clampToWorkArea(x, y, width, height, workArea) {
   };
 }
 
-function getChatWindowSize(chatWindow, fallback = { width: 853, height: 520 }) {
+function getChatWindowSize(chatWindow, fallback = { width: 1100, height: 720 }) {
   if (chatWindow && !chatWindow.isDestroyed()) {
     const [width, height] = chatWindow.getSize();
     return { width, height };

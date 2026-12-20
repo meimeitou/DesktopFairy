@@ -1,12 +1,17 @@
 import { Button } from "@cherrystudio/ui";
 
-import type { AgentConfig } from "../../shared/agent";
+import {
+  PERSONAL_ASSISTANT_ID,
+  type AgentConfig,
+} from "../../shared/agent";
 
 interface Props {
   agent?: AgentConfig;
   /** 锚点（视口坐标）：菜单在锚点右侧展开 */
   x: number;
   y: number;
+  onNewChat?: (agentId: string) => void;
+  onRename?: (agentId: string) => void;
   onEdit: (agentId: string) => void;
   onDuplicate: (agent: AgentConfig) => void;
   onRequestDelete: (agentId: string) => void;
@@ -16,25 +21,37 @@ export default function AgentContextMenu({
   agent,
   x,
   y,
+  onNewChat,
+  onRename,
   onEdit,
   onDuplicate,
   onRequestDelete,
 }: Props) {
   if (!agent) return null;
-  // 终端助手被终端页全局绑定，不可删除；其余（含内置个人助手）可删。
-  const isTerminal = agent.builtinRole === "terminal-assistant";
+  const locked = agent.id === PERSONAL_ASSISTANT_ID;
+  const lockTitle = "默认智能体不可删除";
   return (
-    <div className="agent-context-menu" style={{ left: x, top: y }}>
+    <div className="agent-context-menu" style={{ left: x, top: y }} role="menu">
+      {onNewChat && (
+        <Button variant="ghost" size="sm" onClick={() => onNewChat(agent.id)}>
+          新对话
+        </Button>
+      )}
+      {onRename && (
+        <Button variant="ghost" size="sm" onClick={() => onRename(agent.id)}>
+          重命名
+        </Button>
+      )}
       <Button variant="ghost" size="sm" onClick={() => onEdit(agent.id)}>
-        编辑
+        智能体设置…
       </Button>
       <Button variant="ghost" size="sm" onClick={() => onDuplicate(agent)}>
         复制
       </Button>
-      <Button variant="ghost" size="sm" className="agent-menu-delete-btn" disabled={isTerminal} title={isTerminal ? "终端页依赖此智能体，不可删除" : undefined} onClick={() => {
-          if (!isTerminal) onRequestDelete(agent.id);
+      <Button variant="ghost" size="sm" className="agent-menu-delete-btn" disabled={locked} title={locked ? lockTitle : undefined} onClick={() => {
+          if (!locked) onRequestDelete(agent.id);
         }}>
-        删除
+        删除智能体
       </Button>
     </div>
   );

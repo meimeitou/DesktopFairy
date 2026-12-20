@@ -215,16 +215,24 @@ function registerChatSessionHandlers({
   deleteAgentSession,
   getAbortHandler,
   getSshHosts,
-  getTerminalAgentId = () => "terminal-assistant",
+  getDefaultAgentId = () => "personal-assistant",
 }) {
   const PERSONAL_ASSISTANT_ID = 'personal-assistant';
-  const HOST_ASSISTANT_ID = 'host-assistant';
+  const LEGACY_ASSISTANT_IDS = new Set(['terminal-assistant', 'host-assistant']);
   const CHAT_MODES = new Set(['normal', 'smart', 'plan', 'full-auto']);
+
+  function resolveTopicAgentId(agentId) {
+    if (typeof agentId === 'string' && agentId.trim() && !LEGACY_ASSISTANT_IDS.has(agentId)) {
+      return agentId;
+    }
+    const fallback = typeof getDefaultAgentId === 'function' ? getDefaultAgentId() : PERSONAL_ASSISTANT_ID;
+    return typeof fallback === 'string' && fallback.trim() ? fallback : PERSONAL_ASSISTANT_ID;
+  }
 
   /** Backfill agentId/chatMode on disk; returns store (mutated in place when changed). */
   function normalizeTopicsStore(store) {
     const { migrateTerminalTopics, backupFile } = require('./terminalAssistantMigration.cjs');
-    const migrated = migrateTerminalTopics(store, getTerminalAgentId());
+    const migrated = migrateTerminalTopics(store);
     let changed = migrated !== store;
     if (changed) {
       backupFile(topicsIndexPath());
@@ -433,36 +441,25 @@ function registerChatSessionHandlers({
     let store = readJsonOrEmpty(topicsIndexPath(), emptyTopicsStore);
     store = normalizeTopicsStore(store);
 
-    // Ensure there is always at least one non-host topic with a valid activeId.
-    // Without it, renderer's `activeTopicId` stays `null` and the controlled input
-    // will silently drop onChange updates (cursor blinks but cannot type).
-    // Host topics must never be wiped by this fallback — only appended to.
+    // Keep activeId on a chat-visible topic when one exists. An empty chat list
+    // is valid after the user deletes the last conversation; the renderer can
+    // start a new topic when they type or send.
+    // Host topics must never be wiped by this fallback.
     // Terminal-page topics also stay out: the chat page never lists them, so an
     // activeId pointing at one would leave the chat input without a topic.
     const nonHostTopics = (store.topics || []).filter(
       (t) => !t.host && t.origin !== 'terminal',
     );
-    if (
-      nonHostTopics.length === 0 ||
+    if (nonHostTopics.length === 0) {
+      if (store.activeId !== null) {
+        store.activeId = null;
+        writeJson(topicsIndexPath(), store);
+      }
+    } else if (
       !store.activeId ||
       !nonHostTopics.find((t) => t.id === store.activeId)
     ) {
-      if (nonHostTopics.length > 0) {
-        store.activeId = nonHostTopics[0].id;
-      } else {
-        const now = Date.now();
-        const newTopic = {
-          id: genId(),
-          name: '',
-          createdAt: now,
-          updatedAt: now,
-          orderKey: now,
-          agentId: PERSONAL_ASSISTANT_ID,
-          chatMode: 'normal',
-        };
-        store.topics = [...(store.topics || []), newTopic];
-        store.activeId = newTopic.id;
-      }
+      store.activeId = nonHostTopics[0].id;
       writeJson(topicsIndexPath(), store);
     }
 
@@ -483,7 +480,7 @@ function registerChatSessionHandlers({
     return store;
   });
 
-  ipcMain.handle('chat:topics:create', async (_event, { name, agentId, chatMode, knowledgeBaseIds, hostId, origin }) => {
+  ipcMain.handle('chat:topics:create', async (_event, { name, agentId, chatMode, knowledgeBaseIds, hostId, origin, terminalTabId }) => {
     migrateLegacySessionIfNeeded();
     const store = readJsonOrEmpty(topicsIndexPath(), emptyTopicsStore);
     const now = Date.now();
@@ -493,8 +490,7 @@ function registerChatSessionHandlers({
       createdAt: now,
       updatedAt: now,
       orderKey: now,
-      agentId:
-        typeof agentId === 'string' && agentId.trim() ? agentId : PERSONAL_ASSISTANT_ID,
+      agentId: resolveTopicAgentId(agentId),
       chatMode: CHAT_MODES.has(chatMode) ? chatMode : 'normal',
       ...(Array.isArray(knowledgeBaseIds)
         ? { knowledgeBaseIds: knowledgeBaseIds.filter((id) => typeof id === 'string' && id) }
@@ -504,10 +500,6 @@ function registerChatSessionHandlers({
       if (typeof hostId !== 'string' || !hostId.trim()) {
         return { ok: false, error: 'Invalid hostId' };
       }
-      if (newTopic.agentId !== getTerminalAgentId() && newTopic.agentId !== HOST_ASSISTANT_ID) {
-        return { ok: false, error: 'Host topics must use terminal assistant' };
-      }
-      newTopic.agentId = getTerminalAgentId();
       const hostList = typeof getSshHosts === 'function' ? getSshHosts() : null;
       const host = hostList ? hostList.find((h) => h && h.id === hostId) : null;
       if (!host) {
@@ -520,10 +512,13 @@ function registerChatSessionHandlers({
         cwdByHost: {},
       };
     }
-    // 终端页「本机」分组创建的会话：只在终端侧栏列出，不进智能体列表。
+    // 终端页会话不进智能体列表。绑定终端标签后，对话跟右侧终端一起打开。
     if (!newTopic.host && origin === 'terminal') {
       newTopic.origin = 'terminal';
-      newTopic.agentId = getTerminalAgentId();
+    }
+    if (!newTopic.host && typeof terminalTabId === 'string' && terminalTabId.trim()) {
+      newTopic.origin = 'terminal';
+      newTopic.terminalTabId = terminalTabId.trim();
     }
     store.topics.push(newTopic);
     if (newTopic.host) {
@@ -583,7 +578,10 @@ function registerChatSessionHandlers({
       newTopic.host = { ...sourceTopic.host };
     } else if (sourceTopic.origin === 'terminal') {
       newTopic.origin = 'terminal';
-      newTopic.agentId = getTerminalAgentId();
+    }
+    if (!newTopic.host && typeof sourceTopic.terminalTabId === 'string' && sourceTopic.terminalTabId.trim()) {
+      newTopic.origin = 'terminal';
+      newTopic.terminalTabId = sourceTopic.terminalTabId.trim();
     }
 
     // 复制被引用的工具结果文件到新话题目录并重写 ref，与源话题彻底解耦
@@ -681,35 +679,16 @@ function registerChatSessionHandlers({
     const topicIndex = store.topics.findIndex((t) => t.id === topicId);
     if (topicIndex === -1) return { ok: false, error: 'Topic not found' };
 
-    const wasHostTopic = !!(store.topics[topicIndex] && store.topics[topicIndex].host);
-    // 终端页会话（origin==='terminal'）同样不是聊天页会话：删它不该触发聊天页补建。
-    const wasChatTopic =
-      !wasHostTopic && store.topics[topicIndex].origin !== 'terminal';
     store.topics.splice(topicIndex, 1);
 
     // Host topics: abort the live stream first, then drop files (main-side cascade).
     deleteTopicFiles(topicId);
 
-    let autoCreated = null;
     // 聊天页可见的会话 = 无 host 且非终端页创建的 topic；activeId 必须落在其中，
-    // 否则渲染层拿到一个自己过滤掉的 id。
+    // 否则渲染层拿到一个自己过滤掉的 id。最后一条聊天会话删掉后允许列表为空。
     const chatTopicOf = (list) =>
       list.find((t) => t && !t.host && t.origin !== 'terminal');
-    if (wasChatTopic && !chatTopicOf(store.topics)) {
-      const now = Date.now();
-      const newTopic = {
-        id: genId(),
-        name: '新对话',
-        createdAt: now,
-        updatedAt: now,
-        orderKey: now,
-        agentId: PERSONAL_ASSISTANT_ID,
-        chatMode: 'normal',
-      };
-      store.topics.push(newTopic);
-      store.activeId = newTopic.id;
-      autoCreated = newTopic;
-    } else if (store.activeId === topicId) {
+    if (store.activeId === topicId) {
       store.activeId = chatTopicOf(store.topics)?.id ?? null;
     }
     if (store.activeHostId === topicId) {
@@ -719,7 +698,7 @@ function registerChatSessionHandlers({
 
     writeJson(topicsIndexPath(), store);
 
-    return { ok: true, activeId: store.activeId, activeHostId: store.activeHostId, autoCreated };
+    return { ok: true, activeId: store.activeId, activeHostId: store.activeHostId, autoCreated: null };
   });
 
   ipcMain.handle('chat:topics:rename', async (_event, { topicId, name }) => {

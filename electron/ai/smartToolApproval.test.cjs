@@ -224,7 +224,7 @@ it('reviews diagnostics in the live terminal and asks when there is pending user
   const execute = vi.spyOn(require('../terminalAgentService.cjs'), 'runCommandInRenderer')
     .mockResolvedValue({ exitCode: 0, output: 'fixture' });
   const attempt = (command) => run('Terminal', { command }, 'smart', {}, {
-    context: 'terminal', terminalSessionId: 'ssh_fixture',
+    context: 'terminal-remote', terminalSessionId: 'ssh_fixture',
   });
   const command = 'cat /etc/os-release | head -5';
   expect((await attempt(command)).approvals).toHaveLength(0);

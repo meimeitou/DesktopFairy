@@ -19,6 +19,7 @@ import { isThinkingClockLive } from "../../shared/thinkingElapsed";
 import MessageBubble from "./MessageBubble";
 import ToolCallBubble from "./ToolCallBubble";
 import {
+  assistantAvatarMessageIds,
   buildMessageListItems,
   messageListStickKey,
   reuseStableMessageListItems,
@@ -62,6 +63,9 @@ export interface MessageListProps {
   onOpenCitation?: (citation: import("../../shared/knowledge").KnowledgeCitation) => void;
   /** Opens agent/model settings — forwarded to MessageBubble for model_config errors. */
   onEditAgent?: () => void;
+  agentName?: string;
+  agentAvatar?: string;
+  agentSeed?: string;
 }
 
 const MessageList = forwardRef<MessageListHandle, MessageListProps>(
@@ -82,6 +86,9 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(
       onOpenCitation,
       onFork,
       onEditAgent,
+      agentName,
+      agentAvatar,
+      agentSeed,
     },
     ref,
   ) {
@@ -162,6 +169,7 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(
       prevItemsRef.current = stable;
       return stable;
     }, [messages]);
+    const avatarMessageIds = useMemo(() => assistantAvatarMessageIds(messages), [messages]);
 
     // Include streaming so plain→markdown height change after stream end re-pins bottom.
     const stickKey = `${messageListStickKey(messages)}:${streaming ? 1 : 0}`;
@@ -418,13 +426,17 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(
                       onDelete={onDelete}
                       onOpenCitation={onOpenCitation}
                       onEditAgent={item.msg.errorKind === "model_config" ? onEditAgent : undefined}
+                      agentName={agentName}
+                      agentAvatar={agentAvatar}
+                      agentSeed={agentSeed}
+                      showAvatar={avatarMessageIds.has(item.msg.id)}
                     />
                   )}
                 </div>
               );
             })}
           </div>
-          <div style={{ paddingBottom: overlayPad }}>{pendingContent}</div>
+          <div>{pendingContent}</div>
         </div>
       </div>
     );

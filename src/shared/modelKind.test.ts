@@ -198,6 +198,19 @@ describe("normalizeProvider", () => {
     expect(normalized.rerankModels).toEqual([]);
     expect(normalized.models).toEqual(["gpt-4o-mini"]);
   });
+
+  it("fills missing apiHost and apiKey so settings can render", () => {
+    const normalized = normalizeProvider({
+      id: "deepseek",
+      name: "deepseek",
+      type: "openai",
+      enabled: true,
+      isSystem: false,
+      models: ["deepseek-chat"],
+    } as Parameters<typeof normalizeProvider>[0]);
+    expect(normalized.apiHost).toBe("");
+    expect(normalized.apiKey).toBe("");
+  });
 });
 
 

@@ -1,6 +1,6 @@
 html.chat-window-shell,
 html.chat-window-shell body {
-  background: var(--ink-900);
+  background: var(--content-bg);
 }
 
 .chat-app {
@@ -10,6 +10,25 @@ html.chat-window-shell body {
   flex-direction: column;
   color: var(--bone-300);
   overflow: hidden;
+  position: relative;
+}
+
+.chat-app-frame {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: row;
+  position: relative;
+}
+
+.chat-app-stage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  background: var(--content-bg);
 }
 
 .chat-app-topbar {
@@ -20,42 +39,33 @@ html.chat-window-shell body {
   height: 44px;
   padding: 0 12px;
   border-bottom: 1px solid var(--hairline);
-  background: color-mix(in srgb, var(--ink-900) 75%, transparent);
+  background: var(--content-bg);
   -webkit-app-region: drag;
 }
 
-.chat-app-mac .chat-app-topbar {
+.chat-app-topbar .workspace-create {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.chat-app-mac .app-rail-drag {
   padding-left: 78px;
 }
 
-/* In macOS native fullscreen the traffic lights are hidden, so the tabs can
-   move left to the window edge (same behavior as cherry-studio). */
-.chat-app-mac.chat-app-fullscreen .chat-app-topbar {
-  padding-left: 12px;
+.chat-app-mac.chat-app-fullscreen .app-rail-drag {
+  padding-left: 0;
 }
 
-.chat-app-tabs {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-  -webkit-app-region: no-drag;
+.chat-app-frame.rail-collapsed .chat-app-topbar {
+  padding-left: 8px;
 }
 
-.chat-tab {
-  min-width: 72px;
-  color: var(--bone-500);
-  font-size: 13px;
-  font-weight: 500;
+.chat-app-mac .chat-app-frame.rail-collapsed .chat-app-topbar {
+  padding-left: 78px;
 }
 
-.chat-tab.active {
-  color: var(--bone-100);
-}
-
-.chat-tab svg {
-  flex-shrink: 0;
-  opacity: 0.85;
+.chat-app-mac.chat-app-fullscreen .chat-app-frame.rail-collapsed .chat-app-topbar {
+  padding-left: 8px;
 }
 
 .chat-app-topbar-drag {
@@ -111,10 +121,6 @@ html.chat-window-shell body {
   overflow: hidden;
 }
 
-.chat-app-workspace.maximized .chat-app-body {
-  display: none;
-}
-
 .chat-app-body {
   flex: 1;
   min-width: 0;
@@ -122,7 +128,46 @@ html.chat-window-shell body {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding: 12px;
+  padding: 0;
+  position: relative;
+}
+
+.chat-app-workspace.split .chat-app-body,
+.chat-app-body.split {
+  flex-direction: row;
+  gap: 1px;
+  background: var(--hairline);
+}
+
+.chat-app-workspace.split .chat-app-panel,
+.chat-app-body.split .chat-app-panel {
+  flex: 1;
+  min-width: 240px;
+  background: var(--content-bg);
+}
+
+.chat-app-body.split .chat-app-panel.pane-left {
+  order: 1;
+  flex: 0 0 var(--split-left, 50%);
+  width: var(--split-left, 50%);
+  max-width: calc(100% - 240px);
+}
+
+.chat-app-body.split .chat-app-panel.pane-right {
+  order: 2;
+  flex: 1 1 auto;
+  width: auto;
+}
+
+.chat-app-body.split .chat-app-panel.pane-span {
+  order: 1;
+  flex: 1 1 100%;
+  width: auto;
+  max-width: none;
+}
+
+.chat-app-body.split .chat-app-panel.pane-focused {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bone-400) 55%, transparent);
 }
 
 .chat-app-panel {
@@ -133,8 +178,18 @@ html.chat-window-shell body {
   overflow: hidden;
 }
 
+.chat-app-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--bone-600);
+  font-size: 13px;
+}
+
 .chat-app-panel-hidden {
   visibility: hidden;
+  opacity: 0;
   position: absolute;
   top: 0;
   left: 0;
@@ -142,6 +197,54 @@ html.chat-window-shell body {
   height: 100%;
   pointer-events: none;
   z-index: -1;
+}
+
+.chat-app-settings-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  background: var(--content-bg);
+  -webkit-app-region: no-drag;
+}
+
+.chat-app-frame.settings-open .app-rail,
+.chat-app-frame.settings-open .chat-app-stage {
+  visibility: hidden;
+}
+
+.chat-app .settings-embedded .settings-sidebar {
+  border-radius: 0;
+}
+
+.chat-app .settings-embedded .settings-back {
+  -webkit-app-region: no-drag;
+}
+
+.chat-app .settings-embedded-drag {
+  display: flex;
+  height: 36px;
+  flex-shrink: 0;
+  background: var(--content-bg);
+  -webkit-app-region: drag;
+}
+
+.chat-app .settings-embedded-drag-menu {
+  flex-shrink: 0;
+  height: 100%;
+  background: var(--menu-bg);
+  border-right: 1px solid var(--hairline);
+}
+
+.chat-app-settings-layer.hidden {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.chat-app-panel-hidden *,
+.chat-app-settings-layer.hidden * {
+  pointer-events: none !important;
 }
 
 .chat-app .settings-embedded {
@@ -157,6 +260,16 @@ html.chat-window-shell body {
   min-height: 0;
 }
 
-.chat-app .settings-embedded .settings-sidebar-title {
-  display: none;
+.chat-app .settings-embedded .settings-sidebar {
+  border-radius: 0;
+}
+
+.chat-page,
+.terminal-page,
+.vault-layout {
+  border-radius: 0;
+}
+
+.chat-app .terminal-page {
+  box-shadow: none;
 }

@@ -1,8 +1,14 @@
 :root {
-  /* Cherry dark surfaces, addressed by the names panel CSS already uses. */
+  /* DesktopFairy dark surfaces. Cherry component internals still read their own theme tokens. */
 
   --ink-900: oklch(0.209 0 0);
   --ink-850: oklch(0.191 0 0);
+  /* Orca dark: worktree sidebar vs canvas */
+  --menu-bg: #2a2a2a;
+  --content-bg: #0a0a0a;
+  --settings-card: #171717;
+  --settings-muted: #acacac;
+  --settings-border: #ffffff12;
   --ink-800: #2f2f2f;
   --ink-750: oklch(0.2393 0 0);
   --ink-700: oklch(0.22 0 0);
@@ -16,18 +22,23 @@
   --bone-500: oklch(0.62 0 0);
   --bone-600: oklch(0.559 0 0);
 
-  --persimmon: var(--cs-brand-500);
-  --persimmon-bright: var(--cs-brand-400);
+  --persimmon: #d97845;
+  --persimmon-bright: #e89262;
   --persimmon-soft: color-mix(in srgb, var(--persimmon) 14%, transparent);
   --persimmon-softer: color-mix(in srgb, var(--persimmon) 9%, transparent);
   --persimmon-focus: color-mix(in srgb, var(--persimmon) 45%, transparent);
 
-  --amber: var(--cs-warning);
+  --amber: #d6a15c;
   --amber-soft: color-mix(in srgb, var(--amber) 15%, transparent);
 
-  --rust: var(--cs-red-400);
-  --rust-bright: var(--cs-red-300);
+  --rust: #e07a6a;
+  --rust-bright: #f0a094;
   --rust-soft: color-mix(in srgb, var(--rust) 14%, transparent);
+
+  --success: #7dbe8a;
+  --success-bright: #9ad4a4;
+  --success-soft: color-mix(in srgb, var(--success) 14%, transparent);
+  --link: #8fc5ff;
 
   --hairline: oklch(1 0 0 / 0.1);
   --hairline-strong: oklch(1 0 0 / 0.2);
@@ -43,6 +54,7 @@
   --code-cursor: #3ecf8e;
   --overlay: oklch(0 0 0 / 0.55);
   --shadow-ink: #000;
+  --shadow-lg: 0 16px 40px oklch(0 0 0 / 0.45);
 
   --radius-sm: 6px;
   --radius-base: 8px;
@@ -51,22 +63,4 @@
   --motion-base: 200ms;
   --motion-slow: 250ms;
   --ease-island: cubic-bezier(0.4, 0, 0.2, 1);
-
-  /* Names still used by panel CSS, pointed at the Cherry dark tokens above. */
-  --animal-bg-color: var(--ink-900);
-  --animal-bg-color-secondary: var(--ink-800);
-  --animal-border: var(--hairline);
-  --animal-text-color-secondary: var(--bone-400);
-  --animal-text-secondary: var(--bone-400);
-  --animal-text-tertiary: var(--bone-500);
-  --animal-primary-color: var(--persimmon);
-  --animal-primary-color-hover: var(--persimmon-bright);
-  --animal-primary-color-active: var(--cs-brand-600);
-  --animal-primary-color-bg: var(--persimmon-soft);
-  --animal-success-color: var(--cs-success);
-  --animal-success-color-hover: var(--cs-green-400);
-  --animal-success-color-active: var(--cs-green-300);
-  --animal-success-color-bg: var(--persimmon-soft);
-  --animal-error-color: var(--rust);
-  --animal-shadow-lg: 0 16px 40px oklch(0 0 0 / 0.45);
 }

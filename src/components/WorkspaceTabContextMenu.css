@@ -1,0 +1,149 @@
+.workspace-tab-menu {
+  position: fixed;
+  z-index: 80;
+  min-width: 228px;
+  padding: 6px;
+  border: 1px solid #ffffff14;
+  border-radius: 12px;
+  background: #1c1c1e;
+  color: #f3f3f3;
+  box-shadow: 0 16px 40px #00000066;
+  -webkit-app-region: no-drag;
+}
+
+.workspace-tab-menu-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: default;
+}
+
+.workspace-tab-menu-item:hover,
+.workspace-tab-menu-item.has-sub:hover {
+  background: #ffffff14;
+}
+
+.workspace-tab-menu-item.disabled {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+.workspace-tab-menu-item:disabled {
+  opacity: 0.4;
+}
+
+.workspace-tab-menu-item span {
+  flex: 1;
+}
+
+.workspace-tab-menu-item kbd {
+  color: #9a9a9a;
+  font-size: 12px;
+  font-family: inherit;
+}
+
+.workspace-tab-menu-arrow {
+  flex: 0 0 auto !important;
+  color: #9a9a9a;
+}
+
+.workspace-tab-menu-sep {
+  height: 1px;
+  margin: 5px 6px;
+  background: #ffffff14;
+}
+
+.workspace-tab-submenu {
+  position: absolute;
+  top: -6px;
+  min-width: 132px;
+  padding: 6px;
+  border: 1px solid #ffffff14;
+  border-radius: 12px;
+  background: #1c1c1e;
+  box-shadow: 0 16px 40px #00000066;
+}
+
+.workspace-tab-submenu.right {
+  left: calc(100% + 4px);
+}
+
+.workspace-tab-submenu.left {
+  right: calc(100% + 4px);
+}
+
+.workspace-tab-submenu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  text-align: left;
+}
+
+.workspace-tab-submenu button:hover {
+  background: #ffffff14;
+}
+
+.workspace-tab-menu-colors {
+  padding: 6px 8px 4px;
+}
+
+.workspace-tab-menu-colors-label {
+  margin-bottom: 8px;
+  color: #9a9a9a;
+  font-size: 12px;
+}
+
+.workspace-tab-menu-swatches {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.workspace-tab-swatch {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.workspace-tab-swatch.none {
+  background:
+    linear-gradient(#1c1c1e, #1c1c1e) padding-box,
+    linear-gradient(#8a8a8a, #8a8a8a) border-box;
+  position: relative;
+}
+
+.workspace-tab-swatch.none::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  top: 7px;
+  height: 1.5px;
+  background: #c8c8c8;
+  transform: rotate(-45deg);
+}
+
+.workspace-tab-swatch.selected {
+  box-shadow: 0 0 0 2px #1c1c1e, 0 0 0 3px #f3f3f3;
+}

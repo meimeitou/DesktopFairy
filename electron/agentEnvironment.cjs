@@ -11,16 +11,19 @@ function resolveAgentEnvironment({
     const hostRuntime = hostConversationService.resolveSelectedHostsRuntime(topicId, selectedHosts);
     return { context: 'host', hostRuntime, assertValid: hostRuntime.assertValid };
   }
+  const topic = topicId && typeof hostConversationService?.getTopic === 'function'
+    ? hostConversationService.getTopic(topicId)
+    : null;
   if (terminalSessionId) {
-    if (!topicId?.startsWith('terminal:') && !topicId?.startsWith('legacy:')) {
+    const drawerTopic = topicId?.startsWith('terminal:') || topicId?.startsWith('legacy:');
+    if (!drawerTopic && !topic?.terminalTabId) {
       throw new Error('终端请求缺少终端对话标识');
     }
     const service = getSessionService(terminalSessionId);
     const session = service.getOwnedSession(terminalSessionId, sender);
     const assertValid = () => service.getOwnedSession(terminalSessionId, sender);
     const hostRuntime = hostConversationService.resolveTerminalRuntime(session, terminalSessionId, assertValid);
-    // Both local and SSH terminal sessions use the same 'terminal' context.
-    // The system prompt differentiates via terminalState.kind (local vs remote).
+    // Bound local and SSH terminals share one tool scene; prompts distinguish the host.
     const context = 'terminal';
     return {
       context,
@@ -34,8 +37,8 @@ function resolveAgentEnvironment({
       },
     };
   }
+  if (topic?.terminalTabId) throw new Error('终端已断开，请重新连接后再发送');
   if (topicId?.startsWith('terminal:')) throw new Error('终端已断开，请重新连接后再发送');
-  const topic = topicId ? hostConversationService?.getTopic(topicId) : null;
   if (topicId && !topic && !topicId.startsWith('legacy:')) throw new Error('对话不存在或已被删除');
   if (topic?.host) {
     const hostRuntime = hostConversationService.resolveHostRuntime(topicId);
@@ -43,7 +46,7 @@ function resolveAgentEnvironment({
   }
   // Terminal-page local conversations (origin === 'terminal') share SSH tools
   // with the terminal drawer but run commands via bash (no terminal session).
-  // Terminal tool is blocked; bash is opt-in (defaultDisabled).
+  // Terminal tool is blocked.
   if (topic?.origin === 'terminal') {
     const hostRuntime = hostConversationService.resolveLocalConversationRuntime(topicId);
     return {
@@ -52,8 +55,7 @@ function resolveAgentEnvironment({
       assertValid: hostRuntime.assertValid,
     };
   }
-  // Local conversations: ssh_* are defaultDisabled but can be enabled.
-  // Provide a hostRuntime so they work when turned on.
+  // Local conversations expose ssh_* by default; hostRuntime lets them run.
   const localHostRuntime = topicId && topic && hostConversationService?.resolveLocalConversationRuntime
     ? (() => { try { return hostConversationService.resolveLocalConversationRuntime(topicId); } catch { return null; } })()
     : null;

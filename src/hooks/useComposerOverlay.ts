@@ -10,7 +10,11 @@ export function useComposerOverlay(ref: RefObject<HTMLElement | null>) {
     ) as HTMLElement | null;
     if (!host) return;
     const apply = () => {
-      host.style.setProperty("--chat-composer-height", `${el.offsetHeight}px`);
+      const bottom = Number.parseFloat(getComputedStyle(el).bottom) || 0;
+      host.style.setProperty(
+        "--chat-composer-height",
+        `${el.offsetHeight + bottom}px`,
+      );
     };
     apply();
     const observer = new ResizeObserver(apply);

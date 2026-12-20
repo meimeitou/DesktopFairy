@@ -436,7 +436,7 @@ async function executeAgentTool(toolCall, deps) {
   deps.onToolArgs?.(toolCallId, name, rawArgs);
 
   const hostForce = deps.hostRuntime?.forceApproval(name, args, deps.hostRuntime) ?? false;
-  const terminalAssistant = ['terminal', 'host', 'terminal-local'].includes(deps.context);
+  const terminalAssistant = ['terminal', 'terminal-remote', 'host', 'terminal-local'].includes(deps.context);
   const commandTool = name === 'bash' || name === 'ssh_exec' || name === 'Terminal';
   const smartMode = deps.agentConfig?.chatMode === 'smart';
   const explicitSudo = smartMode && commandTool && /\bsudo\b/.test(args.command);

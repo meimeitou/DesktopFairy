@@ -287,7 +287,7 @@ describe('browser tools policy', () => {
     expect(getEnabledOpenAiToolDefinitions({ toolOverrides: { browser_act: false } }, 'local').map((t) => t.function.name)).not.toContain('browser_act');
   });
   it('allows the chat-owned browser in terminal and host conversation surfaces', async () => {
-    for (const context of ['terminal', 'terminal-local', 'host']) {
+    for (const context of ['terminal', 'terminal-remote', 'terminal-local', 'host']) {
       expect(getEnabledOpenAiToolDefinitions({}, context).map((t) => t.function.name)).toEqual(expect.arrayContaining(names));
       expect((await setup().browser.execute('browser_tabs', { action: 'list' }, { ...session(), context })).ok).toBe(true);
     }

@@ -1,7 +1,9 @@
 import { version } from "../../package.json";
-import { Button, Switch } from "@cherrystudio/ui";
-import { Cat, Cloud, Globe, Info, Keyboard, Pencil, Puzzle, Settings, SlidersHorizontal, X } from "lucide-react";
+import { Button, Switch, warning } from "@cherrystudio/ui";
+import { Book, Cat, Cloud, Globe, Info, KeyRound, Keyboard, Pencil, Puzzle, Settings, SlidersHorizontal, SquareTerminal, X } from "lucide-react";
 import { useState, useEffect } from "react";
+import { useSidebarWidth } from "../hooks/useSidebarWidth";
+import { SETTINGS_SIDEBAR_WIDTH, SETTINGS_SIDEBAR_WIDTH_KEY } from "../shared/sidebarWidth";
 import DefaultModelsSettingsSection from "../components/settings/DefaultModelsSettingsSection";
 import ProviderSettingsSection from "../components/settings/ProviderSettingsSection";
 import SelectionSettingsSection from "../components/settings/SelectionSettingsSection";
@@ -10,6 +12,10 @@ import WebSearchSettingsSection from "../components/settings/WebSearchSettingsSe
 import ShortcutSettingsSection from "../components/settings/ShortcutSettingsSection";
 import PiExtensionsPanel from "../components/settings/tools/PiExtensionsPanel";
 import ToolsSettingsSection from "../components/settings/tools/ToolsSettingsSection";
+import KnowledgePage from "./KnowledgePage";
+import TerminalSettingsTab from "../components/terminal/TerminalSettingsTab";
+import { connectHostWorkspace } from "../shared/hostWorkspace";
+import type { SshHost } from "../shared/terminalSettings";
 import type { AppSettings } from "../shared/settings";
 import {
   setSettings,
@@ -26,6 +32,10 @@ type SettingsTab =
   | "tools"
   | "pi-extensions"
   | "websearch"
+  | "terminal"
+  | "ssh"
+  | "credentials"
+  | "knowledge"
   | "selection"
   | "character"
   | "shortcut"
@@ -37,20 +47,45 @@ interface MenuItem {
   icon: React.ReactNode;
 }
 
-const MENU_PRIMARY: MenuItem[] = [
-  { id: "model", label: "AI 模型", icon: <Cloud size={16} /> },
-  { id: "default-models", label: "默认模型", icon: <SlidersHorizontal size={16} /> },
-  { id: "tools", label: "工具", icon: <Settings size={16} /> },
-  { id: "pi-extensions", label: "Pi 扩展", icon: <Puzzle size={16} /> },
-  { id: "websearch", label: "网络搜索", icon: <Globe size={16} /> },
-  { id: "selection", label: "划词助手", icon: <Pencil size={16} /> },
+const MENU_GROUPS: Array<{ label: string; items: MenuItem[] }> = [
+  {
+    label: "模型与工具",
+    items: [
+      { id: "model", label: "AI 模型", icon: <Cloud size={16} /> },
+      { id: "default-models", label: "默认模型", icon: <SlidersHorizontal size={16} /> },
+      { id: "tools", label: "工具", icon: <Settings size={16} /> },
+      { id: "pi-extensions", label: "Pi 扩展", icon: <Puzzle size={16} /> },
+      { id: "websearch", label: "网络搜索", icon: <Globe size={16} /> },
+    ],
+  },
+  {
+    label: "主机与知识库",
+    items: [
+      { id: "terminal", label: "终端外观", icon: <SquareTerminal size={16} /> },
+      { id: "ssh", label: "远程主机", icon: <Globe size={16} /> },
+      { id: "credentials", label: "凭据", icon: <KeyRound size={16} /> },
+      { id: "knowledge", label: "知识库", icon: <Book size={16} /> },
+    ],
+  },
+  {
+    label: "应用",
+    items: [
+      { id: "selection", label: "划词助手", icon: <Pencil size={16} /> },
+      { id: "character", label: "Live2D 配置", icon: <Cat size={16} /> },
+      { id: "shortcut", label: "快捷键", icon: <Keyboard size={16} /> },
+      { id: "about", label: "关于", icon: <Info size={16} /> },
+    ],
+  },
 ];
 
-const MENU_SECONDARY: MenuItem[] = [
-  { id: "character", label: "Live2D 配置", icon: <Cat size={16} /> },
-  { id: "shortcut", label: "快捷键", icon: <Keyboard size={16} /> },
-  { id: "about", label: "关于", icon: <Info size={16} /> },
-];
+const WIDE_TABS = new Set<SettingsTab>([
+  "model",
+  "tools",
+  "pi-extensions",
+  "ssh",
+  "credentials",
+  "knowledge",
+]);
 
 const TAB_META: Record<SettingsTab, { title: string; desc: string }> = {
   model: { title: "AI 模型", desc: "配置模型服务商、API 密钥与可用模型" },
@@ -58,6 +93,10 @@ const TAB_META: Record<SettingsTab, { title: string; desc: string }> = {
   tools: { title: "工具", desc: "管理 MCP 服务器与技能库" },
   "pi-extensions": { title: "Pi 扩展", desc: "安装和管理 Pi Coding Agent 扩展" },
   websearch: { title: "网络搜索", desc: "让智能体在回答时检索网络资料" },
+  terminal: { title: "终端外观", desc: "字号、字体、回滚和光标" },
+  ssh: { title: "远程主机", desc: "SSH 主机、同步配置和连接" },
+  credentials: { title: "凭据", desc: "SSH 密码与私钥" },
+  knowledge: { title: "知识库", desc: "挂载笔记目录、搜索原文和重建索引" },
   selection: { title: "划词助手", desc: "选中文本后弹出的快捷操作工具栏" },
   character: { title: "Live2D 配置", desc: "桌宠模型、窗口尺寸与表现" },
   shortcut: { title: "快捷键", desc: "全局唤起应用的按键" },
@@ -66,6 +105,7 @@ const TAB_META: Record<SettingsTab, { title: string; desc: string }> = {
 
 interface Props {
   onClose?: () => void;
+  onBack?: () => void;
   standalone?: boolean;
   embedded?: boolean;
 }
@@ -73,10 +113,21 @@ interface Props {
 function SettingsSidebar({
   active,
   onSelect,
+  onBack,
+  width,
+  onResizeStart,
+  resetWidth,
 }: {
   active: SettingsTab;
   onSelect: (tab: SettingsTab) => void;
+  onBack?: () => void;
+  width: number;
+  onResizeStart: (event: React.PointerEvent<HTMLElement>) => void;
+  resetWidth: () => void;
 }) {
+  const [query, setQuery] = useState("");
+  const needle = query.trim().toLowerCase();
+  const matches = (item: MenuItem) => !needle || item.label.toLowerCase().includes(needle);
   const renderItem = (item: MenuItem) => (
     <Button variant="ghost" key={item.id} className={`settings-menu-item${active === item.id ? " active" : ""}`} aria-current={active === item.id ? "page" : undefined} onClick={() => onSelect(item.id)}>
       <span className="settings-menu-icon">{item.icon}</span>
@@ -85,32 +136,103 @@ function SettingsSidebar({
   );
 
   return (
-    <aside className="settings-sidebar">
+    <aside className="settings-sidebar" style={{ width }}>
+      <div
+        className="settings-sidebar-resize"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="调整设置菜单宽度"
+        aria-valuemin={SETTINGS_SIDEBAR_WIDTH.min}
+        aria-valuemax={SETTINGS_SIDEBAR_WIDTH.max}
+        aria-valuenow={width}
+        onPointerDown={onResizeStart}
+        onDoubleClick={resetWidth}
+      />
+      {onBack && (
+        <Button variant="ghost" className="settings-back" onClick={onBack}>返回应用</Button>
+      )}
+      <label className="settings-search">
+        <input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="搜索设置"
+          aria-label="搜索设置"
+        />
+      </label>
       <nav className="settings-menu">
-        <span className="settings-menu-group-label">功能</span>
-        {MENU_PRIMARY.map(renderItem)}
-        <span className="settings-menu-group-label">系统</span>
-        {MENU_SECONDARY.map(renderItem)}
+        {MENU_GROUPS.map((group) => {
+          const items = group.items.filter(matches);
+          if (items.length === 0) return null;
+          return (
+            <div key={group.label} className="settings-menu-group">
+              <span className="settings-menu-group-label">{group.label}</span>
+              {items.map(renderItem)}
+            </div>
+          );
+        })}
       </nav>
     </aside>
   );
 }
 
 import { consumeMcpSettingsRequest } from "../shared/mcpSettingsNavigation";
+import { consumeSettingsOpenFlags, readSettingsOpen } from "../shared/workspaceNav";
 
 export default function SettingsPage({
   onClose,
+  onBack,
   standalone = false,
   embedded = false,
 }: Props) {
   const settings = useSettings();
   const persistError = useSettingsPersistError();
-  const [activeTab, setActiveTab] = useState<SettingsTab>(() => consumeMcpSettingsRequest() ? "tools" : "model");
+  const [activeTab, setActiveTab] = useState<SettingsTab>(() => {
+    if (consumeMcpSettingsRequest()) return "tools";
+    const pending = readSettingsOpen();
+    if (pending?.hostId) return "ssh";
+    if (pending?.tab && pending.tab in TAB_META) return pending.tab as SettingsTab;
+    return "model";
+  });
+  const { width: sidebarWidth, onResizeStart, resetWidth } = useSidebarWidth(SETTINGS_SIDEBAR_WIDTH_KEY, SETTINGS_SIDEBAR_WIDTH);
+  const [hostEditRequest, setHostEditRequest] = useState(() => {
+    const hostId = readSettingsOpen()?.hostId;
+    return { hostId: hostId || "", nonce: hostId ? 1 : 0 };  });
+  const [hostAddRequest, setHostAddRequest] = useState(() => ({
+    nonce: readSettingsOpen()?.addHost ? 1 : 0,
+  }));
 
   useEffect(() => {
     const reveal = () => { consumeMcpSettingsRequest(); setActiveTab("tools"); };
     window.addEventListener("settings:open-mcp", reveal);
     return () => window.removeEventListener("settings:open-mcp", reveal);
+  }, []);
+
+  useEffect(() => {
+    const onSelect = (event: Event) => {
+      const tab = (event as CustomEvent<string>).detail;
+      if (tab && tab in TAB_META) setActiveTab(tab as SettingsTab);
+    };
+    const onOpen = (event: Event) => {
+      const detail = (event as CustomEvent<{ tab?: string; agentId?: string; hostId?: string; addHost?: boolean }>).detail || {};
+      if (detail.tab && detail.tab in TAB_META) setActiveTab(detail.tab as SettingsTab);
+      if (detail.hostId) {
+        setActiveTab("ssh");
+        setHostEditRequest((prev) => ({ hostId: detail.hostId!, nonce: prev.nonce + 1 }));
+      }
+      if (detail.addHost) {
+        setActiveTab("ssh");
+        setHostAddRequest((prev) => ({ nonce: prev.nonce + 1 }));
+      }
+      if (detail.hostId || detail.addHost) consumeSettingsOpenFlags();
+    };
+    window.addEventListener("settings:select-tab", onSelect);
+    window.addEventListener("settings:open", onOpen);
+    const pending = readSettingsOpen();
+    if (pending) onOpen(new CustomEvent("settings:open", { detail: pending }));
+    return () => {
+      window.removeEventListener("settings:select-tab", onSelect);
+      window.removeEventListener("settings:open", onOpen);
+    };
   }, []);
 
   useEffect(() => {
@@ -136,8 +258,41 @@ export default function SettingsPage({
   const update = (patch: Partial<AppSettings>) =>
     commitSettings((prev) => ({ ...prev, ...patch }));
 
+  const renderTerminalSettings = (section: "appearance" | "ssh" | "credentials") => (
+    <TerminalSettingsTab
+      isActive
+      lockedSection={section}
+      settings={settings}
+      onChange={update}
+      onConnectSsh={(hostId) => {
+        onBack?.();
+        void connectHostWorkspace({ kind: "host", hostId }).catch((error) => {
+          warning(error instanceof Error ? error.message : "连接失败");
+        });
+      }}
+      onQuickConnect={(host: SshHost) => {
+        onBack?.();
+        void connectHostWorkspace({ kind: "quick", host }).catch((error) => {
+          warning(error instanceof Error ? error.message : "连接失败");
+        });
+      }}
+      hostEditRequest={section === "ssh" ? hostEditRequest : undefined}
+      hostAddRequest={section === "ssh" ? hostAddRequest : undefined}
+      onHostEditHandled={() => setHostEditRequest((prev) => ({ hostId: "", nonce: prev.nonce }))}
+      onHostAddHandled={() => setHostAddRequest({ nonce: 0 })}
+    />
+  );
+
   const renderContent = () => {
     switch (activeTab) {
+      case "terminal":
+        return renderTerminalSettings("appearance");
+      case "ssh":
+        return renderTerminalSettings("ssh");
+      case "credentials":
+        return renderTerminalSettings("credentials");
+      case "knowledge":
+        return <KnowledgePage isActive />;
       case "model":
         return (
           <ProviderSettingsSection
@@ -189,35 +344,51 @@ export default function SettingsPage({
 
   const layout = (
     <div className="settings-layout">
-      <SettingsSidebar active={activeTab} onSelect={setActiveTab} />
+      <SettingsSidebar
+        active={activeTab}
+        onSelect={setActiveTab}
+        onBack={onBack}
+        width={sidebarWidth}
+        onResizeStart={onResizeStart}
+        resetWidth={resetWidth}
+      />
       <main className="settings-content">
-        <header className="settings-page-header">
-          <div className="settings-page-title-row">
-            <h1 className="settings-page-title">{TAB_META[activeTab].title}</h1>
-            {activeTab === "selection" && (
-              <Switch
-                checked={settings.selectionEnabled}
-                onCheckedChange={(checked) => update({ selectionEnabled: checked })}
-                aria-label="启用划词助手"
-              />
-            )}
-          </div>
-          <p className="settings-page-desc">{TAB_META[activeTab].desc}</p>
-        </header>
-        {persistError && (
-          <div className="settings-persist-error" role="alert">
-            设置未保存到磁盘：{persistError}（重启后可能丢失）
-          </div>
-        )}
         <div className="settings-content-body">
-          <div className="settings-content-inner">{renderContent()}</div>
+          <div className={`settings-content-inner${WIDE_TABS.has(activeTab) ? " is-wide" : ""}`}>
+            <header className="settings-page-header">
+              <div className="settings-page-title-row">
+                <h1 className="settings-page-title">{TAB_META[activeTab].title}</h1>
+                {activeTab === "selection" && (
+                  <Switch
+                    checked={settings.selectionEnabled}
+                    onCheckedChange={(checked) => update({ selectionEnabled: checked })}
+                    aria-label="启用划词助手"
+                  />
+                )}
+              </div>
+              <p className="settings-page-desc">{TAB_META[activeTab].desc}</p>
+            </header>
+            {persistError && (
+              <div className="settings-persist-error" role="alert">
+                设置未保存到磁盘：{persistError}（重启后可能丢失）
+              </div>
+            )}
+            {renderContent()}
+          </div>
         </div>
       </main>
     </div>
   );
 
   if (embedded) {
-    return <div className="settings-embedded">{layout}</div>;
+    return (
+      <div className="settings-embedded">
+        <div className="settings-embedded-drag">
+          <div className="settings-embedded-drag-menu" style={{ width: sidebarWidth }} />
+        </div>
+        {layout}
+      </div>
+    );
   }
 
   if (standalone) {

@@ -19,7 +19,7 @@
 | 智能体模式 | ✓ | SOUL.md + USER.md 人格系统、工具调用、技能、MCP |
 | 快捷指令 | ✓ | `/compact` 压缩上下文、`/<skill-id>` 指定技能 |
 | 对话模式 | ✓ | 普通 / 计划（只读）/ 自动编辑 / 全自动 |
-| 统一设置壳 | ✓ | 对话 / 设置 Tab，Tab keep-alive |
+| 统一设置壳 | ✓ | 左侧导航 + 设置覆盖层，工作区 keep-alive |
 | AI 服务商配置 | ✓ | OpenAI 兼容 + Ollama，多 Provider、检测连接 |
 | 划词助手 | ✓ | 快捷键 / 自动弹出、工具栏动作、跳转聊天 |
 | Live2D 配置 | ✓ | 模型切换、窗口尺寸、缩放、位置偏移 |
@@ -71,9 +71,9 @@
 选词 ──► TipView（工具栏）──► open_chat_with_payload ──► ChatPage
 ```
 
-**ChatApp**（`src/pages/ChatApp.tsx`）：顶部 Tab「对话 / 设置」，macOS 使用 `titleBarStyle: 'hidden'` + overlay。
+**ChatApp**（`src/pages/ChatApp.tsx`）：左侧导航列出智能体，以及当前已打开的主机会话。本机和已保存主机都要先连接才会出现在主机分组里。主机分组行右侧有新增主机和连接主机两个图标。新增主机打开设置里的远程主机表单；连接主机选出目标后，左侧打开绑定该终端的对话、右侧打开终端。已保存主机不全部铺在左栏。标题栏左侧的侧栏按钮会把左侧导航向左收起隐藏。顶部标签是当前工作区入口，浏览器标签页也作为顶部标签打开。关闭当前标签后，即使会话选中状态尚未切换，该标签也不会被重新加回。当前已是空白新对话时，再次新建会继续使用这一条。右键标签可关闭、固定、改标题和颜色。未合并的标签可以把标签移到左侧或右侧拆分窗格；已经合并的标签只显示取消拆分。拖一个未合并的标签到另一个标签上时，会先显示那个标签的页面，再把拖着的标签放到这一页的左侧或右侧，松手后两边合并成左右分屏。已经合并的标签仍只在标签栏里排序。标签拖动只在指针移出窗口后才移动窗口。拆分后左右窗格里的标签保持绑定并同时显示，顶部合并成一个标签，图标用左右两侧的综合图标；关闭该标签会同时关闭左右两侧。左右都是对话时，切换两侧操作不会改掉另一侧正在显示的会话。左右窗格中间可以拖动调整宽度，双击分隔条恢复默认比例。主机连接后的默认分屏是左侧对话、右侧终端，终端占三分之二。每组左右绑定各自保留，连接另一台主机不会解开之前的绑定。点未绑定的标签会单独显示这一页，绑定关系保留，再点合并标签会回到对应拆分。点还没有对话的智能体会打开该智能体的空白对话页，并取消当前标签选中。关闭终端标签会结束对应会话；终端会话关掉后，对应的绑定对话标签也会一起收起。本机终端标签显示「本机」，不跟 shell 提示符改名。设置以覆盖层打开。macOS 使用 `titleBarStyle: 'hidden'` + overlay。
 
-**SettingsPage**（嵌入 ChatApp）：侧栏 Tab — AI 模型、智能体（SOUL/USER、工具、技能、高级）、划词助手、网络搜索、Live2D 配置、关于。
+**SettingsPage**（嵌入 ChatApp）：侧栏 Tab — AI 模型、工具、划词助手、网络搜索、Live2D 配置、关于。内容栏居中，表单按分组卡片和左右行排列。智能体在左侧导航右键操作，新建和设置用弹窗，不放在设置页。
 
 ---
 
@@ -168,20 +168,20 @@ SDK 源码：`src/live2d/framework/`（别名 `@framework`），业务代码在 
 
 **多智能体模型**（参考 cherry-studio）：`settings.agents: AgentConfig[]` 数据层，智能体取代全局单一 `agent` 配置：
 
-- **内置智能体**（`src/shared/agent.ts`）：个人助手「小雅」（`personal-assistant`，聊天页默认）与终端助手（`terminal-assistant`，`settings.terminalAgentId` 指向者，仅终端页可达）；`builtinRole` 标记内置，无删除入口
+- **内置智能体**（`src/shared/agent.ts`）：个人助手「小雅」（`personal-assistant`）是聊天和主机连接对话的默认助手；`builtinRole` 标记内置，无删除入口。旧 `terminal-assistant` / `host-assistant` 配置在启动时丢弃，已有会话的 `agentId` 改绑到默认助手
 - **模型纯 agent 级**：每个智能体独立 `providerId`/`modelName`/`soul`/`user`/`disabledToolIds`/`mcpServerIds`/`enabledSkillIds`/`knowledgeBaseIds`/`maxTurns`/`envVars`/`reasoningEffort`；`sessionModel`（会话锁模型）链路已删除
 - **chatMode 会话级**：`ChatTopic.chatMode` 持久化在会话上（agent 默认值作初值），`chat:topics:updateMeta` 修改；发送时 `{...agent, chatMode: topic.chatMode}` 合成生效配置
-- **迁移**（`settings.ts migrateLegacyAgentSettings`）：旧 `settings.agent` → 两内置 agent；soul/provider/model/disabledToolIds/mcp/skills/maxTurns/envVars/reasoningEffort/chatMode 继承到个人助手，user/provider/model/terminalDisabledToolIds 到终端助手；`finalizeSettings` 恒定式保证内置补齐、id 去重、legacy 字段清除
+- **迁移**（`settings.ts migrateLegacyAgentSettings`）：旧 `settings.agent` → 个人助手；soul/provider/model/disabledToolIds/mcp/skills/maxTurns/envVars/reasoningEffort/chatMode 继承到个人助手；`finalizeSettings` 保证小雅补齐、丢掉旧终端/主机助手、id 去重、legacy 字段清除
 - **AgentSettingsModal**（`src/components/agents/`）：弹窗式编辑（无保存按钮，patch 即写 settings），creating 模式首次 patch 时 materialize 新 uuid；基础/工具/技能/MCP/知识库/高级六分节
 
 **智能体运行时**
 
-主进程通过 `ai:stream_open` 按 agent ID 获取模型配置，构建提示词并加载工具。Pi Coding Agent 在本地聊天、终端抽屉和主机面板执行模型工具循环。
+主进程通过 `ai:stream_open` 按 agent ID 获取模型配置，构建提示词并加载工具。Pi Coding Agent 在本地聊天和绑定终端的主机对话中执行模型工具循环。
 
 `electron/ai/piMessages.cjs` 把 renderer 的消息、内嵌图片和历史工具调用直接转换为 Pi 消息。补充消息在入队前校验附件，注入时转换成同一格式。
 
 ```text
-Renderer (ChatPage / TerminalAgentDrawer / HostChatPanel)
+Renderer (ChatPage)
   openAgentStream → ai:stream_open
   attachTopicStream → ai:stream_attach（关窗重连时回放 legacyEvents）
   abortTopicStream  → ai:stream_abort
@@ -196,7 +196,7 @@ Main (aiStreamService.cjs)
 | topicId 来源 | 场景 |
 |--------------|------|
 | Chat 会话 `topicId` | `ChatPage` 多会话 |
-| `terminal:<tabId>` | `TerminalAgentDrawer` 终端内 Agent |
+| 绑定终端的 Chat 会话 `topicId` | 连接主机后左侧对话，请求带 `terminalSessionId` |
 
 同 topic 已有流时 `ai:stream_open` 返回 `{ mode: 'blocked' }`。
 
@@ -234,7 +234,7 @@ interface LlmProvider {
 
 组装顺序：`soul` → `user`（`# 用户档案` 头部）→ skills block → 工具指引 → UpdateProfile 引导 → chat-mode suffix
 
-- **`soul`**（SOUL.md）：智能体人格、用途、执行规则。设置页可编辑，有恢复默认按钮
+- **`soul`**（SOUL.md）：智能体人格、用途、执行规则。智能体设置弹窗可编辑，有恢复默认按钮
 - **`user`**（USER.md）：用户偏好与习惯。留空则不注入
 - **`UpdateProfile` 工具**：将学到的用户偏好追加到 USER.md，或替换 SOUL.md。审批模式下需确认
 - **`mergeSystemMessage`**：主进程剥离渲染端传入的 system 消息，替换为主进程构建的完整提示词
@@ -250,7 +250,7 @@ interface LlmProvider {
 
 智能模式将执行环境类型和完整命令提交给决策模型，统一评估管道、重定向、命令替换和多步操作。通过后沿用原工具和当前账号在目标环境执行，执行前再次检查会话和主机绑定。模型判断可能出错，命令具有当前账号的实际权限。决策请求超时或响应无效时，本次任务回退到审批模式。
 
-本地聊天和主机面板通过输入栏选择器（`ChatModeSelector`）设置 topic 模式。终端抽屉的选择保存在当前抽屉中。「本次任务内允许」只切换当前 requestId 的模式，流重连时可恢复。
+本地聊天和绑定终端的主机对话通过输入栏选择器（`ChatModeSelector`）设置 topic 模式。「本次任务内允许」只切换当前 requestId 的模式，流重连时可恢复。
 
 **快捷指令**（`src/shared/slashCommands.ts` + `SlashCommandMenu`）：
 
@@ -267,7 +267,7 @@ interface LlmProvider {
 - 中断：`abortTopicStream` + `agent:abort`；删除 topic 时同样 abort
 - **上下文清除**：插入 `type: 'clear'` 标记，将标记 ID 传给主进程，Pi 会话从新的分支根开始。
 - **AI 压缩上下文**：Pi 自动管理活动分支的上下文预算，`/compact` 通过 `compact: true` 调用 `AgentSession.compact()`。
-- **多会话**：侧边栏 `AgentChatSidebar` 上区为 agent 列表（`getChatAgents` 排除终端助手）、下区 `TopicSidebar` 按 `topic.agentId` 过滤；删除 agent 级联删除其 topics
+- **多会话**：侧边栏 `AgentChatSidebar` 上区为 agent 列表（`getChatAgents`）、下区 `TopicSidebar` 按 `topic.agentId` 过滤；删除 agent 级联删除其 topics
 - **API 上下文预算**：Pi 按配置的模型窗口保留近期消息并压缩较长的会话。新建分支可用界面历史初始化，持久化后通过 Pi 会话续聊。
 - **附件**：文本嵌入消息 / 图片 multimodal
 
@@ -311,9 +311,9 @@ interface LlmProvider {
 
 网页工具在独立 worker 内加载固定版本的 Pi Web Core，应用负责搜索供应商配置、结果卡、引用和长文补读。设置支持 DuckDuckGo、Brave、Tavily 和 SearXNG。Pi 的 `todo` 扩展沿用已保存的 `TodoWrite` 开关。
 
-**工具开关**：每个 agent 单套 `disabledToolIds`（旧的 `terminalDisabledToolIds`/`enableTerminalTool` 已删）；场景强制规则在 `getEnabledAgentBuiltinTools(agent, context)` 上层叠加——local 强制禁 Terminal，terminal 强制禁 bash，设置面板以「场景强制」徽章展示。
+**工具开关**：每个 agent 单套工具偏好（`toolOverrides` / 旧 `disabledToolIds`）。场景强制规则在 `getEnabledAgentBuiltinTools(agent, context)` 上层叠加——无绑定交互终端时禁 `Terminal`；绑定终端后开放 `Terminal`，继承默认助手的本地文件工具，禁 `bash`，命令走 `Terminal`。普通对话默认开放 `bash`。`ssh_*` 在各场景默认开放。设置面板以「场景强制」徽章展示。
 
-**主机对话**（内置「主机助手」`host-assistant`，终端页默认视图）：`electron/hostConversationService.cjs` 提供 per-conversation 运行时——对话绑定主机（`ChatTopic.host`，含跨主机授权 `grants` 与按主机持久化 `cwdByHost`，身份指纹 `user@host:port[?jump=]` 变化即失效）、force 审批（ssh_hosts 写操作与未授权跨主机调用，批量 bypass 跳过、仅单卡可决）、`ssh_hosts` add/update/delete 收敛入口（update 变更身份清授权与 cwd；delete 先 abort 流再级联删对话）。远端执行走 `withSftp`（SFTP）与 `execOnSavedHost`（命令，cwd 前缀 `cd '<cwd>' &&`，cd 失败报错不静默回 home）；快照 key 为 `topicId:hostId:path`，与本地快照隔离。工具能力与本地智能体对齐：MCP 服务器绑定、McpManager、Skills、TodoWrite、WebFetch/WebSearch、AskUserQuestion 照常可用，仅本机 FS/bash 工具被场景强制禁用（远程对应物为 ssh_* 系列）；Skills 在主机对话仅允许 load。主机面板（`HostChatPanel`）功能与聊天页对齐：消息重试/编辑/删除、斜杠命令（/clear、/compact、/技能）、压缩上下文、清空消息、知识库绑定与引用、maxTurns 续跑卡、单工具调用取消。
+**主机连接**（使用当前默认助手）：连接本机或远程主机时，工作区同时打开左侧对话和右侧终端。对话写入 `ChatTopic.terminalTabId`，发送时带上该终端的 `terminalSessionId`，环境按绑定终端解析，`Terminal` 操作当前会话。已绑定终端的对话会显示当前主机信息：本机显示「本机」，远程主机显示名称和 `user@host`。主机助手就是当前默认助手加上当前终端操作能力。`electron/hostConversationService.cjs` 仍提供主机运行时：跨主机授权、`ssh_hosts` 变更、SFTP 与一次性远程命令。旧的独立主机对话和终端抽屉不再作为入口。
 
 **技能系统**（`electron/agentSkillService.cjs`）：
 
@@ -406,7 +406,7 @@ macOS 自动模式需辅助功能权限（`selection:check_accessibility`）。
 | **聊天** | |
 | `pi:extensions:pick` / `install` | 选择本地 Pi 扩展或通过 Pi SDK 安装 npm / HTTPS Git 包 |
 | `chat:session:load` / `chat:session:save` | 单会话 JSON 读写 |
-| `chat:topics:list` / `create` / `delete` / `rename` | 多会话管理；create 接收 `{ name, agentId, chatMode, knowledgeBaseIds, hostId? }`（hostId 时创建主机对话，默认主机创建即授权）；list 接收 `{ scope: 'chat' | 'host' }` |
+| `chat:topics:list` / `create` / `delete` / `rename` | 多会话管理；create 接收 `{ name, agentId, chatMode, knowledgeBaseIds, hostId?, origin?, terminalTabId? }`（`terminalTabId` 时创建绑定终端的对话）；list 接收 `{ scope: 'chat' | 'host' }` |
 | `chat:topics:updateMeta` | `{ topicId, chatMode?, knowledgeBaseIds? }` — 会话级元数据更新；`host` 字段（授权/cwd）不可经此修改 |
 | `chat:topics:setActive` | `{ topicId, scope: 'chat' | 'host' }` — host scope 写 `activeHostId` |
 | `chat:list_models` | `{ apiHost, apiKey, providerType }` |
@@ -509,7 +509,7 @@ src/
   pages/
     MainView.tsx            # Live2D 主窗
     ChatApp.tsx             # 聊天+设置壳（Tab keep-alive）
-    ChatPage.tsx            # 智能体对话页（agent 列表+会话分组、AgentSettingsModal 挂载）
+    ChatPage.tsx            # 智能体对话页（会话、AgentSettingsModal 由 ChatApp 挂载）
     SettingsPage.tsx        # 设置侧栏
     TerminalPage.tsx        # 终端页（含 AI 助手设置入口）
     TipView.tsx             # 划词工具栏
@@ -518,10 +518,11 @@ src/
     ModelSelector.tsx
     Tooltip.tsx
     agents/
-      AgentSettingsModal.tsx  # 智能体设置弹窗（六分节、patch 即写）
+      AgentSettingsModal.tsx  # 新建与编辑共用的智能体设置弹窗（六分节、patch 即写）
+      AgentOpsHost.tsx        # 新建/设置/复制/删除，承接左侧导航右键
     chat/
       AgentChatSidebar.tsx   # agent 列表 + 会话分组侧栏
-      AgentContextMenu.tsx   # agent 右键菜单（编辑/复制/删除）
+      AgentContextMenu.tsx   # agent 右键菜单（新对话/重命名/设置/复制/删除）
       ChatInputBar.tsx      # 输入栏（工具栏、快捷指令；无模型选择）
       ChatMarkdown.tsx
       ChatModeSelector.tsx  # 对话模式弹出选择器
@@ -575,17 +576,17 @@ public/
 
 ---
 
-### 终端助手与运行环境
+### 默认助手与运行环境
 
-终端页面的本机对话、主机对话和终端抽屉共用 `terminal-assistant`（或 `terminalAgentId` 指定的配置）。主进程的 `agentEnvironment.cjs` 从 topic 主机绑定或属于请求窗口的有效 session 解析环境；`ai:stream_open` 使用该逻辑，不再根据助手角色判断远程环境。
+连接主机后，左侧对话绑定右侧终端，并共用当前默认助手（`activeChatAgentId`，缺省为小雅）。主机助手在默认助手功能上增加当前终端操作能力。主进程的 `agentEnvironment.cjs` 从 topic 的 `terminalTabId` 或属于请求窗口的有效 session 解析环境；本机 PTY 和 SSH 会话都使用绑定终端场景 `terminal`。`ai:stream_open` 使用该逻辑，不再根据助手角色判断远程环境。场景差异由系统提示词注入操作规则和环境信息，人格仍用该助手自己的 SOUL。绑定终端的对话里，用户说的「本机」默认指当前绑定主机；没有绑定主机的对话里，「本机」默认指安装 DesktopFairy 的这台电脑。
 
-`agentEnvironmentPolicy.json` 是 renderer 与 main 共用的工具能力表：本机对话开放本地文件工具、默认关闭 `bash`；终端通过 `Terminal` 操作交互会话；明确绑定已保存 SSH 主机的终端额外开放远程文件工具；主机对话仅提供远程命令与文件工具。`toolOverrides` 的缺省/true/false 表示环境默认/启用/禁用，不能突破环境或只读模式的限制。MCP、技能和知识库配置在各入口共用。
+`agentEnvironmentPolicy.json` 是 renderer 与 main 共用的工具能力表：普通对话和终端页本机对话开放本地文件工具和 `bash`，禁用 `Terminal`；绑定终端继承默认助手工具，通过 `Terminal` 操作交互会话，并禁用 `bash`；旧主机对话兼容路径禁用本机文件工具、`bash` 和 `Terminal`，开放 `ssh_*` 与 `McpManager`。`ssh_*` 在各场景默认开放。`toolOverrides` 的缺省/true/false 表示环境默认/启用/禁用，不能突破环境或只读模式的限制。MCP、技能和知识库配置在各入口共用。
 
 执行模式包括审批模式、智能模式、只读模式和自动模式。只读模式按工具及操作白名单执行，跳过 MCP 和 Pi 扩展加载。审批卡上的「本次任务内允许」只把当前运行中的 requestId 切到自动模式，可随流重连恢复，任务结束后回到会话原模式。Pi 扩展、sudo 和首次跨主机等强制审批仍须逐项处理。
 
 `Terminal` 只在已绑定的交互终端运行，终端关闭时返回错误。一次性本地命令由 Pi `bash` 执行。独立 SSH 工具使用绑定主机、配置账号和独立的 cwd。调用卡片记录解析后的目标与账号。跨主机首次调用强制逐卡授权，自动模式也需确认；主机指纹变化使旧授权与 cwd 失效。终端的 SSH 授权/cwd 保存在 session 内，主机对话的状态继续随 topic 持久化。
 
-终端右侧助手默认在发送时附带当前 xterm 选区或最近 80 行，文本上限为 8 KiB。输入栏可预览或取消附带。快照绑定提交时的 session，补充消息排队时保存同一快照，换成新的终端连接后仅继续发送消息正文。附带内容作为用户消息的资料进入 Pi 会话历史。
+绑定终端的对话可通过 `terminal_context` 读取当前终端输出。选中终端文本后可加入左侧对话输入栏。
 
 `terminal_context` 只在已绑定且开启上下文的终端请求中开放，只读模式也可使用。它通过拥有终端的窗口读取当前视口或近期输出，支持同一任务内读取增量。需要执行命令时使用 `Terminal` 和现有审批。zsh/bash 集成会记录最近命令、最近失败、工作目录、退出码和有限的输出。Bash 的复合命令记录首个执行片段和整条输入的退出码。SSH 会话有命令标记时提供命令记录，否则可读取屏幕和近期输出，退出码为未知。
 
@@ -593,7 +594,7 @@ public/
 
 `ssh_exec(sudo: true)` 在逐条确认后以 root 执行整条 shell 命令，目标命令的 stdin 为 `/dev/null`。收到 sudo 认证提示后，优先使用已验证的 sudo 密码缓存。无缓存时，主进程自动尝试一次当前 SSH 目标账号的登录密码。没有登录密码或 sudo 再次提示认证时，通过 `AskUserQuestion` 密码卡让用户手动输入。登录密码不传入 renderer，卡片完成事件不回显密码。成功验证的密码按 topic、主机及账号在主进程内存缓存最多 10 分钟，认证失败清除缓存并重新询问。普通命令不自动响应密码提示，智能体不得自行索取密码或在工具参数中传递密码。
 
-首次升级在 `userData/terminal-assistant-migration-v1/` 备份原设置和 topic 索引后迁移；主机助手与终端页本机对话的助手引用改为统一助手，消息文件不重写。以终端助手配置为主，移除旧环境默认禁用项，保留其他工具禁用偏好和自定义 SOUL。旧 `host-ai` 设置链接导向统一设置。仅有 localStorage 的旧设置在首次同步时另存 `renderer-settings.json` 备份。
+启动时在 `userData/terminal-assistant-migration-v1/` 备份原设置和 topic 索引后，丢弃 `terminal-assistant` / `host-assistant` 配置，并把这些 id 的会话 `agentId` 改绑到 `personal-assistant`；消息文件不重写。旧终端助手的模型、SOUL、技能和 MCP 不合并进小雅。
 
 ---
 
@@ -607,9 +608,8 @@ interface AppSettings {
   chatBackend: string;          // "agent" | "providerId::modelName"
 
   // 多智能体
-  agents: AgentConfig[];         // 内置两个（小雅 personal-assistant、终端助手 terminal-assistant）+ 自定义
-  terminalAgentId: string;       // 终端页绑定的 agent（默认 terminal-assistant）
-  activeChatAgentId: string;     // 聊天页当前选中 agent（不可指向终端 agent）
+  agents: AgentConfig[];         // 内置小雅 personal-assistant + 自定义
+  activeChatAgentId: string;     // 当前默认助手；聊天和绑定终端的主机对话共用
 
   // 划词
   selectionEnabled: boolean;
@@ -644,7 +644,7 @@ interface AppSettings {
 
 interface AgentConfig {
   id: string;                    // normalize 缺省生成 uuid
-  builtinRole?: 'personal-assistant' | 'terminal-assistant';
+  builtinRole?: 'personal-assistant';
   name: string;
   avatar: string;                // emoji 或 img:relativePath（agent-avatar/<safeId><ext>）
   description: string;
@@ -652,7 +652,7 @@ interface AgentConfig {
   modelName: string;
   soul: string;                 // SOUL.md — 人格与执行规则
   user: string;                 // USER.md — 用户偏好（留空则不注入）
-  disabledToolIds: string[];    // 旧配置兼容；统一终端助手迁移后使用 toolOverrides
+  disabledToolIds: string[];    // 旧配置兼容；统一后优先使用 toolOverrides
   toolOverrides?: Record<string, boolean>; // 缺省跟随环境默认，true/false 为用户偏好
   mcpServerIds: string[];
   enabledSkillIds: string[];
@@ -744,7 +744,7 @@ handleSend(COMPACT_PROMPT);  // main 生成结构化摘要，checkpoint 事件�
 - `vaultWorker.cjs`：后台 SQLite FTS5 索引，按文件修改时间和大小增量更新；每 100 个文件让出执行权，支持索引期间查询。标题、aliases、tags、路径、正文按不同权重检索；中日韩文字按字符分词并以短语检索，英文按词和大小写归一。查询作为文本处理，不接受原始 FTS 运算符。
 - `vaultFiles.cjs`：共享路径与排除校验、无符号链接读取、YAML frontmatter、按行分段。单篇文件上限 16 MB，超限在索引提示中显示；读取每次默认 200 行、最多 500 行 / 32 KB。
 
-绑定字段沿用 `knowledgeBaseIds`，内容为 vault ID。agent 默认选择可被对话覆盖，显式空数组表示不使用知识库；无效 ID 在发送时过滤。仅在选中有效 vault 时向 Pi 会话开放 `kb_search`、`kb_read`、`kb_resolve_link`；聊天页、终端抽屉、主机面板共用同一条 agent 流。主机对话中的知识库仍指本机已选 vault。取消沿用流与单工具的合并 AbortSignal。普通对话不使用知识库，不再进行对话前检索注入。
+绑定字段沿用 `knowledgeBaseIds`，内容为 vault ID。agent 默认选择可被对话覆盖，显式空数组表示不使用知识库；无效 ID 在发送时过滤。仅在选中有效 vault 时向 Pi 会话开放 `kb_search`、`kb_read`、`kb_resolve_link`；聊天页和绑定终端的主机对话共用同一条 agent 流。主机对话中的知识库仍指本机已选 vault。取消沿用流与单工具的合并 AbortSignal。普通对话不使用知识库，不再进行对话前检索注入。
 
 `kb_search` 返回 vault、路径、标题、当前源文件片段和原文行号，默认 10 条、最多 50 条；`kb_read` 始终读取当前磁盘原文并返回后续行号。`kb_resolve_link` 支持 Wiki / Markdown 内链和标题锚点，优先源目录相对路径、再 vault 根目录路径、最后笔记名或别名；多个候选交由 agent 选择。不会展开嵌入、建立知识图谱或运行插件查询。工具结果可用 vault / 相对路径 / 行号引用。
 

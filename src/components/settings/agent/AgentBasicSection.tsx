@@ -104,7 +104,7 @@ export default function AgentBasicSection({
               <Sparkles size={40} />
             )}
           </span>
-          <Button variant="outline" size="sm" disabled={!agent.id} title={agent.id ? undefined : "先输入名称创建智能体后再上传头像"} onClick={() => void selectAvatarImage()}>
+          <Button variant="outline" size="sm" disabled={!agent.id} title={agent.id ? undefined : "智能体尚未就绪，暂时不能上传头像"} onClick={() => void selectAvatarImage()}>
             更换头像
           </Button>
         </div>

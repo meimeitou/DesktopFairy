@@ -572,7 +572,7 @@
   color: var(--bone-100);
 }
 .msg-user .chat-markdown a {
-  color: var(--cs-success);
+  color: var(--success);
 }
 .msg-user .chat-markdown [data-streamdown="inline-code"] {
   background: color-mix(in srgb, var(--bone-400) 13%, transparent);

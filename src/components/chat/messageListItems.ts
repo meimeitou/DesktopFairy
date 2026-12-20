@@ -13,6 +13,22 @@ export function buildMessageListItems(messages: ChatMsg[]): MessageListItem[] {
   );
 }
 
+/** First assistant reply after a user message or context clear keeps the avatar. */
+export function assistantAvatarMessageIds(messages: ChatMsg[]): Set<string> {
+  const ids = new Set<string>();
+  let shown = false;
+  for (const msg of messages) {
+    if (msg.type === "clear" || msg.role === "user") {
+      shown = false;
+      continue;
+    }
+    if (msg.role !== "assistant" || msg.type === "tool" || shown) continue;
+    ids.add(msg.id);
+    shown = true;
+  }
+  return ids;
+}
+
 /**
  * Reuse previous list-item object refs when underlying ChatMsg refs are unchanged.
  * Keeps unchanged tool rows stable during text-stream updates.

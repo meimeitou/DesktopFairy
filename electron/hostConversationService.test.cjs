@@ -74,7 +74,7 @@ function makeHarness(sharedSnapshot) {
 
 async function createHostTopic(h, hostId) {
   const r = await h.handlers['chat:topics:create']({}, {
-    agentId: 'host-assistant',
+    agentId: 'personal-assistant',
     hostId,
   });
   expect(r.ok).toBe(true);
@@ -480,7 +480,19 @@ describe('saved host discovery before operating', () => {
 
   it('requires listing and resolving uncertainty in the main-process prompt', () => {
     const { buildAgentSystemPrompt } = require('./agentService.cjs');
-    const prompt = buildAgentSystemPrompt({ enabledSkillIds: [] }, 'terminal', null, ['ssh_hosts', 'ssh_exec', 'AskUserQuestion'], []);
+    const prompt = buildAgentSystemPrompt({ enabledSkillIds: [] }, 'terminal', null, ['ssh_hosts', 'ssh_exec', 'AskUserQuestion', 'read'], []);
+    expect(prompt).toContain('你仍是当前默认助手');
+    expect(prompt).toContain('当前对话绑定了旁边这个终端标签');
+    expect(prompt).toContain('用户说的「本机」默认指当前绑定主机');
+    expect(prompt).toContain('本地文件工具读写的就是这台绑定主机');
+    expect(prompt).not.toContain('终端页右侧已经打开的助手');
+    const remotePrompt = buildAgentSystemPrompt({ enabledSkillIds: [] }, 'terminal', { kind: 'remote', remoteHost: 'root@example' }, ['ssh_hosts', 'Terminal', 'AskUserQuestion', 'read'], []);
+    expect(remotePrompt).toContain('用户说的「本机」默认指当前绑定主机（root@example）');
+    expect(remotePrompt).toContain('不要用这些本地文件工具去操作绑定主机上的文件');
+    const localPrompt = buildAgentSystemPrompt({ enabledSkillIds: [] }, 'local', null, ['bash', 'read'], []);
+    expect(localPrompt).toContain('当前没有绑定主机。用户说的「本机」默认指安装 DesktopFairy 的这台电脑');
+    const terminalLocalPrompt = buildAgentSystemPrompt({ enabledSkillIds: [] }, 'terminal-local', null, ['bash', 'read'], []);
+    expect(terminalLocalPrompt).toContain('当前没有绑定主机。用户说的「本机」默认指安装 DesktopFairy 的这台电脑');
     expect(prompt).toContain('必须先调用 ssh_hosts(action="list")');
     expect(prompt).toContain('先通过 AskUserQuestion 澄清目标');
     expect(prompt).toContain('用户口中的“机器 id”只是目标线索');

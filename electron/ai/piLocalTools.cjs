@@ -31,7 +31,7 @@ function getLocalToolCwd() {
 }
 
 function createPiLocalTools(sdk, { protectedDir, envVars, context } = {}) {
-  if (context === 'host' || context === 'terminal') return new Map();
+  if (context === 'host') return new Map();
   const cwd = getLocalToolCwd();
   const dataDir = typeof protectedDir === 'function' ? protectedDir() : protectedDir;
   const protectedPath = dataDir ? path.resolve(dataDir) : null;

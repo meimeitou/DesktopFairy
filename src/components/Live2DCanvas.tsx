@@ -20,6 +20,8 @@ interface Props {
   live2dReactive?: boolean;
   live2dSpeechBubble?: boolean;
   live2dSpeechBubbleMaxChars?: number;
+  /** Settings preview keeps rendering even when the desktop pet is hidden. */
+  followMainWindowVisibility?: boolean;
 }
 
 type Status = "loading" | "ready" | "error";
@@ -69,6 +71,7 @@ export default function Live2DCanvas({
   live2dReactive = true,
   live2dSpeechBubble = true,
   live2dSpeechBubbleMaxChars = 50,
+  followMainWindowVisibility = true,
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const controllerRef = useRef<Live2DController | null>(null);
@@ -204,12 +207,14 @@ export default function Live2DCanvas({
       applyVisibility(document.visibilityState !== "hidden");
     };
     document.addEventListener("visibilitychange", onDocumentVisibility);
-    const offMainWindow = api.onMainWindowVisibilityChanged?.(applyVisibility);
+    const offMainWindow = followMainWindowVisibility
+      ? api.onMainWindowVisibilityChanged?.(applyVisibility)
+      : undefined;
     return () => {
       document.removeEventListener("visibilitychange", onDocumentVisibility);
       offMainWindow?.();
     };
-  }, []);
+  }, [followMainWindowVisibility]);
 
   useEffect(() => {
     const canvas = canvasRef.current;

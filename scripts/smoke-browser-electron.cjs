@@ -80,7 +80,7 @@ ${Array.from({ length: 140 }, (_, i) => `<button>分页按钮 ${i}</button>`).jo
     await until(() => initialLoadingTab.wc.getURL() === url + 'recovered', 'recover stalled first page');
     await win.webContents.executeJavaScript(`window.electronAPI.invoke('browser:ui',{action:'close',tabId:${JSON.stringify(initialLoadingTab.id)}})`);
     // Drive the actual React input and Enter handler, including the no-tab case.
-    await win.webContents.executeJavaScript('document.querySelector(".chat-tab[title=浏览器]").click();document.querySelector(".browser-url-input").focus()');
+    await win.webContents.executeJavaScript('document.querySelector(".app-rail-foot-btn[title=浏览器]").click();document.querySelector(".browser-url-input").focus()');
     assert.equal(await win.webContents.executeJavaScript('document.querySelector(".browser-url-input").readOnly'), false, 'Address bar must accept typing');
     async function typeAddress(value) {
       await win.webContents.executeJavaScript(`{ const input = document.querySelector('.browser-url-input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(value)}); input.dispatchEvent(new Event('input', { bubbles: true })); }`);
@@ -200,7 +200,7 @@ ${Array.from({ length: 140 }, (_, i) => `<button>分页按钮 ${i}</button>`).jo
     assert.equal(page2.ok, true); assert(page2.text.length > 0);
     // Real UI shields the controlled guest and exposes pause. No visible window is required.
     await until(() => win.webContents.executeJavaScript('!!document.querySelector(".browser-input-shield")'), 'input shield');
-    assert.equal(await win.webContents.executeJavaScript('document.querySelector(".chat-browser-pane").classList.contains("collapsed")'), false);
+    assert.equal(await win.webContents.executeJavaScript('document.querySelector(".chat-browser-pane").closest(".chat-app-panel").classList.contains("chat-app-panel-hidden")'), false);
     assert.equal(await win.webContents.executeJavaScript('document.querySelector(".browser-input-shield").tabIndex'), -1);
     assert.equal(await win.webContents.executeJavaScript('document.querySelector("webview").tabIndex'), -1);
     fs.writeFileSync(path.join(captures, 'controlled.png'), (await win.webContents.capturePage()).toPNG());
@@ -225,11 +225,11 @@ ${Array.from({ length: 140 }, (_, i) => `<button>分页按钮 ${i}</button>`).jo
     await win.webContents.executeJavaScript('window.electronAPI.invoke("browser:ui",{action:"activate",tabId:' + JSON.stringify(tabId) + '})');
     await wc.executeJavaScript("document.querySelector('#name').value='人工修改'");
     assert((await snapshot()).elements.some((el) => el.value === '人工修改'));
-    await win.webContents.executeJavaScript('document.querySelector(".browser-pane-action[title=关闭面板]").click()');
+    await win.webContents.executeJavaScript('document.querySelector(".workspace-create-tab[data-kind]:not([data-kind=browser])")?.click()');
     win.hide();
     await act('已更新提交按钮', 'click');
     assert((await snapshot()).text.includes('提交成功 2：人工修改 / b'));
-    assert.equal(await win.webContents.executeJavaScript('document.querySelector(".chat-browser-pane").classList.contains("collapsed")'), true);
+    assert.equal(await win.webContents.executeJavaScript('document.querySelector(".chat-browser-pane").closest(".chat-app-panel").classList.contains("chat-app-panel-hidden")'), true);
     await act('下载测试文件', 'click');
     await until(() => service.browser.tabs.get(tabId).downloads.some((d) => d.status === 'completed'), 'agent download');
     assert(fs.readFileSync(service.browser.tabs.get(tabId).downloads[0].path, 'utf8').includes('download fixture'));
@@ -241,9 +241,8 @@ ${Array.from({ length: 140 }, (_, i) => `<button>分页按钮 ${i}</button>`).jo
     const badGuest = await win.webContents.executeJavaScript('window.electronAPI.invoke("browser:register",{tabId:' + JSON.stringify(tabId) + ',webContentsId:' + win.webContents.id + '}).then(()=>false,()=>true)');
     assert(badGuest);
     service.browser.release(topicId, deps.requestId);
-    await win.webContents.executeJavaScript('document.querySelector(".chat-tab[title=浏览器]").click()');
+    await win.webContents.executeJavaScript('document.querySelector(".app-rail-foot-btn[title=浏览器]").click()');
     win.setSize(820, 720);
-    await win.webContents.executeJavaScript('document.querySelector(".browser-pane-action[title=最大化]").click()');
     await sleep(150);
     fs.writeFileSync(path.join(captures, 'compact.png'), (await win.webContents.capturePage()).toPNG());
     assert.equal(await win.webContents.executeJavaScript('document.documentElement.scrollWidth>innerWidth'), false);

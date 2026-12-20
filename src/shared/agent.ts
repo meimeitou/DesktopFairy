@@ -179,7 +179,7 @@ export const HOST_ASSISTANT_ID = "host-assistant";
 export const PERSONAL_ASSISTANT_ID = "personal-assistant";
 export const TERMINAL_ASSISTANT_ID = "terminal-assistant";
 
-export const PERSONAL_DEFAULT_DISABLED_TOOL_IDS = ["Terminal"];
+export const PERSONAL_DEFAULT_DISABLED_TOOL_IDS: string[] = [];
 
 export const TERMINAL_DEFAULT_DISABLED_TOOL_IDS = [
   "bash",
@@ -229,6 +229,7 @@ export function createPersonalAssistantDefaults(
     soul: DEFAULT_SOUL,
     user: "",
     disabledToolIds: PERSONAL_DEFAULT_DISABLED_TOOL_IDS,
+    toolOverrides: {},
     mcpServerIds: [],
     enabledSkillIds: [],
     knowledgeBaseIds: [],
@@ -468,19 +469,13 @@ export function normalizeAgentConfig(
       return base.soul;
     })(),
     user: typeof raw.user === "string" ? raw.user : base.user,
-    disabledToolIds: (() => {
-      const ids = normalizeDisabledToolIds(
-        raw.disabledToolIds,
-        base.disabledToolIds,
-      );
-      // 一次性迁移：主机助手原强制禁用 McpManager，对齐本地智能体后改为可配置。
-      return (raw.builtinRole ?? base.builtinRole) === "host-assistant"
-        ? ids.filter((id) => id !== "McpManager")
-        : ids;
-    })(),
+    disabledToolIds: normalizeDisabledToolIds(
+      raw.disabledToolIds,
+      base.disabledToolIds,
+    ).filter((id) => id !== "Terminal"),
     ...(raw.toolOverrides || base.toolOverrides ? {
       toolOverrides: Object.fromEntries(
-        Object.entries(raw.toolOverrides || base.toolOverrides || {}).filter(([, v]) => typeof v === "boolean"),
+        Object.entries(raw.toolOverrides || base.toolOverrides || {}).filter(([id, v]) => typeof v === "boolean" && id !== "Terminal"),
       ),
     } : {}),
     mcpServerIds,

@@ -8,7 +8,7 @@
   overflow: hidden;
   user-select: none;
   position: relative;
-  background: var(--ink-900); /* 与设置/知识库侧栏同底色 */
+  background: var(--menu-bg);
   border-right: 1px solid color-mix(in srgb, var(--bone-400) 20%, transparent);
   /* cherry PageSidebar：宽度滑动 + 内容淡出，不卸载组件 */
   transition: width 0.3s ease-in-out, opacity 0.3s ease-in-out,
@@ -66,12 +66,31 @@
 
 /* ── 会话项（自 TopicSidebar.css 迁入，TopicSidebar 已删） ── */
 
+.agent-chat-search {
+  display: block;
+  width: 240px;
+  padding: 0 10px 8px;
+}
+
+.agent-chat-search input {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--ink-850);
+  color: var(--bone-200);
+  font-size: 12px;
+}
+
 .topic-item {
   position: relative;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  align-items: center;
   gap: 2px;
-  padding: 8px 10px;
+  min-height: 32px;
+  padding: 4px 8px;
   border-radius: 10px;
   cursor: pointer;
   transition:
@@ -116,6 +135,7 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
+  flex: 1;
 }
 
 .topic-item-actions {
@@ -160,9 +180,25 @@
 }
 
 .topic-item-time {
+  display: none;
+}
+
+.topic-item-status {
+  flex-shrink: 0;
   font-size: 10px;
-  color: var(--bone-600);
-  padding-left: 26px;
+  color: var(--bone-500);
+}
+
+.topic-item-status.awaiting {
+  color: var(--amber);
+}
+
+.topic-item-status.running {
+  color: var(--persimmon-bright);
+}
+
+.topic-item-status.unread {
+  color: var(--bone-200);
 }
 
 .topic-item.active .topic-item-time {

@@ -26,8 +26,12 @@ interface Props {
 }
 
 export default function ProviderModelTest({ provider, model, kind, decisionEndpoint }: Props) {
-  const { type: providerType, apiHost, apiKey } = provider;
-  const endpoint = kind === "decision" ? decisionEndpoint : apiHost;
+  const providerType = provider.type;
+  const apiHost = typeof provider.apiHost === "string" ? provider.apiHost : "";
+  const apiKey = typeof provider.apiKey === "string" ? provider.apiKey : "";
+  const endpoint = kind === "decision"
+    ? (typeof decisionEndpoint === "string" ? decisionEndpoint : "")
+    : apiHost;
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<{ endpoint: string; apiKey: string; error?: string } | null>(null);
   const current = result?.endpoint === endpoint && result.apiKey === apiKey ? result : null;

@@ -20,7 +20,6 @@ function legacySettings(legacyAgent: Record<string, unknown>): AppSettings {
     agent: legacyAgent,
     chatMode: "auto-edit",
     activeChatAgentId: undefined as unknown as string,
-    terminalAgentId: undefined as unknown as string,
   } as AppSettings;
 }
 
@@ -34,7 +33,7 @@ describe("settings agents migration (finalizeSettings)", () => {
     expect(findAgentById(upgraded.agents, "custom")?.soul).toBe("我改过的小雅");
   });
 
-  it("migrates legacy settings.agent into two builtin agents", () => {
+  it("migrates legacy settings.agent into the personal assistant", () => {
     const next = finalizeSettings(
       legacySettings({
         soul: "旧灵魂",
@@ -54,61 +53,53 @@ describe("settings agents migration (finalizeSettings)", () => {
     expect((next as Record<string, unknown>).chatMode).toBeUndefined();
 
     const personal = findAgentById(next.agents, PERSONAL_ASSISTANT_ID);
-    const terminal = findAgentById(next.agents, TERMINAL_ASSISTANT_ID);
     expect(personal).toBeDefined();
-    expect(terminal).toBeDefined();
-    expect(next.agents).toHaveLength(2);
-    const host = findAgentById(next.agents, HOST_ASSISTANT_ID);
-    expect(host).toBeUndefined();
+    expect(findAgentById(next.agents, TERMINAL_ASSISTANT_ID)).toBeUndefined();
+    expect(findAgentById(next.agents, HOST_ASSISTANT_ID)).toBeUndefined();
+    expect(next.agents).toHaveLength(1);
 
-    // Personal assistant inherits the legacy agent config.
     expect(personal?.soul).toBe("旧灵魂");
     expect(personal?.user).toBe("老用户");
     expect(personal?.modelName).toBe("gpt-4o-mini");
-    expect(personal?.disabledToolIds).toEqual(["Terminal", "WebSearch"]);
+    expect(personal?.disabledToolIds).toEqual(["WebSearch"]);
     expect(personal?.mcpServerIds).toEqual(["mcp_1"]);
     expect(personal?.enabledSkillIds).toEqual(["find-skills"]);
     expect(personal?.maxTurns).toBe(55);
     expect(personal?.envVars).toEqual({ FOO: "bar" });
     expect(personal?.chatMode).toBe("plan");
+    expect(personal?.toolOverrides).toEqual({});
 
-    // Terminal assistant gets model defaults, not the personal disabled set.
-    expect(terminal?.modelName).toBe("gpt-4o-mini");
-    expect(terminal?.disabledToolIds).not.toContain("WebSearch");
-
-    expect(next.terminalAgentId).toBe(TERMINAL_ASSISTANT_ID);
     expect(next.activeChatAgentId).toBe(PERSONAL_ASSISTANT_ID);
+    expect((next as Record<string, unknown>).terminalAgentId).toBeUndefined();
   });
 
-  it("agents present: keeps them, backfills terminal assistant, dedupes by id", () => {
+  it("agents present: keeps them, drops terminal/host assistants, dedupes by id", () => {
     const custom = { ...createPersonalAssistantDefaults(), id: "custom-1", builtinRole: undefined };
     const next = finalizeSettings({
       ...DEFAULT_SETTINGS,
-      agents: [custom, custom],
-      terminalAgentId: "gone-away",
+      agents: [
+        custom,
+        custom,
+        { ...createPersonalAssistantDefaults(), id: TERMINAL_ASSISTANT_ID, builtinRole: "terminal-assistant" },
+        { id: HOST_ASSISTANT_ID, builtinRole: "host-assistant" } as never,
+      ],
       activeChatAgentId: "custom-1",
     });
 
     const ids = next.agents.map((a) => a.id);
     expect(ids).toContain("custom-1");
     expect(ids.filter((id) => id === "custom-1")).toHaveLength(1);
-    // 个人助手可删：不再强制补回；终端助手仍恒存在（终端页依赖）。
-    expect(ids).not.toContain(PERSONAL_ASSISTANT_ID);
-    expect(ids).toContain(TERMINAL_ASSISTANT_ID);
-    // terminalAgentId falls back to the builtin terminal assistant.
-    expect(next.terminalAgentId).toBe(TERMINAL_ASSISTANT_ID);
+    expect(ids).toContain(PERSONAL_ASSISTANT_ID);
+    expect(ids).not.toContain(TERMINAL_ASSISTANT_ID);
+    expect(ids).not.toContain(HOST_ASSISTANT_ID);
     expect(next.activeChatAgentId).toBe("custom-1");
   });
 
   it("legacy agent migrates even when DEFAULT_SETTINGS fields are spread in", () => {
-    // migrateFromLegacy builds base = {...DEFAULT_SETTINGS, ...parsed};
-    // this regression-tests that the default `agents` array never masks
-    // a legacy `agent` object.
     const parsed = { agent: { soul: "旧灵魂", chatMode: "full-auto" } };
     const next = finalizeSettings({
       ...DEFAULT_SETTINGS,
       ...parsed,
-      // simulate the DEFAULT_SETTINGS.agents strip in migrateFromLegacy
       agents: undefined as unknown as AppSettings["agents"],
     });
     const personal = findAgentById(next.agents, PERSONAL_ASSISTANT_ID);
@@ -116,7 +107,7 @@ describe("settings agents migration (finalizeSettings)", () => {
     expect(personal?.chatMode).toBe("full-auto");
   });
 
-  it("activeChatAgentId pointing at the terminal agent falls back to personal", () => {
+  it("activeChatAgentId pointing at a dropped assistant falls back to personal", () => {
     const next = finalizeSettings({
       ...DEFAULT_SETTINGS,
       activeChatAgentId: TERMINAL_ASSISTANT_ID,

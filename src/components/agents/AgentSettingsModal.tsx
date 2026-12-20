@@ -1,6 +1,6 @@
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@cherrystudio/ui";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@cherrystudio/ui";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useSettings, setSettings } from "../../shared/settingsStore";
 import { updateAgentInSettings, appendAgentToSettings, getDefaultAssistantModel } from "../../shared/settings";
 import {
@@ -19,6 +19,7 @@ interface Props {
   agentId: string | null;
   /** Create mode: creates on first patch. */
   creating?: { name?: string };
+  onCreated?: (agentId: string) => void;
   onClose: () => void;
 }
 
@@ -33,15 +34,24 @@ export default function AgentSettingsModal({
   open,
   agentId,
   creating,
+  onCreated,
   onClose,
 }: Props) {
   const settings = useSettings();
   const [createdId, setCreatedId] = useState<string | null>(null);
+  // Draft id is assigned up front so create can use the same controls as edit,
+  // including avatar upload, before the first patch materializes the agent.
+  const [draftId, setDraftId] = useState(newAgentId);
+  const [wasOpen, setWasOpen] = useState(open);
 
   // Reset create-session state when the modal closes.
-  useEffect(() => {
-    if (!open) setCreatedId(null);
-  }, [open]);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (!open) {
+      setCreatedId(null);
+      setDraftId(newAgentId());
+    }
+  }
 
   // Resolve target: existing agent, or a draft pending creation.
   // In create mode, once the first patch materializes the agent, createdId
@@ -65,7 +75,7 @@ export default function AgentSettingsModal({
   const draft = useMemo<AgentConfig | null>(() => {
     if (!creatingAgent) return null;
     return createPersonalAssistantDefaults({
-      id: "",
+      id: draftId,
       builtinRole: undefined,
       name: draftName,
       avatar: "🤖",
@@ -75,7 +85,7 @@ export default function AgentSettingsModal({
       modelName,
       disabledToolIds: PERSONAL_DEFAULT_DISABLED_TOOL_IDS,
     });
-  }, [creatingAgent, draftName, providerId, modelName]);
+  }, [creatingAgent, draftId, draftName, providerId, modelName]);
 
   const agent = existing ?? draft;
   const updateAgent = (patch: Partial<AgentConfig>) => {
@@ -84,12 +94,13 @@ export default function AgentSettingsModal({
       return;
     }
     if (!draft) return;
-    const id = newAgentId();
+    const id = draft.id;
     setCreatedId(id);
     // Materialize with the patch applied so nothing is lost.
     setSettings((prev) =>
       appendAgentToSettings(prev, { ...draft, id, ...patch }),
     );
+    onCreated?.(id);
   };
 
   if (!open || !agent) return null;

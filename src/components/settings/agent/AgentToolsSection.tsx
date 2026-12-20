@@ -154,9 +154,8 @@ export default function AgentToolsSection({
               <Select aria-labelledby={environmentLabelId} value={context}
                 onChange={(value) => setPreviewContext(value as AgentEnvironment)}
                 options={[
-                  { key: "local", label: "本机对话" },
-                  { key: "terminal", label: "终端（本机 / SSH）" },
-                  { key: "host", label: "SSH 主机对话" },
+                  { key: "local", label: "普通对话" },
+                  { key: "terminal", label: "绑定终端" },
                 ]}
               />
               <p>工具偏好在各环境共用；SSH 文件工具始终作用于绑定主机和配置账号。</p>
@@ -169,12 +168,12 @@ export default function AgentToolsSection({
             <HintTip
               tip={
                 hideWebFetch
-                  ? `当前场景（${context === "terminal" || context === "terminal-local" ? "终端" : context === "host" ? "主机" : "本地"}）下强制与默认规则已体现。已绑定 MCP Fetch，内置 WebFetch 已隐藏以免重复。`
+                  ? `当前场景（${context === "terminal" || context === "terminal-remote" ? "绑定终端" : context === "terminal-local" ? "普通对话" : context === "host" ? "主机" : "普通对话"}）下强制与默认规则已体现。已绑定 MCP Fetch，内置 WebFetch 已隐藏以免重复。`
                   : context === "host"
-                  ? "SSH 主机对话：Terminal 与本地文件工具强制禁用；McpManager 不可用；ssh_* 远程工具默认可用。"
-                  : context === "terminal" || context === "terminal-local"
-                  ? "终端场景：所有本地文件与命令工具强制禁用，全部通过 Terminal 执行；ssh_* 可用。"
-                    : "本机对话：Terminal 强制禁用；bash 与 ssh_* 工具默认关闭，可手动开启。"
+                  ? "兼容路径：Terminal 与本地文件工具强制禁用；ssh_* 与 McpManager 可用。"
+                  : context === "terminal" || context === "terminal-remote"
+                  ? "绑定终端：继承默认助手工具，bash 强制禁用，命令通过 Terminal 执行；本地文件与 ssh_* 可用。"
+                  : "普通对话：Terminal 强制禁用；其余工具默认开启，可按偏好关闭；ssh_* 可用。"
               }
             />
           </div>

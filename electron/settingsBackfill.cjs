@@ -1,11 +1,11 @@
 /**
  * Minimal builtin-agent backfill for the main-process settings snapshot.
  * Full normalization lives in src/shared/settings.ts (finalizeSettings) on the
- * renderer side; this only guarantees the always-present builtin agents exist
+ * renderer side; this only guarantees the always-present builtin agent exists
  * so early stream/tool resolution (resolveForSend, host conversations) works
  * before the renderer's first settings:sync.
  *
- * Keep field defaults in sync with createTerminalAssistantDefaults in src/shared/agent.ts. The terminal prompt is shared with the renderer via agentEnvironmentPolicy.json.
+ * Keep field defaults in sync with createPersonalAssistantDefaults in src/shared/agent.ts.
  */
 
 const BUILTIN_AGENTS = [
@@ -19,24 +19,6 @@ const BUILTIN_AGENTS = [
     modelName: 'gpt-4o-mini',
     soul: '',
     user: '',
-    disabledToolIds: ['Terminal'],
-    mcpServerIds: [],
-    enabledSkillIds: [],
-    knowledgeBaseIds: [],
-    maxTurns: 30,
-    envVars: {},
-    chatMode: 'normal',
-  },
-  {
-    id: 'terminal-assistant',
-    builtinRole: 'terminal-assistant',
-    name: '终端助手',
-    avatar: '🤖',
-    description: '终端里的运维助手，解释命令、诊断错误、操作会话',
-    providerId: 'openai',
-    modelName: 'gpt-4o-mini',
-    soul: require('./agentEnvironmentPolicy.json').terminalSoul,
-    user: '',
     disabledToolIds: [],
     toolOverrides: {},
     mcpServerIds: [],
@@ -46,7 +28,6 @@ const BUILTIN_AGENTS = [
     envVars: {},
     chatMode: 'normal',
   },
-
 ];
 
 /** Backfill missing builtin agents onto a raw settings object (no full normalize). */
@@ -63,6 +44,7 @@ function backfillBuiltinAgents(settings) {
       agents.push({
         ...builtin,
         disabledToolIds: [...builtin.disabledToolIds],
+        toolOverrides: { ...builtin.toolOverrides },
         mcpServerIds: [...builtin.mcpServerIds],
         enabledSkillIds: [...builtin.enabledSkillIds],
         knowledgeBaseIds: [...builtin.knowledgeBaseIds],
@@ -72,6 +54,7 @@ function backfillBuiltinAgents(settings) {
     }
   }
   if (changed || next.agents !== agents) next.agents = agents;
+  if (!next.activeChatAgentId) next.activeChatAgentId = 'personal-assistant';
   return next;
 }
 

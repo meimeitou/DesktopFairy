@@ -212,7 +212,7 @@ export default function PiExtensionsPanel({ settings }: { settings: AppSettings 
                     <p className="mt-1 truncate text-xs text-muted-foreground" title={location}>{location}</p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className={enabled ? "text-xs text-(--animal-success-color)" : "text-xs text-muted-foreground"}>
+                    <span className={enabled ? "text-xs text-(--success)" : "text-xs text-muted-foreground"}>
                       {enabled ? "已启用" : "未启用"}
                     </span>
                     <Button variant="outline" size="sm" onClick={() => toggle(path)}>{enabled ? "停用" : "启用"}</Button>

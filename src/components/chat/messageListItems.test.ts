@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  assistantAvatarMessageIds,
   buildMessageListItems,
   messageListStickKey,
   reuseStableMessageListItems,
@@ -149,4 +150,37 @@ it("updates only the changed invocation even for repeated tool names", () => {
   expect(next.map((item) => item.id)).toEqual(["t1", "t2"]);
   expect(next[0]).not.toBe(prev[0]);
   expect(next[1]).toBe(prev[1]);
+});
+
+describe("assistantAvatarMessageIds", () => {
+  it("keeps one avatar for assistant replies in the same turn", () => {
+    const ids = assistantAvatarMessageIds([
+      { id: "u1", role: "user", content: "查新闻", timestamp: 1 },
+      { id: "a1", role: "assistant", content: "", reasoning: "想一下", timestamp: 2 },
+      { id: "t1", role: "assistant", type: "tool", content: "", toolName: "WebSearch", timestamp: 3 },
+      { id: "a2", role: "assistant", content: "缺少 Key", timestamp: 4 },
+      { id: "t2", role: "assistant", type: "tool", content: "", toolName: "WebFetch", timestamp: 5 },
+      { id: "a3", role: "assistant", content: "结果", timestamp: 6 },
+    ]);
+    expect([...ids]).toEqual(["a1"]);
+  });
+
+  it("shows the avatar again after the next user message", () => {
+    const ids = assistantAvatarMessageIds([
+      { id: "u1", role: "user", content: "一", timestamp: 1 },
+      { id: "a1", role: "assistant", content: "答一", timestamp: 2 },
+      { id: "u2", role: "user", content: "二", timestamp: 3 },
+      { id: "a2", role: "assistant", content: "答二", timestamp: 4 },
+    ]);
+    expect([...ids]).toEqual(["a1", "a2"]);
+  });
+
+  it("shows the first assistant avatar when a turn starts with a tool call", () => {
+    const ids = assistantAvatarMessageIds([
+      { id: "u1", role: "user", content: "打开网页", timestamp: 1 },
+      { id: "t1", role: "assistant", type: "tool", content: "", toolName: "WebFetch", timestamp: 2 },
+      { id: "a1", role: "assistant", content: "打开了", timestamp: 3 },
+    ]);
+    expect([...ids]).toEqual(["a1"]);
+  });
 });

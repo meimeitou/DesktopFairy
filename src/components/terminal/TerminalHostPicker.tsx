@@ -12,7 +12,7 @@ function describeHost(h: { user: string; host: string; port: number }): string {
 }
 
 interface Props {
-  mode: "terminal" | "conversation";
+  mode: "terminal" | "conversation" | "connect";
   style?: React.CSSProperties;
   sshHosts: SshHost[];
   onPickLocal: () => void;
@@ -75,7 +75,7 @@ export default function TerminalHostPicker({
         f.toLowerCase().includes(q),
       );
 
-    // 两种模式都有「本机」：终端建本地 shell，对话建无主机的普通对话。
+    // 本机：终端建本地 shell，对话建无主机的普通对话，连接模式打开终端和绑定对话。
     result.push({ kind: "local" });
     for (const [g, hosts] of savedGroups) {
       for (const h of hosts) {
@@ -83,7 +83,7 @@ export default function TerminalHostPicker({
         result.push({ kind: "host", host: h, group: g });
       }
     }
-    if (mode === "terminal") {
+    if (mode === "terminal" || mode === "connect") {
       const parsed = parseQuickConnect(query);
       if (parsed) {
         result.push({
@@ -190,7 +190,7 @@ export default function TerminalHostPicker({
             <span className="ssh-picker-item-main">
               <span className="ssh-picker-item-name">本机</span>
               <span className="ssh-picker-item-detail">
-                {mode === "conversation" ? "本机对话" : "本地终端"}
+                {mode === "conversation" ? "本机对话" : mode === "connect" ? "终端和对话" : "本地终端"}
               </span>
             </span>
           </Button>,
@@ -246,9 +246,9 @@ export default function TerminalHostPicker({
             className="ssh-picker-search"
             type="text"
             placeholder={
-              mode === "terminal"
-                ? "搜索主机或输入 user@host:port 快速连接"
-                : "搜索主机，选中即新建对话"
+              mode === "conversation"
+                ? "搜索主机，选中即新建对话"
+                : "搜索主机或输入 user@host:port 快速连接"
             }
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -262,9 +262,7 @@ export default function TerminalHostPicker({
             <div className="ssh-picker-empty">
               {q
                 ? `无匹配 "${query}"`
-                : mode === "conversation"
-                  ? "暂无 SSH 主机，请先在终端设置中添加"
-                  : "暂无 SSH 主机，点击下方管理添加"}
+                : "暂无 SSH 主机，请先新增主机"}
             </div>
           )}
         </div>

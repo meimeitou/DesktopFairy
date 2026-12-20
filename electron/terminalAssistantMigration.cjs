@@ -1,43 +1,50 @@
 const fs = require('fs');
 const path = require('path');
-const policy = require('./agentEnvironmentPolicy.json');
+
+const PERSONAL_ASSISTANT_ID = 'personal-assistant';
+const LEGACY_ASSISTANT_IDS = new Set(['terminal-assistant', 'host-assistant']);
+
+function isLegacyAssistant(agent) {
+  return Boolean(
+    agent &&
+    (LEGACY_ASSISTANT_IDS.has(agent.id) ||
+      agent.builtinRole === 'terminal-assistant' ||
+      agent.builtinRole === 'host-assistant'),
+  );
+}
+
+function stripSceneGatedTools(agent) {
+  const disabledToolIds = Array.isArray(agent.disabledToolIds)
+    ? agent.disabledToolIds.filter((id) => id !== 'Terminal')
+    : agent.disabledToolIds;
+  const toolOverrides = agent.toolOverrides && typeof agent.toolOverrides === 'object'
+    ? Object.fromEntries(Object.entries(agent.toolOverrides).filter(([id]) => id !== 'Terminal'))
+    : agent.toolOverrides;
+  const next = { ...agent, disabledToolIds };
+  if (toolOverrides) next.toolOverrides = toolOverrides;
+  if (agent.id === PERSONAL_ASSISTANT_ID && !next.toolOverrides) next.toolOverrides = {};
+  return next;
+}
 
 function migrateTerminalSettings(settings) {
   const next = { ...settings };
   const agents = Array.isArray(settings.agents) ? settings.agents : [];
-  const terminalId = agents.some((a) => a?.id === next.terminalAgentId && a.id !== 'host-assistant' && a.builtinRole !== 'host-assistant')
-    ? next.terminalAgentId : 'terminal-assistant';
-  next.terminalAgentId = terminalId;
-  next.agents = agents.filter((a) => a && a.id !== 'host-assistant' && a.builtinRole !== 'host-assistant').map((a) => {
-    if (a.id !== terminalId && a.id !== 'terminal-assistant') return a;
-    if (typeof a.soul === 'string' && [policy.legacyTerminalSoul, ...policy.previousTerminalSouls].some((soul) => soul.trim() === a.soul.trim())) {
-      a = { ...a, soul: policy.terminalSoul };
-    }
-    if (a.toolOverrides) return a;
-    const legacyIds = { Bash: 'bash', Read: 'read', Write: 'write', Edit: 'edit', MultiEdit: 'edit', Glob: 'glob', Grep: 'grep' };
-    const disabled = (Array.isArray(a.disabledToolIds) ? a.disabledToolIds : []).map((id) => legacyIds[id] || id);
-    return {
-      ...a,
-      disabledToolIds: [],
-      toolOverrides: Object.fromEntries(disabled.filter((id) => !policy.legacyTerminalDisabled.includes(id)).map((id) => [id, false])),
-    };
-  });
-  if (next.activeChatAgentId === 'host-assistant') {
-    next.activeChatAgentId = next.agents.find((a) => a.id !== terminalId && a.id !== 'terminal-assistant')?.id;
+  next.agents = agents.filter((agent) => agent && !isLegacyAssistant(agent)).map(stripSceneGatedTools);
+  if (LEGACY_ASSISTANT_IDS.has(next.activeChatAgentId)) {
+    next.activeChatAgentId = PERSONAL_ASSISTANT_ID;
   }
+  delete next.terminalAgentId;
   delete next.terminalAssistantMigrationSource;
-  next.terminalAssistantVersion = 1;
+  next.terminalAssistantVersion = 2;
   return next;
 }
 
-function migrateTerminalTopics(store, terminalId = 'terminal-assistant') {
+function migrateTerminalTopics(store) {
   let changed = false;
   const topics = (store.topics || []).map((topic) => {
-    // 只改绑 host-assistant 的旧话题；origin==='terminal' 但用户显式指派了
-    // 其他智能体的话题保留原绑定（改绑 = 覆盖用户显式选择）。
-    if (topic && topic.agentId === 'host-assistant' && topic.agentId !== terminalId) {
+    if (topic && LEGACY_ASSISTANT_IDS.has(topic.agentId)) {
       changed = true;
-      return { ...topic, agentId: terminalId };
+      return { ...topic, agentId: PERSONAL_ASSISTANT_ID };
     }
     return topic;
   });
@@ -84,7 +91,7 @@ function migrateTerminalFiles(settingsFile, topicsFile, redactSettings) {
   const settings = fs.existsSync(settingsFile) ? JSON.parse(fs.readFileSync(settingsFile, 'utf8')) : null;
   const store = fs.existsSync(topicsFile) ? JSON.parse(fs.readFileSync(topicsFile, 'utf8')) : null;
   const nextSettings = settings && migrateTerminalSettings(settings);
-  const nextStore = store && migrateTerminalTopics(store, nextSettings?.terminalAgentId);
+  const nextStore = store && migrateTerminalTopics(store);
   const settingsChanged = settings && JSON.stringify(settings) !== JSON.stringify(nextSettings);
   if (!settingsChanged && store === nextStore) return;
   if (settings && redactSettings) {

@@ -9,6 +9,8 @@ import ThinkingBlock from "./ThinkingBlock";
 import { KnowledgeCitations } from "../knowledge/KnowledgeCitations";
 import { WebCitations } from "./WebCitations";
 import type { KnowledgeCitation } from "../../shared/knowledge";
+import AgentAvatar from "../AgentAvatar";
+import UserAvatar from "../UserAvatar";
 
 export interface MessageBubbleProps {
   msg: ChatMsg;
@@ -28,6 +30,10 @@ export interface MessageBubbleProps {
   onOpenCitation?: (citation: KnowledgeCitation) => void;
   /** Opens agent/model settings — shown as an action button on model_config errors. */
   onEditAgent?: () => void;
+  agentName?: string;
+  agentAvatar?: string;
+  agentSeed?: string;
+  showAvatar?: boolean;
 }
 
 function MessageBubble({
@@ -45,6 +51,10 @@ function MessageBubble({
   onFork,
   onOpenCitation,
   onEditAgent,
+  agentName,
+  agentAvatar,
+  agentSeed,
+  showAvatar = true,
 }: MessageBubbleProps) {
   const [copied, setCopied] = useState(false);
   const [editDraft, setEditDraft] = useState(msg.content);
@@ -108,6 +118,21 @@ function MessageBubble({
 
   return (
     <div className={`msg msg-${msg.role}${isError ? " msg-error" : ""}${isEditing ? " msg-editing" : ""}`}>
+      {!isUser && agentName ? (
+        showAvatar ? (
+          <div className="msg-agent">
+            <AgentAvatar
+              avatar={agentAvatar || ""}
+              seed={agentSeed}
+              tile
+              className="msg-agent-avatar"
+            />
+            <span>{agentName}</span>
+          </div>
+        ) : (
+          <div className="msg-agent msg-agent-follow" aria-hidden="true" />
+        )
+      ) : null}
       <div className="msg-bubble">
         <div className="msg-header">
           <span className="msg-header-time">{formatMsgTime(msg.timestamp)}</span>
@@ -223,6 +248,12 @@ function MessageBubble({
           </div>
         ) : null}
       </div>
+      {isUser ? (
+        <div className="msg-user-avatar">
+          <UserAvatar className="msg-user-avatar-face" />
+          <span>我</span>
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -32,6 +32,8 @@ const TOOL_LABELS: Record<string, string> = {
   Skill: "加载技能",
   Skills: "管理技能",
   McpManager: "管理 MCP",
+  read_tool_result: "补读结果",
+  search_tool_result: "查找已保存结果",
   ssh_exec: "SSH 远程执行",
   ssh_hosts: "SSH 主机管理",
   ssh_read: "SSH 读取文件",
@@ -60,6 +62,8 @@ const TOOL_ICONS: Record<string, LucideIcon> = {
   Skill: Target,
   Skills: Library,
   McpManager: Wrench,
+  read_tool_result: Search,
+  search_tool_result: Search,
   ssh_exec: SquareTerminal,
   ssh_hosts: Monitor,
   ssh_read: File,
@@ -250,8 +254,15 @@ export function formatToolSummary(toolName: string, argsJson?: string): string {
       if (pattern && grepPath) return truncate(`${pattern} · ${basename(grepPath)}`, 160);
       return pattern ? truncate(pattern, 120) : grepPath ? truncate(grepPath, 160) : "";
     }
-    case "WebFetch":
-      return url ? truncate(url, 160) : "";
+    case "WebFetch": {
+      const urls = Array.isArray(args.urls)
+        ? args.urls.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+        : [];
+      if (url) return truncate(url, 160);
+      if (urls.length === 1) return truncate(urls[0], 160);
+      if (urls.length > 1) return truncate(`${urls[0]} 等 ${urls.length} 个页面`, 160);
+      return description ? truncate(description, 160) : "";
+    }
     case "WebSearch":
       return query ? truncate(query, 120) : "";
     case "Task":
@@ -283,6 +294,10 @@ export function formatToolSummary(toolName: string, argsJson?: string): string {
       const srv = pickString(args, ["serverId", "name"]);
       return srv ? truncate(`${act} · ${srv}`, 120) : act || "";
     }
+    case "read_tool_result":
+      return "已保存的工具结果";
+    case "search_tool_result":
+      return query ? truncate(query, 120) : "已保存的工具结果";
     default: {
       for (const value of Object.values(args)) {
         if (typeof value === "string" && value.trim()) {

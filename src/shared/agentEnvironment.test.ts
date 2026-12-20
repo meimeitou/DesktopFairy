@@ -1,8 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { createRequire } from 'node:module';
-import { createTerminalAssistantDefaults, getEnabledAgentBuiltinTools, type AgentEnvironment } from './agent';
+import { createPersonalAssistantDefaults, getEnabledAgentBuiltinTools, type AgentEnvironment } from './agent';
 import { finalizeSettings, DEFAULT_SETTINGS } from './settings';
-import environmentPolicy from '../../electron/agentEnvironmentPolicy.json';
+import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const { getEnabledOpenAiToolDefinitions, shouldPromptForTool, resolveToolApprovalMode } = require('../../electron/agentBuiltinCatalog.cjs');
@@ -13,7 +12,7 @@ const { createChunkBridge } = require('../../electron/ai/chunkBridge.cjs');
 
 describe('environment capabilities', () => {
   it('normal mode auto-approves web and file lookups consistently in UI and runtime', () => {
-    const agent = createTerminalAssistantDefaults({ chatMode: 'normal' });
+    const agent = createPersonalAssistantDefaults({ chatMode: 'normal' });
     const ui = getEnabledAgentBuiltinTools(agent, 'local');
     const main = getEnabledOpenAiToolDefinitions(agent, 'local');
     const approvalMode = resolveToolApprovalMode(agent);
@@ -27,62 +26,61 @@ describe('environment capabilities', () => {
     }
   });
 
-  it('upgrades defaults consistently in renderer and main, without changing USER or custom SOUL', () => {
-    for (const soul of [environmentPolicy.legacyTerminalSoul, ...environmentPolicy.previousTerminalSouls, '我的自定义 SOUL']) {
-      const input = { ...DEFAULT_SETTINGS, agents: [createTerminalAssistantDefaults({ soul, user: '保留我的档案' })] };
-      const ui = finalizeSettings(input);
-      const main = migrateTerminalSettings(input);
-      expect(ui.agents[0].soul).toBe(main.agents[0].soul);
-      expect(ui.agents[0].soul).toBe(soul === '我的自定义 SOUL' ? soul : environmentPolicy.terminalSoul);
-      expect(ui.agents[0].user).toBe('保留我的档案');
-      expect(finalizeSettings(ui)).toEqual(ui);
-    }
-    expect(createTerminalAssistantDefaults().user).toBe('');
+  it('drops legacy terminal/host assistants in renderer and main without changing remaining agents', () => {
+    const input = {
+      ...DEFAULT_SETTINGS,
+      agents: [
+        createPersonalAssistantDefaults({ soul: '我的自定义 SOUL', user: '保留我的档案' }),
+        { id: 'terminal-assistant', builtinRole: 'terminal-assistant', soul: '终端人格' },
+        { id: 'host-assistant', builtinRole: 'host-assistant' },
+      ],
+    };
+    const ui = finalizeSettings(input as never);
+    const main = migrateTerminalSettings(input);
+    expect(ui.agents.some((a) => a.id === 'terminal-assistant' || a.id === 'host-assistant')).toBe(false);
+    expect(main.agents.some((a: { id: string }) => a.id === 'terminal-assistant' || a.id === 'host-assistant')).toBe(false);
+    expect(ui.agents[0].soul).toBe('我的自定义 SOUL');
+    expect(ui.agents[0].user).toBe('保留我的档案');
+    expect(finalizeSettings(ui)).toEqual(ui);
   });
 
-  const contexts: AgentEnvironment[] = ['local', 'terminal', 'terminal-local', 'host'];
+  const contexts: AgentEnvironment[] = ['local', 'terminal', 'terminal-remote', 'terminal-local', 'host'];
   for (const context of contexts) {
     for (const chatMode of ['normal', 'plan', 'full-auto'] as const) {
       it(`${context}/${chatMode}: UI and main expose the same tools including preference overrides`, () => {
-        const agent = createTerminalAssistantDefaults({ chatMode, toolOverrides: { bash: true, Terminal: true, ssh_read: true, WebSearch: false, AskUserQuestion: false } });
+        const agent = createPersonalAssistantDefaults({ chatMode, toolOverrides: { bash: true, Terminal: true, ssh_read: true, WebSearch: false, AskUserQuestion: false } });
         const ui = getEnabledAgentBuiltinTools(agent, context).map((t) => t.id).sort();
-        const main = getEnabledOpenAiToolDefinitions(agent, context).map((t) => t.function.name).sort();
+        const main = getEnabledOpenAiToolDefinitions(agent, context).map((t: { function: { name: string } }) => t.function.name).sort();
         expect(main).toEqual(ui);
         expect(main).not.toContain('WebSearch');
-        if (context === 'terminal' || context === 'host' || chatMode === 'plan') expect(main).not.toContain('bash');
-        if (context !== 'terminal') expect(main).not.toContain('Terminal');
+        if (context === 'terminal' || context === 'terminal-remote' || context === 'host' || chatMode === 'plan') expect(main).not.toContain('bash');
+        if (context !== 'terminal' && context !== 'terminal-remote') expect(main).not.toContain('Terminal');
         if (chatMode === 'plan') expect(main).not.toContain('Terminal');
       });
     }
   }
 
   it('exposes file and terminal tools according to each execution environment', () => {
-    const agent = createTerminalAssistantDefaults();
+    const agent = createPersonalAssistantDefaults();
     const ids = (context: AgentEnvironment) => getEnabledAgentBuiltinTools(agent, context).map((t) => t.id);
-    expect(ids('local')).toContain('read'); expect(ids('local')).toContain('write'); expect(ids('local')).not.toContain('bash');
-    expect(ids('terminal')).toContain('Terminal'); expect(ids('terminal')).toContain('ssh_read'); expect(ids('terminal')).toContain('ssh_write'); expect(ids('terminal')).not.toContain('read');
-    expect(ids('terminal-local')).toContain('ssh_read'); expect(ids('terminal-local')).toContain('read'); expect(ids('terminal-local')).not.toContain('Terminal');
-    expect(ids('host')).toContain('ssh_read'); expect(ids('host')).not.toContain('Terminal');
-  });
-
-  it('renderer and main migrate the same custom terminal preferences without recreating host assistant', () => {
-    const old = { ...DEFAULT_SETTINGS, agents: [{ ...createTerminalAssistantDefaults(), toolOverrides: undefined, disabledToolIds: ['read', 'bash', 'WebSearch'], soul: 'my soul' }, { id: 'host-assistant', builtinRole: 'host-assistant' }] };
-    const main = migrateTerminalSettings(old);
-    const ui = finalizeSettings(old as never);
-    expect(ui.agents[0].toolOverrides).toEqual(main.agents[0].toolOverrides);
-    expect(ui.agents[0].soul).toBe('my soul');
-    expect(ui.agents.some((a) => a.id === 'host-assistant')).toBe(false);
-    expect(finalizeSettings(ui)).toEqual(ui);
+    expect(ids('local')).toContain('read'); expect(ids('local')).toContain('write'); expect(ids('local')).toContain('ssh_read'); expect(ids('local')).toContain('bash');
+    expect(ids('terminal')).toContain('Terminal'); expect(ids('terminal')).toContain('read'); expect(ids('terminal')).toContain('ssh_read'); expect(ids('terminal')).toContain('ssh_write'); expect(ids('terminal')).not.toContain('bash');
+    expect(ids('terminal-remote')).toContain('Terminal'); expect(ids('terminal-remote')).toContain('read'); expect(ids('terminal-remote')).toContain('ssh_read'); expect(ids('terminal-remote')).not.toContain('bash');
+    expect(ids('terminal-local')).toContain('ssh_read'); expect(ids('terminal-local')).toContain('read'); expect(ids('terminal-local')).toContain('bash'); expect(ids('terminal-local')).not.toContain('Terminal');
+    expect(ids('host')).toContain('ssh_read'); expect(ids('host')).toContain('McpManager'); expect(ids('host')).not.toContain('Terminal');
   });
 });
 
 describe('runtime bindings and execution boundary', () => {
   it('uses topic host binding independently of role; missing topic/session never falls back to local', () => {
     const runtime = { assertValid: () => {} };
-    const service = { getTopic: (id: string) => id === 'host-topic' ? { agentId: 'terminal-assistant', host: { hostId: 'h' } } : null, resolveHostRuntime: () => runtime };
+    const service = { getTopic: (id: string) => id === 'host-topic' ? { agentId: 'personal-assistant', host: { hostId: 'h' } } : null, resolveHostRuntime: () => runtime };
     expect(resolveAgentEnvironment({ topicId: 'host-topic', hostConversationService: service }).context).toBe('host');
     expect(() => resolveAgentEnvironment({ topicId: 'deleted', hostConversationService: service })).toThrow(/不存在/);
     expect(() => resolveAgentEnvironment({ topicId: 'terminal:a', hostConversationService: service })).toThrow(/断开/);
+    const bound = { getTopic: (id: string) => id === 'bound' ? { terminalTabId: 'tab-1', origin: 'terminal' } : null };
+    expect(() => resolveAgentEnvironment({ topicId: 'bound', hostConversationService: bound })).toThrow(/断开/);
+    expect(() => resolveAgentEnvironment({ topicId: 'chat-1', terminalSessionId: 'ssh_test', hostConversationService: bound })).toThrow(/终端对话标识/);
   });
 
   it('validates terminal ownership and rechecks liveness before each tool', async () => {
@@ -92,6 +90,18 @@ describe('runtime bindings and execution boundary', () => {
     const hostConversationService = { resolveTerminalRuntime: () => ({ assertValid: () => {} }) };
     const env = resolveAgentEnvironment({ topicId: 'terminal:a', terminalSessionId: 'ssh_test', sender, hostConversationService, getSessionService });
     expect(env.context).toBe('terminal');
+    await expect(env.getTerminalState()).resolves.toMatchObject({ kind: 'remote' });
+    const localEnv = resolveAgentEnvironment({
+      topicId: 'bound',
+      terminalSessionId: 'pty_1',
+      sender,
+      hostConversationService: {
+        getTopic: (id: string) => id === 'bound' ? { terminalTabId: 'tab-1', origin: 'terminal' } : null,
+        resolveTerminalRuntime: () => ({ assertValid: () => {} }),
+      },
+      getSessionService: () => ({ getOwnedSession: () => ({}), getTerminalForeground: async () => ({ kind: 'local' }) }),
+    });
+    expect(localEnv.context).toBe('terminal');
     expect(() => resolveAgentEnvironment({ topicId: 'terminal:a', terminalSessionId: 'ssh_test', sender: {}, hostConversationService, getSessionService })).toThrow();
     alive = false;
     const result = await executeAgentTool({ id: 'blocked', function: { name: 'Terminal', arguments: '{"command":"touch /tmp/should-never-run"}' } }, { assertEnvironment: env.assertValid, allowedToolNames: new Set(['Terminal']) });

@@ -91,7 +91,7 @@
 }
 
 .slash-menu .slash-menu-item.active {
-  color: var(--animal-primary-color);
+  color: var(--persimmon);
 }
 
 .slash-menu-item-label {
@@ -105,7 +105,7 @@
 }
 
 .slash-menu .slash-menu-item.active .slash-menu-item-label {
-  color: var(--animal-primary-color);
+  color: var(--persimmon);
 }
 .slash-menu-item-desc {
   display: block;

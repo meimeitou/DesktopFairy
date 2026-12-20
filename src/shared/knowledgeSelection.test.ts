@@ -9,7 +9,7 @@ const { buildAgentSystemPrompt } = require("../../electron/agentService.cjs");
 const agent = { disabledToolIds: [], chatMode: "normal", mcpServerIds: [], enabledSkillIds: [], knowledgeBaseIds: ["ops"] };
 
 describe("knowledge selection to agent tools", () => {
-  it.each(["local", "terminal", "host", "terminal-local"])("exposes retrieval in an older %s conversation after configuring the agent", (context) => {
+  it.each(["local", "terminal", "terminal-remote", "host", "terminal-local"])("exposes retrieval in an older %s conversation after configuring the agent", (context) => {
     const oldTopic = createChatTopic("old-topic");
     const ids = resolveKnowledgeBaseIds(oldTopic.knowledgeBaseIds, agent.knowledgeBaseIds);
     const names = getBuiltinTools(agent, context, ids).map((tool: { function: { name: string } }) => tool.function.name);

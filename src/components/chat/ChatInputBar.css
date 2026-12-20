@@ -189,6 +189,18 @@
   flex-shrink: 0;
 }
 
+.chat-input-model-name {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--capsule-bg);
+  color: var(--bone-400);
+  font-size: 11px;
+}
+
 /* .chat-tool-btn / .chat-send-btn / .chat-stop-btn: official Button skin, no overrides */
 
 .chat-input-model {

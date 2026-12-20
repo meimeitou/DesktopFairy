@@ -8,9 +8,8 @@
   min-width: 0;
 }
 
-/* index.css 的 bare-button reset（button:not([class^="animal-"])，特异性 0,1,1）
-   会压过单类 .df-select-trigger（0,1,0），把皮肤打成透明无边。
-   用 button.df-select-trigger（0,1,1 + 同源顺序在后）恢复完整皮肤。 */
+/* 裸按钮重置会压过单类 .df-select-trigger，把皮肤打成透明无边。
+   用 button.df-select-trigger 恢复完整皮肤。 */
 button.df-select-trigger {
   display: flex;
   align-items: center;

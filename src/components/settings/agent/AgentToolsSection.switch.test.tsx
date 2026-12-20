@@ -25,7 +25,7 @@ const baseAgent: AgentConfig = createPersonalAssistantDefaults({
 /** Tool rows render as `<li><div class="agent-toggle-main">…<strong>{name}</strong>…`.
  * Tool name === tool id, but the HintTip text mentions ids too, so anchor on
  * the <strong> title row instead of a bare indexOf. */
-function renderRow(agent: AgentConfig, context: "local" | "terminal", toolId: string): string {
+function renderRow(agent: AgentConfig, context: "local" | "terminal" | "terminal-remote", toolId: string): string {
   const html = renderToStaticMarkup(
     <AgentToolsSection
       panel="builtin"
@@ -64,6 +64,45 @@ describe("AgentToolsSection builtin panel switches", () => {
     expect(switches).toEqual([]);
   });
 
+  it("local terminal keeps file tools available", () => {
+    const { forcedBadge } = switchStates(
+      renderRow(baseAgent, "terminal", "read")
+    );
+    expect(forcedBadge).toBe(false);
+    const html = renderToStaticMarkup(
+      <AgentToolsSection
+        panel="builtin"
+        agent={baseAgent}
+        onAgentChange={() => {}}
+        context="terminal"
+      />
+    );
+    expect(html).toContain("read 工具偏好");
+  });
+
+  it("bound terminal keeps file tools available", () => {
+    const { forcedBadge } = switchStates(
+      renderRow(baseAgent, "terminal-remote", "read")
+    );
+    expect(forcedBadge).toBe(false);
+  });
+
+  it("ordinary chat enables bash by default", () => {
+    const { forcedBadge } = switchStates(
+      renderRow(baseAgent, "local", "bash")
+    );
+    expect(forcedBadge).toBe(false);
+    const html = renderToStaticMarkup(
+      <AgentToolsSection
+        panel="builtin"
+        agent={baseAgent}
+        onAgentChange={() => {}}
+        context="local"
+      />
+    );
+    expect(html).toContain("bash 工具偏好");
+  });
+
   it("AskUserQuestion is locked as scene-forced in normal mode (both contexts)", () => {
     for (const context of ["local", "terminal"] as const) {
       const { switches, forcedBadge } = switchStates(
@@ -83,31 +122,60 @@ describe("AgentToolsSection builtin panel switches", () => {
     expect(switches).toEqual([]);
   });
 
-  it("editable tool reflects disabledToolIds in local context", () => {
-    const off = switchStates(
-      renderRow(
-        { ...baseAgent, disabledToolIds: ["Terminal", "WebSearch"] },
-        "local",
-        "WebSearch"
-      )
+  it("editable tool reflects toolOverrides in local context", () => {
+    const html = renderToStaticMarkup(
+      <AgentToolsSection
+        panel="builtin"
+        agent={{ ...baseAgent, toolOverrides: { WebSearch: false } }}
+        onAgentChange={() => {}}
+        context="local"
+      />
     );
-    expect(off.switches).toEqual(["false"]);
+    expect(html).toContain("WebSearch 工具偏好");
+    expect(html).toContain(">禁用</span>");
 
-    const on = switchStates(renderRow(baseAgent, "local", "WebSearch"));
-    expect(on.switches).toEqual(["true"]);
+    const onHtml = renderToStaticMarkup(
+      <AgentToolsSection
+        panel="builtin"
+        agent={baseAgent}
+        onAgentChange={() => {}}
+        context="local"
+      />
+    );
+    expect(onHtml).toContain("WebSearch 工具偏好");
   });
 
-  it("Terminal tool reflects disabledToolIds in terminal context", () => {
+  it("Terminal tool is available by default in terminal context", () => {
     const { switches, forcedBadge } = switchStates(
       renderRow(baseAgent, "terminal", "Terminal")
     );
-    // baseAgent is a personal assistant: Terminal stays disabled by default.
     expect(forcedBadge).toBe(false);
-    expect(switches).toEqual(["false"]);
+    expect(switches).toEqual([]);
 
-    const enabled = switchStates(
-      renderRow({ ...baseAgent, disabledToolIds: [] }, "terminal", "Terminal")
+    const html = renderToStaticMarkup(
+      <AgentToolsSection
+        panel="builtin"
+        agent={baseAgent}
+        onAgentChange={() => {}}
+        context="terminal"
+      />
     );
-    expect(enabled.switches).toEqual(["true"]);
+    expect(html).toContain("Terminal 工具偏好");
+  });
+
+  it("environment preview lists ordinary chat and bound terminal", () => {
+    const renderPreview = (context: "local" | "terminal") =>
+      renderToStaticMarkup(
+        <AgentToolsSection
+          panel="builtin"
+          agent={baseAgent}
+          onAgentChange={() => {}}
+          context={context}
+        />
+      );
+    expect(renderPreview("local")).toContain("普通对话");
+    expect(renderPreview("terminal")).toContain("绑定终端");
+    expect(renderPreview("local")).not.toContain("SSH 终端");
+    expect(renderPreview("local")).not.toContain("本机终端");
   });
 });

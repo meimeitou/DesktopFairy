@@ -76,6 +76,14 @@ describe("normalizeChatTopicsStore", () => {
     });
     expect(store.topics[0].chatMode).toBe("normal");
   });
+
+  it("keeps a bound terminal tab id", () => {
+    const store = normalizeChatTopicsStore({
+      topics: [{ id: "t1", name: "本机", createdAt: 1, origin: "terminal", terminalTabId: " tab-1 " }],
+    });
+    expect(store.topics[0].terminalTabId).toBe("tab-1");
+    expect(store.topics[0].origin).toBe("terminal");
+  });
 });
 
 describe("createChatTopic", () => {

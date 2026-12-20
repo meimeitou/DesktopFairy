@@ -46,12 +46,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
       'live2d:inspect_model',
       'live2d:select_model_dir',
       'live2d:validate_model_path',
+      'live2d:is_hidden',
       'selection:check_accessibility',
       'selection:prompt_accessibility',
       'selection:retry_hook',
       'file:select',
       'file:read',
       'file:stat_path',
+      'file:open_path',
       'file:save_temp',
       'screenshot:capture',
       'screenshot:capture_to_chat',
@@ -112,6 +114,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       'browser:ui',
       'knowledge:list_bases',
       'knowledge:list_directories',
+      'knowledge:list_notes',
       'knowledge:select_vaults',
       'knowledge:update_base',
       'knowledge:delete_base',
@@ -124,6 +127,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
       'chat:topics:updateMeta',
       'update:get_status',
       'update:install',
+      'chat:window:get_bounds',
+      'chat:window:ensure_width',
     ];
 
     if (allowedChannels.includes(channel)) {

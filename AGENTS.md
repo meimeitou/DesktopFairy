@@ -27,7 +27,7 @@ No tests in CI, but `npm test` runs vitest (renderer/shared unit tests). `lint` 
 ## Architecture Gotchas
 
 - **Multi-window via query param**: Single `index.html`, `?window=` selects the page. Not React Router. `?window=chat` and `?window=settings` both route to `ChatApp` (settings is a tab inside it). `?window=tip&text=...` for selection popup.
-- **ChatApp tab keep-alive**: `ChatPage` and `SettingsPage` are both mounted simultaneously with CSS visibility toggle — not conditional rendering. Don't convert to conditional render or chat state will be lost on tab switch.
+- **ChatApp keep-alive**: `ChatPage`, `TerminalPage`, and the browser pane stay mounted. The left rail switches the workspace; browser pages open as top tabs. Settings is an overlay. Don't unmount chat, terminal, or browser when switching, or session, PTY, and webview state will be lost.
 - **Electron main process is CJS**: All `electron/*.cjs` files use `require()`. Renderer (`src/`) is ESM. Do not mix.
 - **Main process hot-reload (dev only)**: In dev, `electron/*.cjs` changes auto-trigger `app.relaunch()` + `app.exit(0)` via an `fs.watch` watcher in `main.cjs` (debounced 300ms). Vite HMR still only applies to renderer (`src/`). Disable with `ELECTRON_HOT_RELOAD=0 make dev`. Production builds are unaffected (`isDev` gate).
 - **`src/live2d/framework/` is read-only**: Unmodified Cubism SDK. Import via `@framework` alias (configured in both `vite.config.ts` and `tsconfig.app.json`). Never edit framework files.
@@ -68,7 +68,7 @@ Startup: disk file is read first (via `settings:load:sync`), falls back to local
 
 ## Agent Runtime
 
-本地聊天、终端抽屉与主机面板通过 `ai:stream_open` 使用 Pi Coding Agent。查看 [会话、路由与重连](docs/arch.md) 了解模型上下文、工具审批和流事件。
+本地聊天和绑定终端的主机对话通过 `ai:stream_open` 使用 Pi Coding Agent。查看 [会话、路由与重连](docs/arch.md) 了解模型上下文、工具审批和流事件。
 
 - 主进程通过 `piAgent.cjs` 订阅 Pi 会话事件，`AiStreamManager` 按 topic 管理请求生命周期。每个 topic 的 Pi JSONL 是模型上下文来源，聊天视图和待发送队列存放在 `userData/pi-chat/`。
 - 新增聊天面时复用 `useAgentChatSession.ts` 与 `src/shared/agentSession.ts`。关窗重连通过 `ai:stream_attach` 回放，发送前检查同 topic 的 `streaming`。

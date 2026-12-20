@@ -24,6 +24,7 @@ interface Props {
   onDeleteAgent: (agent: AgentConfig) => void;
   onSelectAgent: (agentId: string) => void;
   loadingTopicIds: Set<string>;
+  awaitingTopicIds: Set<string>;
   collapsed: boolean;
 }
 
@@ -40,9 +41,18 @@ export default function AgentChatSidebar({
   onDeleteAgent,
   onSelectAgent,
   loadingTopicIds,
+  awaitingTopicIds,
   collapsed,
 }: Props) {
   const [collapsedAgents, setCollapsedAgents] = useState<Set<string>>(new Set());
+  const [query, setQuery] = useState("");
+  const [seenAt, setSeenAt] = useState<Record<string, number>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem("df.topic.seen") || "{}") as Record<string, number>;
+    } catch {
+      return {};
+    }
+  });
   const [agentMenu, setAgentMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [confirmDeleteTopic, setConfirmDeleteTopic] = useState<{ id: string; x: number; y: number } | null>(null);
   const [confirmDeleteAgentId, setConfirmDeleteAgentId] = useState<string | null>(null);
@@ -51,13 +61,23 @@ export default function AgentChatSidebar({
   const activeAgentId = settings.activeChatAgentId;
 
   const groups = useMemo(() => {
+    const needle = query.trim().toLowerCase();
     return agents.map((agent) => {
       const all = topics
         .filter((t) => t.agentId === agent.id)
+        .filter((t) => !needle || (t.name || "新对话").toLowerCase().includes(needle) || agent.name.toLowerCase().includes(needle))
         .sort((a, b) => b.orderKey - a.orderKey);
       return { agent, topics: all, total: all.length };
+    }).filter((group) => !needle || group.topics.length > 0 || group.agent.name.toLowerCase().includes(needle));
+  }, [agents, topics, query]);
+
+  const markSeen = (topic: ChatTopic) => {
+    setSeenAt((prev) => {
+      const next = { ...prev, [topic.id]: topic.updatedAt };
+      try { localStorage.setItem("df.topic.seen", JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
     });
-  }, [agents, topics]);
+  };
 
   const confirmAgent = agents.find((a) => a.id === confirmDeleteAgentId);
   const confirmAgentTopics = confirmAgent
@@ -91,6 +111,14 @@ export default function AgentChatSidebar({
           <span>新建智能体</span>
         </Button>
       </div>
+      <label className="agent-chat-search">
+        <input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="搜索会话"
+          aria-label="搜索会话"
+        />
+      </label>
 
       <div className="agent-groups">
         {groups.map(({ agent, topics: agentTopics, total }) => {
@@ -175,7 +203,10 @@ export default function AgentChatSidebar({
                         key={topic.id}
                         className={`topic-item${activeTopicId === topic.id ? " active" : ""}`}
                         style={{ "--topic-index": index } as React.CSSProperties}
-                        onClick={() => onSelectTopic(topic.id)}
+                        onClick={() => {
+                          markSeen(topic);
+                          onSelectTopic(topic.id);
+                        }}
                         onContextMenu={(e) => {
                           e.preventDefault();
                         }}
@@ -191,6 +222,13 @@ export default function AgentChatSidebar({
                           <span className="topic-item-name">
                             {topic.name || "新对话"}
                           </span>
+                          {awaitingTopicIds.has(topic.id) ? (
+                            <span className="topic-item-status awaiting">等你批准</span>
+                          ) : loadingTopicIds.has(topic.id) ? (
+                            <span className="topic-item-status running">进行中</span>
+                          ) : topic.id !== activeTopicId && topic.updatedAt > (seenAt[topic.id] || 0) ? (
+                            <span className="topic-item-status unread">未读</span>
+                          ) : null}
                           <div className="topic-item-actions">
                             <Button variant="outline" size="sm" className="topic-item-action-btn topic-item-action-btn-danger" onClick={(e) => {
                                 e.stopPropagation();
@@ -224,6 +262,10 @@ export default function AgentChatSidebar({
             agent={agents.find((a) => a.id === agentMenu.id)}
             x={agentMenu.x}
             y={agentMenu.y}
+            onNewChat={(id) => {
+              setAgentMenu(null);
+              onCreateTopic(id);
+            }}
             onEdit={(id) => {
               setAgentMenu(null);
               onEditAgent(id);

@@ -11,7 +11,7 @@ interface Props {
 }
 
 // xterm css.toColor 只认 #RRGGBB / rgb()。var() 会在绘制装饰时抛错。
-// 指定值若是 var(--animal-*)，再解一层。读不到就用 theme.css 的原值。
+// 指定值若是 var(--token)，再解一层。读不到就用 theme.css 的原值。
 function readHex(css: CSSStyleDeclaration, name: string, fallback: string): string {
   let raw = css.getPropertyValue(name).trim();
   const nested = /^var\((--[A-Za-z0-9-]+)\)$/.exec(raw);
@@ -25,9 +25,9 @@ function searchDecorations() {
     matchBackground: readHex(css, "--hairline-strong", "#575757"),
     matchBorder: readHex(css, "--hairline-bold", "#6e6e6e"),
     matchOverviewRuler: readHex(css, "--hairline-strong", "#575757"),
-    activeMatchBackground: readHex(css, "--animal-primary-color", "#1fd584"),
-    activeMatchBorder: readHex(css, "--animal-success-color", "#2fd565"),
-    activeMatchColorOverviewRuler: readHex(css, "--animal-primary-color", "#1fd584"),
+    activeMatchBackground: readHex(css, "--persimmon", "#d97845"),
+    activeMatchBorder: readHex(css, "--success", "#7dbe8a"),
+    activeMatchColorOverviewRuler: readHex(css, "--persimmon", "#d97845"),
   };
 }
 

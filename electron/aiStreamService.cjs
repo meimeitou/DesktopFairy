@@ -17,7 +17,7 @@ function registerAiStreamHandlers(ipcMain, deps) {
   function isTerminalTopic(topicId) {
     if (String(topicId).startsWith('terminal:')) return true;
     const topic = deps.hostConversationService?.getTopic(topicId);
-    return Boolean(topic?.host || topic?.origin === 'terminal');
+    return Boolean(topic?.host || topic?.origin === 'terminal' || topic?.terminalTabId);
   }
 
   function assertHttpUrl(raw) {
@@ -167,7 +167,9 @@ function registerAiStreamHandlers(ipcMain, deps) {
     // guard can run before the pop — a stale ID in the queue must not cause the
     // user's latest message to be silently dropped from both apiMessages and the queue.
     const lastApiMsg = apiMessages.at(-1);
-    const boundTerminalId = topicId.startsWith('terminal:') && !selected.hosts.length && !payload.compact
+    const boundTopic = deps.hostConversationService?.getTopic(topicId);
+    const boundTerminalId = terminalSessionId && !selected.hosts.length && !payload.compact
+      && (topicId.startsWith('terminal:') || topicId.startsWith('legacy:') || boundTopic?.terminalTabId)
       ? terminalSessionId : undefined;
     const terminalContext = normalizeTerminalContext(payload.terminalContext, boundTerminalId);
     if (terminalContext) {

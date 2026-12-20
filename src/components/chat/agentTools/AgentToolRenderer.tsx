@@ -418,6 +418,11 @@ function renderToolBody(msg: ChatMsg) {
   return <GenericToolBody msg={msg} />;
 }
 
+function shortFilePath(filePath: string): string {
+  const parts = filePath.split(/[\\/]/).filter(Boolean);
+  return parts.length <= 2 ? filePath : parts.slice(-2).join("/");
+}
+
 function AgentToolRenderer({ msg }: { msg: ChatMsg }) {
   const cancelTool = useContext(ToolCancelContext);
   const status = msg.toolStatus || "streaming";
@@ -446,13 +451,15 @@ function AgentToolRenderer({ msg }: { msg: ChatMsg }) {
   const questionSummary = askQuestions.length
     ? (status === "done" ? `已回答 ${askQuestions.length} 个问题` : askQuestions[0].question)
     : "";
+  const filePath = extractFilePath(input);
   const summary =
     questionSummary ||
     getToolCommandLine(msg.toolName || "", msg.toolArgs) ||
-    extractFilePath(input) ||
+    filePath ||
     (typeof input.query === "string" ? input.query : "") ||
     (typeof input.url === "string" ? input.url : "") ||
     (typeof input.pattern === "string" ? input.pattern : "");
+  const summaryLabel = filePath && summary === filePath ? shortFilePath(filePath) : summary;
 
   return (
     <div
@@ -465,7 +472,21 @@ function AgentToolRenderer({ msg }: { msg: ChatMsg }) {
           toolName={msg.toolName || "工具"}
           params={
             summary ? (
-              <span className="agent-tool-inline-param" title={summary}>{summary}</span>
+              filePath ? (
+                <button
+                  type="button"
+                  className="agent-tool-inline-param agent-tool-path-btn"
+                  title={`打开 ${filePath}`}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    void window.electronAPI.invoke("file:open_path", filePath).catch(() => {});
+                  }}
+                >
+                  {summaryLabel}
+                </button>
+              ) : (
+                <span className="agent-tool-inline-param" title={summary}>{summaryLabel}</span>
+              )
             ) : undefined
           }
           status={<StatusBadge status={status} label={label} />}

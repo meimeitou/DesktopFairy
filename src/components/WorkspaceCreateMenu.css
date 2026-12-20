@@ -1,0 +1,203 @@
+.workspace-create {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  max-width: min(640px, 62vw);
+  -webkit-app-region: drag;
+}
+
+.workspace-create-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.workspace-create-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.workspace-create-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 180px;
+  overflow: visible;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--bone-500);
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-app-region: no-drag;
+}
+
+.workspace-create .workspace-create-tab {
+  cursor: grab;
+}
+
+.workspace-create-tab.active {
+  background: var(--ink-700);
+  color: var(--bone-100);
+}
+
+.workspace-create.is-reordering .workspace-create-tab,
+.workspace-create.is-window-dragging .workspace-create-tab,
+.workspace-create.is-merging .workspace-create-tab,
+.workspace-create-tab.dragging {
+  cursor: grabbing;
+}
+
+.workspace-create-tab.drop-before::before,
+.workspace-create-tab.drop-after::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  border-radius: 999px;
+  background: #3b82f6;
+  z-index: 20;
+  pointer-events: none;
+}
+
+.workspace-create-tab.drop-before::before {
+  left: calc(-1 * (6px / 2 + 2px));
+}
+
+.workspace-create-tab.drop-after::after {
+  right: calc(-1 * (6px / 2 + 2px));
+}
+
+.workspace-tab-drag-preview {
+  position: fixed;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border: 1px solid #ffffff24;
+  border-radius: 6px;
+  background: #171717;
+  color: #f0f0f0;
+  font-size: 12px;
+  line-height: 18px;
+  box-shadow: 0 10px 24px #0000002e;
+  pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.workspace-tab-drag-preview svg {
+  flex-shrink: 0;
+}
+
+.workspace-tab-drag-preview .workspace-create-tab-label {
+  flex: 1;
+}
+
+body.workspace-tab-reordering,
+body.workspace-tab-reordering *,
+body.workspace-window-dragging,
+body.workspace-window-dragging *,
+body.workspace-tab-merging,
+body.workspace-tab-merging * {
+  cursor: grabbing !important;
+  user-select: none !important;
+}
+
+.workspace-tab-page-drop {
+  position: fixed;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid #3b82f6;
+  border-radius: 10px;
+  background: color-mix(in srgb, #3b82f6 22%, transparent);
+  color: #dbeafe;
+  font-size: 13px;
+  pointer-events: none;
+}
+
+.workspace-create-tab-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.workspace-create-tab.pinned .workspace-create-tab-label {
+  font-weight: 600;
+}
+
+.workspace-create-tab.in-split:not(.active) {
+  color: var(--bone-300);
+}
+
+.workspace-create-tab-split-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+}
+
+.workspace-create-tab-split-icon svg {
+  flex-shrink: 0;
+}
+
+.workspace-create-tab-rename {
+  width: 88px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  outline: none;
+}
+
+.workspace-create-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  font-size: 13px;
+  line-height: 1;
+  color: inherit;
+  opacity: 0.7;
+  flex-shrink: 0;
+}
+
+.workspace-create-tab-close:hover {
+  opacity: 1;
+  background: color-mix(in srgb, var(--bone-400) 10%, transparent);
+}
+
+.workspace-create-plus {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--bone-400);
+  -webkit-app-region: no-drag;
+}
+
+.workspace-create-menu {
+  min-width: 196px;
+}
+
+.workspace-create-menu [role="menuitem"],
+.workspace-create-menu [role="menuitem"] svg {
+  gap: 8px;
+}

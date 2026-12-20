@@ -3,54 +3,48 @@ const os = require('os');
 const path = require('path');
 const { migrateTerminalSettings, migrateTerminalTopics, migrateTerminalFiles } = require('./terminalAssistantMigration.cjs');
 const { backfillBuiltinAgents } = require('./settingsBackfill.cjs');
-const policy = require('./agentEnvironmentPolicy.json');
 
 const dirs = [];
 afterEach(() => { for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true }); });
 
 describe('terminal assistant migration', () => {
-  it('upgrades known SOUL defaults even after tool migration, preserving custom SOUL and USER', () => {
-    for (const soul of [policy.legacyTerminalSoul, ...policy.previousTerminalSouls]) {
-      const input = { agents: [{ id: 'terminal-assistant', soul, user: '我的工作习惯', toolOverrides: { WebSearch: false } }] };
-      const next = migrateTerminalSettings(input);
-      expect(next.agents[0]).toMatchObject({ soul: policy.terminalSoul, user: '我的工作习惯', toolOverrides: { WebSearch: false } });
-      expect(input.agents[0].soul).toBe(soul);
-      expect(migrateTerminalSettings(next)).toEqual(next);
-    }
-    const custom = { agents: [{ id: 'terminal-assistant', soul: '自定义人格', user: '', toolOverrides: {} }] };
-    expect(migrateTerminalSettings(custom).agents[0]).toEqual(custom.agents[0]);
-    expect(policy.legacyTerminalSoul).not.toContain('export const');
-  });
-
-  it('keeps terminal configuration and explicit preferences, removes role defaults, and is idempotent', () => {
-    const input = { terminalAgentId: 'terminal-assistant', agents: [
-      { id: 'terminal-assistant', modelName: 'custom-model', soul: '自定义人格', mcpServerIds: ['a'], disabledToolIds: ['Bash', 'Read', 'WebSearch'] },
-      { id: 'host-assistant', soul: 'old host', modelName: 'other' },
-    ] };
+  it('drops terminal and host assistants and remaps the active chat agent', () => {
+    const input = {
+      terminalAgentId: 'terminal-assistant',
+      activeChatAgentId: 'terminal-assistant',
+      agents: [
+        { id: 'personal-assistant', disabledToolIds: ['Terminal', 'WebSearch'] },
+        { id: 'terminal-assistant', modelName: 'custom-model', soul: '自定义人格' },
+        { id: 'host-assistant', soul: 'old host' },
+        { id: 'custom-1', name: '自定义' },
+      ],
+    };
     const next = migrateTerminalSettings(input);
-    expect(next.agents).toHaveLength(1);
-    expect(next.agents[0]).toMatchObject({ modelName: 'custom-model', soul: '自定义人格', mcpServerIds: ['a'], disabledToolIds: [], toolOverrides: { WebSearch: false } });
+    expect(next.agents.map((a) => a.id)).toEqual(['personal-assistant', 'custom-1']);
+    expect(next.agents[0].disabledToolIds).toEqual(['WebSearch']);
+    expect(next.agents[0].toolOverrides).toEqual({});
+    expect(next.activeChatAgentId).toBe('personal-assistant');
+    expect(next.terminalAgentId).toBeUndefined();
+    expect(next.terminalAssistantVersion).toBe(2);
     expect(migrateTerminalSettings(next)).toEqual(next);
-    expect(input.agents).toHaveLength(2);
-    const defaults = migrateTerminalSettings({ agents: [{ id: 'terminal-assistant', soul: policy.legacyTerminalSoul }] });
-    expect(defaults.agents[0].soul).toBe(policy.terminalSoul);
+    expect(input.agents).toHaveLength(4);
     expect(backfillBuiltinAgents(next).agents.some((a) => a.id === 'host-assistant')).toBe(false);
+    expect(backfillBuiltinAgents({ agents: [] }).agents.some((a) => a.id === 'personal-assistant')).toBe(true);
   });
 
-  it('migrates terminal-page topics only, retaining host grants, cwd, IDs and topic settings', () => {
+  it('remaps legacy topic agent ids and keeps other bindings, host grants and cwd', () => {
     const host = { hostId: 'h1', grants: { h1: 'root@host:22' }, cwdByHost: { h1: { path: '/srv', identity: 'root@host:22' } } };
     const store = { activeId: 'desktop', activeHostId: 'remote', topics: [
       { id: 'desktop', agentId: 'personal-assistant', chatMode: 'normal' },
-      { id: 'local', agentId: 'personal-assistant', origin: 'terminal', knowledgeBaseIds: ['kb'] },
+      { id: 'local', agentId: 'terminal-assistant', origin: 'terminal', knowledgeBaseIds: ['kb'] },
       { id: 'local2', agentId: 'other-agent', origin: 'terminal' },
       { id: 'remote', agentId: 'host-assistant', host, chatMode: 'plan' },
     ] };
     const next = migrateTerminalTopics(store);
     expect(next.topics[0]).toEqual(store.topics[0]);
-    // origin=terminal 且指派了非 host-assistant 的话题保留原绑定（用户显式选择）。
-    expect(next.topics[1]).toEqual(store.topics[1]);
+    expect(next.topics[1]).toEqual({ ...store.topics[1], agentId: 'personal-assistant' });
     expect(next.topics[2]).toEqual(store.topics[2]);
-    expect(next.topics[3]).toEqual({ ...store.topics[3], agentId: 'terminal-assistant' });
+    expect(next.topics[3]).toEqual({ ...store.topics[3], agentId: 'personal-assistant' });
     expect(next.activeHostId).toBe('remote');
     expect(migrateTerminalTopics(next)).toBe(next);
   });
@@ -65,7 +59,8 @@ describe('terminal assistant migration', () => {
     migrateTerminalFiles(settingsFile, topicsFile);
     expect(fs.readFileSync(path.join(dir, 'terminal-assistant-migration-v1', 'da_settings.json'), 'utf8')).toBe(settings);
     expect(fs.readFileSync(path.join(dir, 'terminal-assistant-migration-v1', 'topics.json'), 'utf8')).toBe(topics);
-    expect(JSON.parse(fs.readFileSync(topicsFile)).topics[0].agentId).toBe('terminal-assistant');
+    expect(JSON.parse(fs.readFileSync(topicsFile)).topics[0].agentId).toBe('personal-assistant');
+    expect(JSON.parse(fs.readFileSync(settingsFile)).agents.some((a) => a.id === 'terminal-assistant')).toBe(false);
   });
 
   it('leaves both files untouched when backup fails', () => {

@@ -56,6 +56,12 @@ const {
   detachChatFromAllSpaces,
 } = require('./chatWindowPosition.cjs');
 const {
+  DEFAULT_CHAT_BOUNDS,
+  readChatBounds,
+  writeChatBounds,
+  clampChatBounds,
+} = require('./chatWindowBounds.cjs');
+const {
   attachWindowOpenHandler,
   registerBrowserHandlers,
 } = require('./browserService.cjs');
@@ -137,6 +143,7 @@ const CHAT_SESSIONS_DIR = () => piChatPath('views');
 const CHAT_TOOL_RESULTS_DIR = () => piChatPath('tool-results');
 const CHAT_LOGS_DIR = () => piChatPath('logs');
 const MODEL_HIDDEN_PATH = () => path.join(app.getPath('userData'), 'da_model_hidden.json');
+const CHAT_BOUNDS_PATH = () => path.join(app.getPath('userData'), 'da_chat_window.json');
 const readModelHiddenFromDisk = () => {
   try {
     return JSON.parse(fs.readFileSync(MODEL_HIDDEN_PATH(), 'utf8')).hidden === true;
@@ -324,18 +331,22 @@ const createChatWindow = (options = {}) => {
     return chatWindow;
   }
 
-  const initialPos = resolveChatWindowPosition(
-    screen,
-    mainWindow,
-    null,
-    refPoint,
-    positionOptions
-  );
+  const savedBounds = readChatBounds(fs, CHAT_BOUNDS_PATH());
+  const initialSize = savedBounds || DEFAULT_CHAT_BOUNDS;
+  const initialPos = savedBounds && Number.isFinite(savedBounds.x) && Number.isFinite(savedBounds.y)
+    ? savedBounds
+    : resolveChatWindowPosition(
+      screen,
+      mainWindow,
+      null,
+      refPoint,
+      positionOptions
+    );
 
   chatWindow = new BrowserWindow({
     title: ' ',
-    width: 853,
-    height: 520,
+    width: initialSize.width,
+    height: initialSize.height,
     minWidth: 640,
     minHeight: 520,
     x: initialPos.x,
@@ -428,6 +439,22 @@ const createChatWindow = (options = {}) => {
       chatWindow.setFullScreen(false);
     }
   });
+
+  let chatBoundsTimer = null;
+  const persistChatBounds = () => {
+    if (!chatWindow || chatWindow.isDestroyed() || chatWindow.isFullScreen() || chatWindow.isMaximized()) return;
+    if (chatBoundsTimer) clearTimeout(chatBoundsTimer);
+    chatBoundsTimer = setTimeout(() => {
+      if (!chatWindow || chatWindow.isDestroyed()) return;
+      try {
+        writeChatBounds(fs, CHAT_BOUNDS_PATH(), chatWindow.getBounds());
+      } catch {
+        /* disk unavailable */
+      }
+    }, 250);
+  };
+  chatWindow.on('resize', persistChatBounds);
+  chatWindow.on('move', persistChatBounds);
 
   chatWindow.on('closed', () => {
     // It's possible for the 'closed' event to fire after the reference has been nulled
@@ -625,6 +652,29 @@ const setupIPC = () => {
     }
   });
 
+  ipcMain.handle('live2d:is_hidden', async () => Boolean(modelHiddenByUser));
+
+  ipcMain.handle('chat:window:get_bounds', async (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || win.isDestroyed()) return null;
+    return win.getBounds();
+  });
+
+  ipcMain.handle('chat:window:ensure_width', async (event, { width } = {}) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (!win || win.isDestroyed() || win.isFullScreen() || win.isMaximized()) return null;
+    const bounds = win.getBounds();
+    const needed = Math.max(640, Math.round(Number(width) || 0));
+    if (bounds.width >= needed) return bounds;
+    const display = screen.getDisplayMatching(bounds);
+    const next = clampChatBounds(
+      { ...bounds, width: needed },
+      display.workArea,
+    );
+    win.setBounds(next);
+    return win.getBounds();
+  });
+
   ipcMain.handle('toggle_click_through', async (_event, enabled) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.setIgnoreMouseEvents(enabled);
@@ -714,7 +764,7 @@ const setupIPC = () => {
       try { abortRequestApprovals(topicId); } catch { /* none pending */ }
     },
     getSshHosts: () => settingsSnapshot.getSnapshot()?.sshHosts || [],
-    getTerminalAgentId: () => settingsSnapshot.getSnapshot()?.terminalAgentId || "terminal-assistant",
+    getDefaultAgentId: () => settingsSnapshot.getSnapshot()?.activeChatAgentId || "personal-assistant",
   });
 
   const hostConversationService = createHostConversationService({
@@ -815,16 +865,23 @@ const setupIPC = () => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setSize(width, height, true);
   });
 
-  ipcMain.handle('window:get_position', async () => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      const [x, y] = mainWindow.getPosition();
-      return { x, y };
-    }
+  const windowFromEvent = (event) => {
+    const senderWindow = BrowserWindow.fromWebContents(event.sender);
+    if (senderWindow && !senderWindow.isDestroyed()) return senderWindow;
+    if (mainWindow && !mainWindow.isDestroyed()) return mainWindow;
     return null;
+  };
+
+  ipcMain.handle('window:get_position', async (event) => {
+    const win = windowFromEvent(event);
+    if (!win) return null;
+    const [x, y] = win.getPosition();
+    return { x, y };
   });
 
-  ipcMain.handle('window:set_position', async (_event, { x, y }) => {
-    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setPosition(x, y);
+  ipcMain.handle('window:set_position', async (event, { x, y }) => {
+    const win = windowFromEvent(event);
+    if (win) win.setPosition(x, y);
   });
 
   // Global cursor position for Live2D head tracking

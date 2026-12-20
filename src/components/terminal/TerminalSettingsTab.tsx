@@ -8,6 +8,8 @@ import { useConfirm } from "../../hooks/useConfirm";
 import type { AppSettings } from "../../shared/settings";
 import type { SshHost, SshCredential, SshAuthMethod, CursorStyle } from "../../shared/terminalSettings";
 import { buildSshConnectionParams, SSH_UNGROUPED_LABEL } from "../../shared/terminalSettings";
+import "../../pages/SettingsPage.css";
+import "../../pages/TerminalPage.css";
 
 
 const api = window.electronAPI;
@@ -22,6 +24,12 @@ interface Props {
   sectionRequest?: { section: Section; nonce: number };
   /** 外部请求编辑某个主机（侧栏分组图标的编辑按钮），nonce 变化才生效 */
   hostEditRequest?: { hostId: string; nonce: number };
+  /** 外部请求打开添加主机表单，nonce 变化才生效 */
+  hostAddRequest?: { nonce: number };
+  onHostEditHandled?: () => void;
+  onHostAddHandled?: () => void;
+  /** 设置页锁定到单一分区时隐藏内部分区条 */
+  lockedSection?: Section;
 }
 
 interface HostForm {
@@ -83,15 +91,23 @@ export default function TerminalSettingsTab({
   onQuickConnect,
   sectionRequest,
   hostEditRequest,
+  hostAddRequest,
+  onHostEditHandled,
+  onHostAddHandled,
+  lockedSection,
 }: Props) {
-  const [activeSection, setActiveSection] = useState<Section>("appearance");
+  const [activeSection, setActiveSection] = useState<Section>(lockedSection ?? "appearance");
   const contentRef = useRef<HTMLElement>(null);
   // 该组件是 keep-alive 的：外部跳转靠 nonce 触发一次分区切换，并回到分区顶部。
   useEffect(() => {
+    if (lockedSection) {
+      setActiveSection(lockedSection);
+      return;
+    }
     if (!sectionRequest) return;
     setActiveSection(sectionRequest.section);
     contentRef.current?.scrollTo({ top: 0 });
-  }, [sectionRequest?.nonce]);
+  }, [sectionRequest?.nonce, lockedSection]);
   const [formMode, setFormMode] = useState<FormMode | null>(null);
   const { confirm, dialog: confirmDialog } = useConfirm();
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -233,10 +249,22 @@ export default function TerminalSettingsTab({
   useEffect(() => {
     const hostId = hostEditRequest?.hostId;
     if (!hostId) return;
+    if ((lockedSection ?? activeSection) !== "ssh") return;
     const host = sshHosts.find((h) => h.id === hostId);
     if (host) handleEditHost(host);
+    onHostEditHandled?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hostEditRequest?.nonce]);
+
+  useEffect(() => {
+    if (!hostAddRequest?.nonce) return;
+    if ((lockedSection ?? activeSection) !== "ssh") return;
+    setForm(EMPTY_FORM);
+    setFormMode("add");
+    setEditingId(null);
+    onHostAddHandled?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hostAddRequest?.nonce]);
 
   const handleDeleteHost = async (id: string) => {
     const host = sshHosts.find((h) => h.id === id);
@@ -515,19 +543,21 @@ export default function TerminalSettingsTab({
   const submitLabel = formMode === "edit" ? "保存" : formMode === "quick" ? "连接" : formMode === "duplicate" ? "添加" : "添加";
 
   return (
-    <div className={`terminal-settings-tab${isActive ? " active" : ""}`}>
+    <div className={`terminal-settings-tab${isActive ? " active" : ""}${lockedSection ? " embedded" : ""}`}>
+      {!lockedSection && (
       <div className="terminal-settings-tabstrip">
         <Button variant="ghost" className={`terminal-tabstrip-btn${activeSection === "appearance" ? " active" : ""}`} onClick={() => setActiveSection("appearance")}>
           终端外观
         </Button>
         <Button variant="ghost" className={`terminal-tabstrip-btn${activeSection === "ssh" ? " active" : ""}`} onClick={() => setActiveSection("ssh")}>
-          SSH 主机
+          远程主机
         </Button>
         <Button variant="ghost" className={`terminal-tabstrip-btn${activeSection === "credentials" ? " active" : ""}`} onClick={() => setActiveSection("credentials")}>
           凭据
         </Button>
 
       </div>
+      )}
 
       <main ref={contentRef} className="terminal-settings-content">
         {activeSection === "appearance" && (
@@ -568,17 +598,17 @@ export default function TerminalSettingsTab({
         {activeSection === "ssh" && (
           <section className="settings-section">
             <div className="ssh-section-actions">
-              <Button variant="default" size="sm" onClick={handleAddGroup}>
-                + 新增分组
+              <Button variant="default" size="sm" onClick={handleImportConfig}>
+                同步 ~/.ssh/config
               </Button>
               <Button variant="default" size="sm" onClick={() => { setForm(EMPTY_FORM); setFormMode("add"); }}>
-                + 添加主机
+                添加主机
               </Button>
-              <Button variant="default" size="sm" onClick={() => { setForm(EMPTY_FORM); setFormMode("quick"); }}>
+              <Button variant="ghost" size="sm" onClick={handleAddGroup}>
+                新增分组
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => { setForm(EMPTY_FORM); setFormMode("quick"); }}>
                 快速连接
-              </Button>
-              <Button variant="default" size="sm" onClick={handleImportConfig}>
-                导入 SSH Config
               </Button>
             </div>
 
@@ -726,7 +756,7 @@ export default function TerminalSettingsTab({
 
       </main>
 
-      {formMode !== null && (
+      {formMode !== null && (lockedSection ?? activeSection) === "ssh" && (
         <Dialog open={true} onOpenChange={(next) => { if (!next) (handleCancelForm)(); }}>
       <DialogContent className={"ssh-form-modal"} style={{ maxWidth: 520 }}>
         <DialogHeader><DialogTitle>{formTitle}</DialogTitle></DialogHeader>
