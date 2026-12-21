@@ -763,50 +763,6 @@
   z-index: 49;
 }
 
-
-.terminal-agent-toggle {
-  position: absolute;
-  right: 16px;
-  bottom: 16px;
-  width: 42px;
-  height: 42px;
-  border-radius: 14px;
-  border: 1px solid var(--hairline-strong);
-  background: var(--ink-750);
-  color: var(--bone-100);
-  box-shadow: none;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 20;
-  transition:
-    opacity 0.2s ease,
-    background 0.15s,
-    color 0.15s,
-    border-color 0.15s,
-    transform 0.12s ease,
-    box-shadow 0.15s,
-    visibility 0s linear 0.2s;
-}
-
-.terminal-agent-toggle:hover {
-  background: var(--persimmon-soft);
-  color: var(--persimmon-bright);
-  border-color: var(--persimmon-focus);
-  box-shadow: none;
-}
-
-.terminal-agent-toggle:active {
-  transform: scale(0.96);
-}
-
-.terminal-agent-toggle.open {
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-}
-
 .terminal-selection-tooltip {
   position: absolute;
   display: inline-flex;

@@ -134,7 +134,7 @@ export default function AgentSettingsPanel({
   return (
     <div className="agent-settings-panel">
       <header className="agent-settings-modal-head">
-        <AgentAvatar avatar={agent.avatar} className="agent-avatar-preview" />
+        <AgentAvatar avatar={agent.avatar} seed={agent.id} tile className="agent-avatar-preview" />
         <div className="agent-settings-modal-head-main">
           <strong>{agent.name || "未命名智能体"}</strong>
           {builtinLabel && (

@@ -4,7 +4,7 @@ import {
   thinkingPreviewTail,
 } from "./thinkingPreview";
 
-/** Same accumulation ChatPage / TerminalAgentDrawer apply to reasoning deltas. */
+/** Same accumulation ChatPage / HostChatPanel apply to reasoning deltas. */
 function accumulate(deltas: string[]): string {
   return deltas.reduce((acc, d) => acc + d, "");
 }

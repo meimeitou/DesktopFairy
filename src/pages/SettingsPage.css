@@ -1622,7 +1622,36 @@
   gap: 12px;
 }
 
-.agent-avatar-preview {
+.agent-avatar-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.agent-avatar-options button {
+  display: grid;
+  padding: 3px;
+  border: 2px solid transparent;
+  border-radius: 13px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.agent-avatar-options button span {
+  display: block;
+  width: 36px;
+  height: 36px;
+}
+
+.agent-avatar-options button:hover {
+  background: var(--hairline-strong);
+}
+
+.agent-avatar-options button[aria-pressed="true"] {
+  border-color: var(--bone-100);
+}
+
+.agent-identity-portrait .agent-avatar-preview {
   display: flex;
   align-items: center;
   justify-content: center;

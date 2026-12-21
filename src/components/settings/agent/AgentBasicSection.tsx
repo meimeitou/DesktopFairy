@@ -1,13 +1,13 @@
 import { Button, Input } from "@cherrystudio/ui";
-import { Sparkles } from "lucide-react";
+import AgentAvatar from "../../AgentAvatar";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { FieldHead } from "../../HintTip";
 import ModelSelector from "../../ModelSelector";
 import type { AppSettings } from "../../../shared/settings";
 import { getSelectableModelItems } from "../../../shared/settings";
 import type { AgentConfig } from "../../../shared/agent";
-import { isImageAvatar } from "../../../shared/agentAvatar";
+import { AGENT_AVATARS } from "../../../shared/agentAvatar";
 
 const api = window.electronAPI;
 
@@ -22,9 +22,6 @@ export default function AgentBasicSection({
   agent,
   onChange,
 }: Props) {
-  const [avatarSrc, setAvatarSrc] = useState<string | null>(null);
-  const imageAvatar = isImageAvatar(agent.avatar);
-
   const providerItems = useMemo(
     () => getSelectableModelItems(settings),
     [settings],
@@ -48,25 +45,6 @@ export default function AgentBasicSection({
     providerOptions.find((p) => p.id === agent.providerId) ||
     providerOptions[0];
   const modelsForProvider = selectedProvider?.models ?? [];
-
-  useEffect(() => {
-    if (!imageAvatar) return;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const resolved = (await api.invoke(
-          "agent:avatar:resolve",
-          agent.avatar,
-        )) as string | null;
-        if (!cancelled) setAvatarSrc(resolved);
-      } catch {
-        if (!cancelled) setAvatarSrc(null);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [agent.avatar, imageAvatar]);
 
   const handleModelCompound = (value: string) => {
     const sep = value.indexOf("::");
@@ -97,15 +75,9 @@ export default function AgentBasicSection({
     <section className="settings-section agent-subsection">
       <div className="agent-identity">
         <div className="agent-identity-portrait">
-          <span className="agent-avatar-preview" aria-hidden>
-            {imageAvatar && avatarSrc ? (
-              <img src={avatarSrc} alt="" />
-            ) : (
-              <Sparkles size={40} />
-            )}
-          </span>
+          <AgentAvatar avatar={agent.avatar} seed={agent.id} tile className="agent-avatar-preview" />
           <Button variant="outline" size="sm" disabled={!agent.id} title={agent.id ? undefined : "智能体尚未就绪，暂时不能上传头像"} onClick={() => void selectAvatarImage()}>
-            更换头像
+            上传图片
           </Button>
         </div>
 
@@ -125,6 +97,24 @@ export default function AgentBasicSection({
               placeholder="简短描述智能体的用途"
             />
           </div>
+        </div>
+      </div>
+
+      <div className="field">
+        <FieldHead>内置头像</FieldHead>
+        <div className="agent-avatar-options" role="group" aria-label="内置头像">
+          {AGENT_AVATARS.map(({ id, name }) => (
+            <button
+              key={id}
+              type="button"
+              title={name}
+              aria-label={name}
+              aria-pressed={agent.avatar === id}
+              onClick={() => onChange({ avatar: id })}
+            >
+              <AgentAvatar avatar={id} />
+            </button>
+          ))}
         </div>
       </div>
 

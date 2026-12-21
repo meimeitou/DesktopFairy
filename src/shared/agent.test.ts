@@ -11,6 +11,7 @@ import {
   getAgentBackendLabel,
   type AgentConfig,
 } from './agent'
+import { AGENT_AVATARS } from './agentAvatar'
 import { DEFAULT_CHAT_MODE } from './chatMode'
 
 function makeAgent(overrides: Partial<AgentConfig> = {}): AgentConfig {
@@ -279,6 +280,12 @@ describe('agent', () => {
     it('should return false for "openai"', () => {
       expect(isAgentBackend('openai')).toBe(false)
     })
+  })
+
+  it.each(AGENT_AVATARS)('preserves $name and uses a readable text label', ({ id, emoji }) => {
+    const agent = normalizeAgentConfig({ name: 'TestAgent', avatar: id })
+    expect(agent.avatar).toBe(id)
+    expect(getAgentBackendLabel(agent)).toBe(`${emoji} TestAgent`)
   })
 
   describe('getAgentBackendLabel', () => {

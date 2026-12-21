@@ -35,8 +35,7 @@
     inset 0 1px 0 color-mix(in srgb, var(--bone-400) 5%, transparent);
 }
 
-.chat-input-dock.is-busy,
-.terminal-agent-dock.is-busy {
+.chat-input-dock.is-busy {
   border-color: color-mix(in srgb, var(--amber) 40%, transparent);
   box-shadow:
     0 10px 28px color-mix(in srgb, var(--bone-400) 17%, transparent),
@@ -47,8 +46,7 @@
   animation: chat-input-busy-breathe 3.2s ease-in-out infinite;
 }
 
-.chat-input-dock.is-busy:focus-within,
-.terminal-agent-dock.is-busy:focus-within {
+.chat-input-dock.is-busy:focus-within {
   border-color: color-mix(in srgb, var(--amber) 48%, transparent);
   box-shadow:
     0 10px 28px color-mix(in srgb, var(--bone-400) 17%, transparent),
@@ -89,8 +87,7 @@
   animation-play-state: paused;
 }
 
-.chat-input-dock.is-busy .chat-input-busy-halo,
-.terminal-agent-dock.is-busy .chat-input-busy-halo {
+.chat-input-dock.is-busy .chat-input-busy-halo {
   opacity: 1;
   visibility: visible;
   animation-play-state: running;
@@ -260,17 +257,14 @@
     transition: none;
   }
 
-  .chat-input-dock.is-busy .chat-input-busy-halo,
-  .terminal-agent-dock.is-busy .chat-input-busy-halo {
+  .chat-input-dock.is-busy .chat-input-busy-halo {
     animation: none;
     opacity: 0;
     visibility: hidden;
   }
 
   .chat-input-dock.is-busy,
-  .chat-input-dock.is-busy:focus-within,
-  .terminal-agent-dock.is-busy,
-  .terminal-agent-dock.is-busy:focus-within {
+  .chat-input-dock.is-busy:focus-within {
     animation: none;
     border-color: color-mix(in srgb, var(--amber) 35%, transparent);
     box-shadow:

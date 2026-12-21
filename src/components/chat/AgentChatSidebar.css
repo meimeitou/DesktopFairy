@@ -409,29 +409,6 @@
 
 /* ── 菜单与确认弹层 ───────────────────────────── */
 
-.agent-context-menu {
-  position: fixed;
-  z-index: 20;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 120px;
-  padding: 6px;
-  background: color-mix(in srgb, var(--ink-750) 98%, transparent);
-  border: 1px solid color-mix(in srgb, var(--bone-400) 25%, transparent);
-  border-radius: 12px;
-  box-shadow: 0 8px 22px color-mix(in srgb, var(--bone-400) 20%, transparent);
-}
-
-/* 库 danger+text 组合是白字（不可见）——覆盖为可读红字 */
-.agent-context-menu .agent-menu-delete-btn:not(:disabled) {
-  color: var(--rust);
-}
-
-.agent-context-menu .agent-menu-delete-btn:not(:disabled):hover {
-  background: color-mix(in srgb, var(--rust) 10%, transparent);
-}
-
 .agent-confirm-delete {
   position: absolute;
   left: 50%;

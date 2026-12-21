@@ -373,6 +373,7 @@ export default function AppRail({
           agent={agents.find((item) => item.id === agentMenu.id)}
           x={agentMenu.x}
           y={agentMenu.y}
+          onDismiss={() => setAgentMenu(null)}
           onNewChat={(agentId) => {
             setAgentMenu(null);
             patchWorkspaceNav({ surface: "chat", settingsOpen: false });

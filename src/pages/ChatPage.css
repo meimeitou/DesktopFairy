@@ -107,8 +107,7 @@
   flex-direction: column;
   gap: 12px;
 }
-.chat-messages.is-virtualized,
-.terminal-agent-messages.is-virtualized {
+.chat-messages.is-virtualized {
   display: block;
   gap: 0;
   scroll-padding-bottom: calc(var(--chat-composer-height, 96px) + 24px);

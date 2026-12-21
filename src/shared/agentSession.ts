@@ -2,7 +2,7 @@ import type { SelectedHost } from "./hostSelection";
 /**
  * 智能体会话状态机 — 单一 owner of 智能体流生命周期。
  *
- * ChatPage / TerminalAgentDrawer / HostChatPanel 三个聊天面共用同一套
+ * ChatPage 和 HostChatPanel 共用同一套
  * chunk → done / error / tool → compact 的状态转移；此前三处手写编排已经
  * drift（reasoning 索引 first vs last、maxTurnsReached 静默丢弃）。
  * 本 module 收敛全部转移逻辑：输入 IPC 流事件，输出下一份会话状态。

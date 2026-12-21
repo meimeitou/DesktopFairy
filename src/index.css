@@ -4,7 +4,6 @@
 /* streamdown ships Tailwind `dark:` utilities in its JS. Source them so the
    .dark class generates those rules. */
 @source "../node_modules/streamdown/dist";
-@source "../node_modules/@streamdown/code/dist";
 @source "../node_modules/@streamdown/cjk/dist";
 @import "@cherrystudio/ui/styles/theme.css";
 

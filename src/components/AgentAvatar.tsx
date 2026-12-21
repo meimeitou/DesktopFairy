@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { isImageAvatar, toAvatarDisplay } from "../shared/agentAvatar";
+import { getAvatarPreset, isImageAvatar, toAvatarDisplay } from "../shared/agentAvatar";
 
 const api = window.electronAPI;
 
@@ -11,27 +11,72 @@ function tileColor(seed: string) {
   return TILE_COLORS[hash % TILE_COLORS.length];
 }
 
-function AgentMascot({ seed }: { seed: string }) {
-  const fill = tileColor(seed);
+const eyes = (
+  <g stroke="none" fill="#1f2933">
+    <circle cx="9" cy="11" r="1.35" />
+    <circle cx="15" cy="11" r="1.35" />
+  </g>
+);
+const smile = <path d="M9 15.1c1.15 1.15 4.85 1.15 6 0" strokeWidth="1.3" />;
+
+const faces = {
+  smile: <>{eyes}{smile}</>,
+  glasses: (
+    <>
+      <circle cx="8" cy="10.5" r="3" />
+      <circle cx="16" cy="10.5" r="3" />
+      <path d="M11 10.5q1-1 2 0M10 16q2 2 4 0" />
+    </>
+  ),
+  sleep: (
+    <>
+      <path d="M6 10q2 2.5 4 0m4 0q2 2.5 4 0" />
+      <circle cx="12" cy="16" r="1.5" />
+    </>
+  ),
+  laugh: (
+    <>
+      <path d="M5.8 11q2.2-4 4.4 0m3.6 0q2.2-4 4.4 0" />
+      <path d="M8 14h8a4 4 0 0 1-8 0Z" fill="#1f2933" />
+    </>
+  ),
+  robot: (
+    <>
+      <rect x="4" y="7" width="16" height="8" rx="4" fill="#1f2933" />
+      <path d="M9 10v2m6-2v2" stroke="currentColor" strokeWidth="2.3" />
+      <path d="M10 18h4" />
+    </>
+  ),
+  wink: (
+    <>
+      <circle cx="9" cy="11" r="1.35" stroke="none" fill="#1f2933" />
+      <path d="M14 11.5l3-1.5-3-1.5" />
+      {smile}
+    </>
+  ),
+  cat: (
+    <>
+      {eyes}
+      <path d="M7.5 15q2.25 3.5 4.5-.5 2.25 4 4.5.5M4 12.5l1.5.5M20 12.5l-1.5.5" />
+    </>
+  ),
+};
+
+function AgentMascot({ seed, preset }: { seed: string; preset?: ReturnType<typeof getAvatarPreset> }) {
+  const color = preset?.color ?? tileColor(seed);
   return (
-    <svg viewBox="0 0 24 24" width="100%" height="100%" aria-hidden>
-      <rect width="24" height="24" rx="6" fill={fill} />
-      <circle cx="9" cy="11" r="1.35" fill="#1f2933" />
-      <circle cx="15" cy="11" r="1.35" fill="#1f2933" />
-      <path
-        d="M9 15.1c1.15 1.15 4.85 1.15 6 0"
-        stroke="#1f2933"
-        strokeWidth="1.3"
-        fill="none"
-        strokeLinecap="round"
-      />
+    <svg viewBox="0 0 24 24" width="100%" height="100%" aria-hidden color={color}>
+      <rect width="24" height="24" rx="6" fill={color} />
+      <g stroke="#1f2933" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" fill="none">
+        {faces[preset?.face ?? "smile"]}
+      </g>
     </svg>
   );
 }
 
 /**
  * Agent avatar: renders uploaded images (`img:` via main-process resolve,
- * `data:` inline) and falls back to the emoji display form.
+ * `data:` inline), built-in faces and legacy emoji.
  * `tile` uses the rounded mascot tile used in the agent rail.
  */
 export default function AgentAvatar({
@@ -45,35 +90,24 @@ export default function AgentAvatar({
   tile?: boolean;
   seed?: string;
 }) {
-  const image = isImageAvatar(avatar);
-  const [src, setSrc] = useState<string | null>(null);
+  const preset = getAvatarPreset(avatar);
+  const image = isImageAvatar(avatar) ? avatar.trim() : "";
+  const inline = image.startsWith("data:image/");
+  const [resolved, setResolved] = useState<{ key: string; src: string } | null>(null);
+  const src = inline ? image : resolved?.key === image ? resolved.src : null;
 
   useEffect(() => {
-    if (!image) {
-      setSrc(null);
-      return;
-    }
-    const v = avatar.trim();
-    if (v.startsWith("data:image/")) {
-      setSrc(v);
-      return;
-    }
+    if (!image || inline) return;
     let cancelled = false;
-    void (async () => {
-      try {
-        const resolved = (await api.invoke(
-          "agent:avatar:resolve",
-          avatar,
-        )) as string | null;
-        if (!cancelled) setSrc(resolved);
-      } catch {
-        if (!cancelled) setSrc(null);
-      }
-    })();
+    void api.invoke("agent:avatar:resolve", image).then((value) => {
+      if (!cancelled && typeof value === "string") setResolved({ key: image, src: value });
+    }).catch(() => {
+      if (!cancelled) setResolved(null);
+    });
     return () => {
       cancelled = true;
     };
-  }, [avatar, image]);
+  }, [image, inline]);
 
   const tileClass = tile ? `${className ?? ""} agent-avatar-tile`.trim() : className;
 
@@ -81,8 +115,8 @@ export default function AgentAvatar({
     <span className={tileClass} aria-hidden>
       {image && src ? (
         <img src={src} alt="" />
-      ) : tile ? (
-        <AgentMascot seed={seed || avatar || "agent"} />
+      ) : tile || preset ? (
+        <AgentMascot preset={preset} seed={seed || avatar || "agent"} />
       ) : (
         toAvatarDisplay(avatar)
       )}

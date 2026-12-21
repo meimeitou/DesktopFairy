@@ -262,6 +262,7 @@ export default function AgentChatSidebar({
             agent={agents.find((a) => a.id === agentMenu.id)}
             x={agentMenu.x}
             y={agentMenu.y}
+            onDismiss={() => setAgentMenu(null)}
             onNewChat={(id) => {
               setAgentMenu(null);
               onCreateTopic(id);

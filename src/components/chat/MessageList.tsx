@@ -111,7 +111,7 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(
       const root = parentRef.current;
       if (!root) return;
       const host = root.closest<HTMLElement>(
-        ".chat-main-area, .host-chat-main, .terminal-agent-drawer-content",
+        ".chat-main-area, .host-chat-main",
       );
       if (!host) return;
 

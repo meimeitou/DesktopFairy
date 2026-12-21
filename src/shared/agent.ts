@@ -6,7 +6,7 @@ import {
   normalizeDisabledToolIds,
   type AgentBuiltinTool,
 } from "./agentBuiltinTools";
-import { DEFAULT_AGENT_AVATAR, isImageAvatar, toAvatarDisplay } from "./agentAvatar";
+import { DEFAULT_AGENT_AVATAR, getAvatarPreset, isImageAvatar, toAvatarDisplay } from "./agentAvatar";
 import { type ChatMode, DEFAULT_CHAT_MODE, getChatModeCard, normalizeChatMode } from "./chatMode";
 import {
   type ReasoningEffort,
@@ -447,7 +447,7 @@ export function normalizeAgentConfig(
     name: typeof raw.name === "string" && raw.name.trim() ? raw.name.trim() : base.name,
     avatar: (() => {
       const v = typeof raw.avatar === "string" ? raw.avatar.trim() : "";
-      if (v && isImageAvatar(v)) return v;
+      if (v && (isImageAvatar(v) || getAvatarPreset(v))) return v;
       return base.avatar;
     })(),
     description:
