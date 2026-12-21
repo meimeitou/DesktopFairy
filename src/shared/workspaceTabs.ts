@@ -497,6 +497,11 @@ function requestBoundHostSplit(tab: WorkspaceTab) {
 }
 
 function surfaceForTab(tab: WorkspaceTab) {
+  // 切换面板时，目标页要到下一次渲染才会上报新选中项。
+  // 先记住它的旧值，避免把旧快照当成用户选择，反复切回上一个分屏。
+  if (tab.kind === "chat" || tab.kind === "terminal") {
+    lastSyncedKey = currentResourceKey({ ...getWorkspaceNav(), surface: tab.kind }, null);
+  }
   if (typeof window === "undefined") return;
   if (tab.kind === "chat") {
     patchWorkspaceNav({ surface: "chat", settingsOpen: false });

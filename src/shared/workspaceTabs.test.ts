@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { patchWorkspaceNav, publishChatRail } from "./workspaceNav";
+import { getWorkspaceNav, patchWorkspaceNav, publishChatRail } from "./workspaceNav";
 import {
   activateWorkspaceTab,
   closeOtherWorkspaceTabs,
@@ -589,6 +589,32 @@ describe("workspaceTabs", () => {
     setWorkspaceTabPinned("chat:t1", true);
     closeOtherWorkspaceTabs("chat:t2");
     expect(getWorkspaceTabs().tabs.map((tab) => tab.id)).toEqual(["chat:t1", "chat:t2"]);
+  });
+
+  it("keeps the new host split while chat still reports the previous topic after terminal focus", () => {
+    const nav = getWorkspaceNav();
+    const terminal = {
+      activeTabId: "term-2",
+      topicStatus: {},
+      groups: [{
+        key: "local", kind: "local" as const, label: "本机", meta: "", lastAt: 1,
+        items: ["term-1", "term-2"].map((id) => ({
+          key: `tab:${id}`, kind: "terminal" as const, title: id, tabId: id,
+        })),
+      }],
+    };
+    openWorkspaceTab("chat", "t1", false);
+    openWorkspaceTab("terminal", "term-1", false);
+    bindWorkspaceSplit("chat:t1", "terminal:term-1", "right");
+    syncWorkspaceTabs({ ...nav, surface: "terminal", terminal }, emptyBrowser);
+
+    openWorkspaceTab("terminal", "term-2", false);
+    openWorkspaceTab("chat", "t2", false);
+    bindWorkspaceSplit("chat:t2", "terminal:term-2", "left");
+    for (const activeTopicId of ["t1", "t2"]) {
+      syncWorkspaceTabs({ ...nav, terminal, chat: { ...nav.chat, activeTopicId } }, emptyBrowser);
+      expect(getWorkspaceTabs().activeTabId).toBe("chat:t2");
+    }
   });
 
   it("keeps earlier host bindings when another pair is bound", () => {
