@@ -1,8 +1,6 @@
 # DesktopFairy
 
-DesktopFairy 是基于 **Pi Coding Agent** 构建的 **macOS 智能体终端服务**。连接本机或 SSH 主机后，左侧的智能体对话会绑定右侧的交互终端。你可以让智能体在当前会话里运行测试、分析日志、排查故障，也可以随时在同一个终端里手动操作。
-
-Pi Coding Agent 负责管理对话上下文、调用模型和执行工具。DesktopFairy 将这些能力接入本机和远程终端，提供命令审批、分屏工作区、浏览器和本地知识库。
+基于 Pi Coding Agent 构建的 macOS SSH 智能体终端。
 
 [下载安装包](https://github.com/meimeitou/DesktopFairy/releases/latest) · [连接终端](#连接终端) · [用对话管理笔记](#用对话管理笔记) · [更新日志](CHANGELOG.md) · [开发](#开发)
 
