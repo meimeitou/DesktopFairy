@@ -38,6 +38,7 @@ export interface VaultSearchHit {
 }
 
 export interface VaultReadResult {
+  version: string;
   baseId: string;
   path: string;
   text: string;

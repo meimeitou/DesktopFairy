@@ -160,6 +160,30 @@ async function query(method, args = {}, signal) {
   if (startRevision !== revision) throw new Error('vault 配置已变化，请重试');
   return result;
 }
+const pendingChanges = new Set();
+async function mutateNote(operation, args, signal) {
+  signal?.throwIfAborted();
+  const vault = getVault(args.baseId);
+  const key = JSON.stringify([vault.id, args.path]);
+  if (pendingChanges.has(key)) throw new Error('笔记正在修改，请重新读取后再试');
+  pendingChanges.add(key);
+  try {
+    await require('./vaultMutations.cjs').mutateFile(vault, operation, args, {
+      protectedDir: app.getPath('userData'),
+      trashItem: (file) => shell.trashItem(file),
+    });
+    // The change is committed. An indexing failure must not encourage a repeat write.
+    const result = { baseId: vault.id, path: args.path, operation };
+    try {
+      await rpc('refresh', [getVault(vault.id)], { path: args.path });
+    } catch (error) {
+      result.warning = '文件操作已完成，索引更新失败：' + error.message;
+      if (validIds([vault.id]).length) void schedule(vault);
+    }
+    return result;
+  } finally { pendingChanges.delete(key); }
+}
+
 function registerKnowledgeHandlers(ipcMain) {
   ipcMain.handle('knowledge:list_bases', () => listBases());
   ipcMain.handle('knowledge:list_directories', (_event, args) => query('directories', args));
@@ -227,4 +251,4 @@ function registerKnowledgeHandlers(ipcMain) {
     pending.clear(); void current?.terminate();
   });
 }
-module.exports = { registerKnowledgeHandlers, listBases, validIds, query, broadcast };
+module.exports = { registerKnowledgeHandlers, listBases, validIds, query, mutateNote, broadcast };

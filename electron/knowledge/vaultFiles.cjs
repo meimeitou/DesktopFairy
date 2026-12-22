@@ -1,5 +1,7 @@
 'use strict';
 const fs = require('fs');
+const { createHash } = require('node:crypto');
+const MAX_NOTE_BYTES = 16 * 1024 * 1024;
 const path = require('path');
 const YAML = require('yaml');
 
@@ -84,13 +86,19 @@ async function listDirectories(vault, { query = '', offset = 0, limit = 100 } = 
   return { directories: directories.slice(0, count), hasMore: directories.length > count };
 }
 
-function readFile(vault, relative) {
+function noteVersion(stat) {
+  const { dev, ino, size, mtimeMs, ctimeMs } = stat;
+  return createHash('sha256').update([dev, ino, size, mtimeMs, ctimeMs].join(':')).digest('hex').slice(0, 24);
+}
+
+function readFile(vault, relative, raw = false) {
   const file = resolveFile(vault, relative);
   const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
   try {
     const stat = fs.fstatSync(fd);
     // Bound pathological single files without restricting the total vault size.
-    if (stat.size > 16 * 1024 * 1024) throw new Error('笔记超过 16 MB，请拆分后重试');
+    if (stat.size > MAX_NOTE_BYTES) throw new Error('笔记超过 16 MB，请拆分后重试');
+    if (raw) return { bytes: fs.readFileSync(fd), stat };
     return { text: fs.readFileSync(fd, 'utf8').replace(/\r\n?/g, '\n'), stat };
   } finally { fs.closeSync(fd); }
 }
@@ -144,7 +152,7 @@ function lineChunks(text, maxLines = 80) {
 }
 
 function readLines(vault, args) {
-  const { text } = readFile(vault, args.path);
+  const { text, stat } = readFile(vault, args.path);
   const lines = text.split('\n');
   const startLine = Math.max(1, Math.floor(Number(args.startLine) || 1));
   const requestedEnd = Math.floor(Number(args.endLine) || startLine + 199);
@@ -164,9 +172,9 @@ function readLines(vault, args) {
   const buffer = Buffer.from(content);
   const byteTruncated = buffer.length > 32768;
   if (byteTruncated) content = buffer.subarray(0, 32768).toString('utf8').replace(/\uFFFD$/, '');
-  return { baseId: vault.id, path: args.path, text: content, startLine, endLine, totalLines: lines.length,
+  return { baseId: vault.id, path: args.path, version: noteVersion(stat), text: content, startLine, endLine, totalLines: lines.length,
     truncated: endLine < lines.length || byteTruncated, nextLine: endLine < lines.length ? endLine + 1 : null,
     ...(byteTruncated ? { warning: '单行超过 32 KB，返回内容已截断' } : {}) };
 }
 
-module.exports = { normalizeExcludes, allowedPath, assertRoot, resolveFile, readFile, textTokens, matchQuery, parseNote, lineChunks, readLines, listDirectories };
+module.exports = { MAX_NOTE_BYTES, noteVersion, normalizeExcludes, allowedPath, assertRoot, resolveFile, readFile, textTokens, matchQuery, parseNote, lineChunks, readLines, listDirectories };

@@ -33,6 +33,17 @@ describe("compact agent display", () => {
     expect(html).toContain("此操作无需参数");
   });
 
+  it("shows the local vault, note and both passages for edit approval", () => {
+    const msg: ChatMsg = {
+      ...tool, toolName: "kb_edit", toolStatus: "awaiting_approval", toolApprovalId: "edit-note",
+      toolArgs: JSON.stringify({ targetLabel: "运维", path: "上线/流程.md", oldText: "旧步骤", newText: "新步骤" }),
+    };
+    const html = renderToStaticMarkup(<AgentInteractionPanel sessionId="edit" messages={[msg]}
+      onApprove={() => {}} onDeny={() => {}} onAnswer={() => {}} />);
+    for (const text of ["编辑笔记", "[运维] 上线/流程.md", "旧步骤", "新步骤"]) expect(html).toContain(text);
+    expect(html).not.toContain("将执行的命令");
+  });
+
   it("keeps approval disabled until the executor requests it", () => {
     const msg: ChatMsg = { ...tool, toolStatus: "streaming", toolApprovalId: "not-ready" };
     const html = renderToStaticMarkup(<AgentInteractionPanel sessionId="not-ready" messages={[msg]}

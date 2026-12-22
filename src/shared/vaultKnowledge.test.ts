@@ -7,6 +7,7 @@ import { Worker } from "node:worker_threads";
 import { spawn } from "node:child_process";
 const require = createRequire(import.meta.url);
 const { textTokens, matchQuery, parseNote, normalizeExcludes, readLines } = require("../../electron/knowledge/vaultFiles.cjs");
+const { mutateFile } = require("../../electron/knowledge/vaultMutations.cjs");
 const { broadcast } = require("../../electron/knowledge/vaultService.cjs");
 
 describe("vault files", () => {
@@ -145,6 +146,49 @@ describe("vault worker integration", () => {
     await rpc("scan");
     expect(await rpc("resolve", { sourcePath: "intro.md", link: "[[target]]" })).toMatchObject({ ambiguous: true, candidates: expect.arrayContaining([expect.objectContaining({ path: "other/target.md" }), expect.objectContaining({ path: "folder/target.md" })]) });
     expect(await rpc("resolve", { sourcePath: "intro.md", link: "[[private/secret]]" })).toMatchObject({ candidates: [] });
+  });
+  it("writes and trashes local notes, refreshing the search index immediately", async () => {
+    const relative = "项目/计划.markdown";
+    const file = path.join(vault.path, relative);
+    const trash = path.join(temp, "trash.md");
+    const options = { protectedDir: path.join(temp, "indexes"), trashItem: (target: string) => fs.renameSync(target, trash) };
+    const change = async (operation: string, fields: Record<string, unknown>) => {
+      await mutateFile(vault, operation, { path: relative, ...fields }, options);
+      await rpc("refresh", { path: relative });
+    };
+    const content = "# 规划\r\n阶段一\r\n原始目标\r\n阶段一\n";
+    await change("kb_create", { content });
+    await expect(change("kb_create", { content: "覆盖" })).rejects.toThrow();
+    expect((await rpc("search", { query: "原始目标" })).hits).toHaveLength(1);
+    const { version } = await rpc("read", { path: relative });
+    await expect(change("kb_edit", { version, oldText: "阶段一", newText: "" })).rejects.toThrow("不唯一");
+    await change("kb_edit", { version, oldText: "阶段一\n原始目标", newText: "阶段二\n新目标" });
+    expect(fs.readFileSync(file, "utf8")).toBe("# 规划\r\n阶段二\r\n新目标\r\n阶段一\n");
+    expect((await rpc("search", { query: "新目标" })).hits).toHaveLength(1);
+    expect((await rpc("search", { query: "原始目标" })).hits).toEqual([]);
+    await expect(change("kb_delete", { version })).rejects.toThrow("版本");
+    const latest = await rpc("read", { path: relative });
+    fs.appendFileSync(file, "外部更新");
+    await expect(change("kb_edit", { version: latest.version, oldText: "新目标", newText: "覆盖" })).rejects.toThrow("版本");
+    await change("kb_delete", { version: (await rpc("read", { path: relative })).version });
+    expect(fs.existsSync(file)).toBe(false);
+    expect(fs.readFileSync(trash, "utf8")).toContain("外部更新");
+    expect((await rpc("search", { query: "新目标" })).hits).toEqual([]);
+  });
+  it("rejects unsafe note targets for creation, editing and deletion", async () => {
+    const trashItem = vi.fn();
+    const protectedDir = path.join(vault.path, "app-data");
+    fs.mkdirSync(protectedDir);
+    fs.symlinkSync(temp, path.join(vault.path, "escape"));
+    for (const relative of ["../outside.md", path.join(temp, "outside.md"), "private/test.md", "link.md",
+      "escape/created.md", ".obsidian/config.md", "app-data/secret.md", "note.txt"]) {
+      for (const operation of ["kb_create", "kb_edit", "kb_delete"]) {
+        await expect(mutateFile(vault, operation, { path: relative, content: "越界" }, { protectedDir, trashItem })).rejects.toThrow();
+      }
+    }
+    expect(trashItem).not.toHaveBeenCalled();
+    expect(fs.existsSync(path.join(temp, "created.md"))).toBe(false);
+    expect(fs.readFileSync(path.join(temp, "outside.md"), "utf8")).toBe("外部秘密");
   });
   it("updates additions, edits, renames, deletions and changed exclusions", async () => {
     fs.writeFileSync(path.join(vault.path, "new.markdown"), "新增内容独特关键词");

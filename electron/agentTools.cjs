@@ -429,6 +429,16 @@ async function executeAgentTool(toolCall, deps) {
     } catch (e) { return { resultText: JSON.stringify({ ok: false, error: e.message }), denied: false }; }
   }
 
+  if (require('./knowledge/tools.cjs').WRITE_TOOLS.has(name)) {
+    const vault = deps.knowledgeBaseIds?.includes(args.baseId) &&
+      require('./knowledge/vaultService.cjs').listBases().find((base) => base.id === args.baseId);
+    if (!vault) {
+      return returnToolResult(deps, toolCallId, name, rawArgs, JSON.stringify({ ok: false, error: '知识库未选择或已移除' }));
+    }
+    args.targetLabel = vault.name;
+    rawArgs = JSON.stringify(args);
+  }
+
   if (name === 'Terminal') {
     args.targetLabel = '当前交互终端（跟随会话）';
     rawArgs = JSON.stringify(args);

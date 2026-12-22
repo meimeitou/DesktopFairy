@@ -65,7 +65,7 @@ export default function AgentKnowledgeField({ selectedIds, onChange, disabled }:
   return (
     <div className="agent-kb-field" ref={rootRef}>
       <div className="agent-kb-head">
-        <FieldHeadInline hint="控制该智能体可以检索哪些知识库。">已关联知识库</FieldHeadInline>
+        <FieldHeadInline hint="智能体可以在关联的本地知识库中搜索、读取、新建、编辑和删除笔记。">已关联知识库</FieldHeadInline>
         <button
           type="button"
           className="agent-kb-add-btn"

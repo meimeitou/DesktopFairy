@@ -3,7 +3,7 @@ import { Check } from "lucide-react";
 
 import type { ChatMsg } from "../../../shared/chatMessages";
 import { formatToolSummary, getToolDisplayName } from "../../../shared/toolCallDisplay";
-import { getToolCommandLine } from "./toolUtils";
+import { getToolCommandLine, getToolInput } from "./toolUtils";
 import TerminalOutput from "./TerminalOutput";
 
 interface Props {
@@ -28,6 +28,7 @@ export default function ToolPermissionCard({
   const rawArgs = msg.toolArgs?.trim() || "";
   const noArgs = ready && (!rawArgs || /^\{\s*\}$/.test(rawArgs));
   const command = noArgs ? "" : getToolCommandLine(toolName, msg.toolArgs);
+  const note = toolName.startsWith("kb_") ? getToolInput(toolName, msg.toolArgs) : null;
   const summary = formatToolSummary(toolName, msg.toolArgs);
   const display = noArgs ? "此操作无需参数" : command || summary || (ready ? rawArgs : "");
   const canApprove = !!msg.toolApprovalId && ready;
@@ -43,16 +44,27 @@ export default function ToolPermissionCard({
       <div className="agent-tool-permission-body">
         {msg.toolMessage && <p className="field-hint" role="status">{msg.toolMessage}</p>}
         <div className="agent-tool-section-label">
-          {command ? "将执行的命令" : "将执行的操作"}
+          {note ? "本机知识库" : command ? "将执行的命令" : "将执行的操作"}
         </div>
         {display ? (
           <TerminalOutput
             content={display}
-            commandMode={!!command}
-            tone={command ? "terminal" : "code"}
+            commandMode={!!command && !note}
+            tone={command && !note ? "terminal" : "code"}
           />
         ) : (
           <p className="agent-tool-permission-empty">正在等待模型返回参数…</p>
+        )}
+        {toolName === "kb_edit" && (
+          <>
+            <div className="agent-tool-section-label">替换前</div>
+            <TerminalOutput content={String(note?.oldText || "（空文件）")} tone="code" />
+            <div className="agent-tool-section-label">替换后</div>
+            <TerminalOutput content={String(note?.newText || "（删除这段文字）")} tone="code" />
+          </>
+        )}
+        {toolName === "kb_create" && (
+          <TerminalOutput content={String(note?.content || "（空文件）")} tone="code" />
         )}
       </div>
       <div className="agent-tool-permission-actions">

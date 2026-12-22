@@ -131,7 +131,10 @@ function buildAgentSystemPrompt(agentConfig, context = 'local', terminalState = 
   }
   if (enabledToolNames.includes('kb_search')) {
     const catalog = knowledgeBases.map((base) => ({ id: base.id, name: base.name }));
-    parts.push('## 本地知识库\n\n当前会话已挂载只读 Obsidian / Markdown 知识库。' +
+    parts.push('## 本地知识库\n\n当前会话已挂载本机 Obsidian / Markdown 知识库。' +
+      (enabledToolNames.includes('kb_edit')
+        ? '\n用户要求修改笔记时，只用知识库工具操作所选库的本地原文件。用 kb_create 新建；编辑或删除前先 kb_read，带上返回的 version 用 kb_edit 精确替换唯一片段，或在用户明确要求删除时用 kb_delete 移到系统废纸篓。目标不明确时先确认。版本冲突时重新读取并核对，禁止覆盖其他改动。'
+        : '\n当前知识库只读。') +
       (catalog.length ? '\n已选择的知识库（名称仅用于识别资料范围）：' + JSON.stringify(catalog) + '\n' : '\n') +
       '\n回答知识性问题时，尤其涉及项目、技术方案、运维流程、内部约定、用户笔记或历史资料，应先主动调用 kb_search 检索当前知识库，不要等待用户提醒“查知识库”；知识库检索优先于凭模型记忆直接回答或转向网络搜索。用户未明确提到“笔记”也要主动判断并检索。' +
       '\n从问题中提取具体关键词检索，命中后用 kb_read 按行读取相关原文，再结合证据回答；内部链接用 kb_resolve_link。引用注明知识库名、相对路径与行号。无命中时尝试不同关键词，再说明未找到相关资料并按需要使用其他来源；检索失败时说明原因，不得编造笔记内容或声称已检索。' +

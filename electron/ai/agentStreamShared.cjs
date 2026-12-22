@@ -6,7 +6,9 @@ function getBuiltinTools(agentConfig, context, knowledgeBaseIds = []) {
     type,
     function: fn,
   }));
-  if (knowledgeBaseIds.length) defs.push(...require('../knowledge/tools.cjs').knowledgeToolDefinitions());
+  if (knowledgeBaseIds.length) defs.push(...require('../knowledge/tools.cjs').knowledgeToolDefinitions({
+    readOnly: agentConfig?.chatMode === 'plan',
+  }));
   if (!shouldHideBuiltinWebFetch(agentConfig)) return defs;
   return defs.filter((t) => t.function?.name !== 'WebFetch');
 }

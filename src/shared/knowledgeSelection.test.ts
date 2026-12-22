@@ -13,9 +13,11 @@ describe("knowledge selection to agent tools", () => {
     const oldTopic = createChatTopic("old-topic");
     const ids = resolveKnowledgeBaseIds(oldTopic.knowledgeBaseIds, agent.knowledgeBaseIds);
     const names = getBuiltinTools(agent, context, ids).map((tool: { function: { name: string } }) => tool.function.name);
-    expect(names).toEqual(expect.arrayContaining(["kb_search", "kb_read", "kb_resolve_link"]));
+    expect(names).toEqual(expect.arrayContaining(["kb_search", "kb_read", "kb_resolve_link", "kb_create", "kb_edit", "kb_delete"]));
     const prompt = buildAgentSystemPrompt(agent, context, null, names, [], null, [{ id: "ops", name: "运维手册" }]);
     expect(prompt).toContain("运维手册");
+    expect(prompt).toContain("kb_edit");
+    expect(prompt).not.toContain("只读 Obsidian");
     expect(prompt).toContain("主动调用 kb_search");
     expect(oldTopic.knowledgeBaseIds).toBeUndefined();
   });
@@ -23,7 +25,7 @@ describe("knowledge selection to agent tools", () => {
   it("keeps an explicit deselection tool-free even when the agent has knowledge bases", () => {
     const ids = resolveKnowledgeBaseIds([], agent.knowledgeBaseIds);
     const names = getBuiltinTools(agent, "local", ids).map((tool: { function: { name: string } }) => tool.function.name);
-    expect(names).not.toContain("kb_search");
+    expect(names.some((name: string) => name.startsWith("kb_"))).toBe(false);
     expect(buildAgentSystemPrompt(agent, "local", null, names)).not.toContain("## 本地知识库");
     expect(agent.knowledgeBaseIds).toEqual(["ops"]);
   });

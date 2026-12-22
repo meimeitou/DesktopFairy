@@ -28,6 +28,9 @@ export function getToolInput(
 
 export function getToolCommandLine(toolName: string, argsJson?: string): string {
   const args = getToolInput(toolName, argsJson);
+  if (toolName.startsWith("kb_") && typeof args.path === "string") {
+    return typeof args.targetLabel === "string" ? `[${args.targetLabel}] ${args.path}` : args.path;
+  }
   // ssh_exec：命令行摘要带目标主机 —— 审批卡片必须能看到会打到哪台机器。
   if (toolName === "ssh_exec") {
     const host =

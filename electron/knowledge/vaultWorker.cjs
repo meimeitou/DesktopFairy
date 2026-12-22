@@ -230,6 +230,18 @@ parentPort.on('message', async ({ id, method, vaults = [], args = {} }) => {
     check(id);
     let result;
     if (method === 'scan') result = await scan(vaults[0], args.rebuild, id);
+    else if (method === 'refresh') {
+      const vault = vaults[0];
+      // A scan already in flight may have enumerated the directory before creation.
+      await scanning.get(vault.id);
+      const db = open(vault);
+      try { indexFile(db, vault, args.path); }
+      catch (error) {
+        db.transaction(() => removeFile(db, args.path))();
+        if (error.code !== 'ENOENT') throw error;
+      }
+      result = { ok: true };
+    }
     else if (method === 'search') result = search(vaults, args, id);
     else if (method === 'directories') result = await listDirectories(vaults[0], args);
     else if (method === 'notes') result = listNotes(vaults[0], args);

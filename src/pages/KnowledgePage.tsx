@@ -1,4 +1,4 @@
-import { Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, Input } from "@cherrystudio/ui";
+import { Button, Dialog, DialogContent, DialogHeader, DialogTitle, Input } from "@cherrystudio/ui";
 import { Book, File, Folder, Plus, Settings } from "lucide-react";
 
 import { useEffect, useRef, useState } from "react";
@@ -180,7 +180,7 @@ export default function KnowledgePage({ isActive = true, hideSidebar = false }: 
             <Button variant="ghost" className="vault-item-action vault-item-settings" title={`设置${vault.name}`} aria-label={`设置${vault.name}`} disabled={busy} onClick={() => { setError(""); setSettingsVault(vault); }}><Settings size={15} /></Button>
           </div>)}
         </nav>
-        <p className="vault-readonly"><File size={14} />只读目录 · 本地全文索引</p>
+        <p className="vault-readonly"><File size={14} />本地全文索引 · 智能体可编辑原文</p>
       </aside>}
       <main className="vault-main">
         {!loaded ? <p role="status">正在加载目录…</p> : !current ? <div className="vault-empty">
@@ -237,7 +237,7 @@ export default function KnowledgePage({ isActive = true, hideSidebar = false }: 
                 </>}
               </section>
             )}
-            {!searched && !searching && <p className="vault-search-hint">使用关键词检查检索结果。智能体会按需搜索，再读取原文；无需配置 embedding 模型。</p>}
+            {!searched && !searching && <p className="vault-search-hint">绑定后，智能体可以直接新建、编辑本地笔记，或将笔记移到系统废纸篓。</p>}
           </section>
         </>}
       </main>

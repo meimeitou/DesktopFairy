@@ -38,7 +38,7 @@ function isReadOnlyTool(name, args) {
   if (name === 'browser_snapshot' && args?.screenshot) return false;
   return READ_ONLY_TOOLS.has(name) ||
     READ_ONLY_ACTIONS.get(name)?.includes(args?.action) === true ||
-    require('./knowledge/tools.cjs').TOOL_NAMES.has(name);
+    require('./knowledge/tools.cjs').READ_TOOLS.has(name);
 }
 
 function resolveToolApprovalMode(agentConfig) {
@@ -97,7 +97,7 @@ function getEnabledOpenAiToolDefinitions(agentConfig, context = 'local') {
 function shouldPromptForTool(toolName, toolApprovalMode, invocationArgs) {
   const name = mapLegacyToolId(toolName);
   if (toolApprovalMode === 'bypass') return false;
-  if (DEFAULT_SAFE_TOOLS.has(name) || require('./knowledge/tools.cjs').TOOL_NAMES.has(name)) return false;
+  if (DEFAULT_SAFE_TOOLS.has(name) || require('./knowledge/tools.cjs').READ_TOOLS.has(name)) return false;
   if (name === 'browser_act') return invocationArgs?.action !== 'wait_for';
   if (name === 'Skills') return !['list', 'load', 'search'].includes(invocationArgs?.action);
   if (name === 'McpManager') return !['list', 'status', 'tools'].includes(invocationArgs?.action);
