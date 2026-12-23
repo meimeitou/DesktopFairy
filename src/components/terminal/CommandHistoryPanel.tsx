@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Copy, Ellipsis, LocateFixed, Pencil, Search, Star, Trash2, X } from "lucide-react";
+import { createPortal } from "react-dom";
+import { useTerminalMenu } from "./useTerminalMenu";
+import { Copy, Ellipsis, LocateFixed, Pencil, Search, Star, Trash2, X, MessageSquareText, Stethoscope } from "lucide-react";
 import type { CommandItem, CommandOperation, CommandPage } from "../../shared/terminalCommands";
 import type { TerminalBlocks } from "./terminalBlocks";
 import "./CommandHistoryPanel.css";
@@ -14,7 +16,7 @@ export default function CommandHistoryPanel({
   focusTerminal,
   multi,
   preview,
-  initialFavorite,
+  initialFavorite, query, setQuery, explain, investigate,
   children,
 }: {
   blocks: TerminalBlocks;
@@ -23,11 +25,14 @@ export default function CommandHistoryPanel({
   multi: () => void;
   preview: (commandId: string) => void;
   initialFavorite?: string;
+  explain: (commandId: string) => void;
+  investigate: (commandId: string) => void;
+  query: string;
+  setQuery: (value: string) => void;
   children: ReactNode;
 }) {
   const { tabId, sessionId } = blocks;
   const target = { tabId, sessionId };
-  const [query, setQuery] = useState("");
   const [favorites, selectFavorites] = useState(false);
   const [all, showAll] = useState(false);
   const [offset, page] = useState(0);
@@ -41,6 +46,8 @@ export default function CommandHistoryPanel({
   const pending = useRef(false);
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; row: CommandItem }>();
+  const menuRef = useTerminalMenu(menu, () => setMenu(undefined), () => search.current?.focus());
   const latest = blocks.state?.latest?.commandId;
   const active = result?.rows[index];
   const invoke = (p: CommandOperation) => api.invoke("terminal:command:library", { ...target, ...p });
@@ -94,6 +101,7 @@ export default function CommandHistoryPanel({
           })
           .then((data: CommandPage) => {
             if (!ignore) {
+              setMenu(undefined);
               setResult(data);
               highlight(0);
               if (list.current) list.current.scrollTop = 0;
@@ -394,6 +402,11 @@ export default function CommandHistoryPanel({
                       data-active={index === i}
                       data-command-id={row.commandId}
                       onFocus={() => highlight(i)}
+                      onContextMenu={event => {
+                        event.preventDefault();
+                        highlight(i);
+                        setMenu({x: event.clientX, y: event.clientY, row});
+                      }}
                     >
                       <button
                         className="ch-main"
@@ -516,6 +529,28 @@ export default function CommandHistoryPanel({
           )}
         </>
       )}
+      {menu && createPortal(
+        <div className="workspace-tab-menu sf-context" ref={menuRef} role="menu" aria-label="命令快捷操作"
+          onMouseDown={e => e.stopPropagation()} onContextMenu={e => e.preventDefault()} onClick={() => setMenu(undefined)}>
+          {!menu.row.blocked && <>
+            <button className="workspace-tab-menu-item" role="menuitem" onClick={() => copy(menu.row)}>
+              <Copy size={15}/>复制命令
+            </button>
+            <button className="workspace-tab-menu-item" role="menuitem" onClick={() => star(menu.row)}>
+              {menu.row.favorite ? <Pencil size={15}/> : <Star size={15}/>}
+              {menu.row.favorite ? "编辑收藏" : menu.row.star ? "取消收藏" : "收藏命令"}
+            </button>
+          </>}
+          {menu.row.commandId && blocks.hasEvidence(menu.row.commandId) && <>
+            {!menu.row.blocked && <button className="workspace-tab-menu-item" role="menuitem"
+              onClick={() => explain(menu.row.commandId!)}><MessageSquareText size={15}/>解释命令</button>}
+            <button className="workspace-tab-menu-item" role="menuitem"
+              onClick={() => investigate(menu.row.commandId!)}><Stethoscope size={15}/>加入排障</button>
+          </>}
+          <button className="workspace-tab-menu-item sf-danger" role="menuitem" onClick={() => remove(menu.row)}>
+            <Trash2 size={15}/>{menu.row.favorite ? "取消收藏" : "删除历史"}
+          </button>
+        </div>, document.body)}
       {(notice || result?.error) && <p role="status">{notice || result?.error}</p>}
     </div>
   );

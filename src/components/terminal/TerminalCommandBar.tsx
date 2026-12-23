@@ -1,3 +1,6 @@
+import { registerTerminalTools, type ToolsPage } from "../../shared/terminalToolsSidebar";
+import TerminalToolsSidebar from "./TerminalToolsSidebar";
+import LocalFilesPanel from "./LocalFilesPanel";
 import CommandHistoryPanel from "./CommandHistoryPanel";
 import HostResources from "./HostResources";
 import SshForwardPanel from "./SshForwardPanel";
@@ -5,8 +8,8 @@ import SftpPanel from "./SftpPanel";
 import { useConfirm } from "../../hooks/useConfirm";
 import { commandStatus as status, type TerminalBlocks } from "./terminalBlocks";
 import { locateBlock } from "../../shared/terminalBlockNavigation";
-import { useCallback, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
-import { ChevronDown, History, KeyRound, Hand, ScanText, Stethoscope, Sparkles, Ellipsis, X } from "lucide-react";
+import { useCallback, useLayoutEffect, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
+import { FolderOpen, History, KeyRound, Hand, ScanText, Stethoscope, Sparkles, Ellipsis, X } from "lucide-react";
 import { warning } from "@cherrystudio/ui";
 import { ensureBoundTopic } from "../../shared/hostWorkspace";
 import { boundedSnapshot, type TerminalSnapshot } from "../../shared/terminalContext";
@@ -29,8 +32,16 @@ export default function TerminalCommandBar({ blocks, visible, screen, focusTermi
   const selected = blocks.normal && blocks.selected;
   const [now, setNow] = useState(Date.now);
   const [initialFavorite, setInitialFavorite] = useState<string>();
-  const [panel, setPanel] = useState<"resources" | "history" | "forward" | "compose" | "transfers">();
-  const open = panel === "history";
+  const [panel, setPanel] = useState<"resources" | "compose" | "transfers">();
+  const [tools, setTools] = useState<ToolsPage>();
+  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
+  const [query, setQuery] = useState("");
+  const [localDir, setLocalDir] = useState<string>();
+  const [hidden, setHidden] = useState(false);
+  const lastPage = useRef<ToolsPage>("files");
+  const sftp = useRef<{leave: () => Promise<boolean>}>(null);
+  const ssh = sessionId.startsWith("ssh_");
+  const open = tools === "history";
   const composing = panel === "compose";
   const [preview, setPreview] = useState<Preview>();
   const [chosen, setChosen] = useState(new Set<string>());
@@ -61,6 +72,7 @@ export default function TerminalCommandBar({ blocks, visible, screen, focusTermi
   useEffect(() => {
     if (!selected || !visible || panel || preview) return;
     const escape = (e: KeyboardEvent) => {
+      if ((e.target as Element)?.closest?.(".terminal-tools")) return;
       if (!blocks.menu && !e.isComposing && e.key === "Escape" && !running && bar.current?.closest(".terminal-instance")?.contains(e.target as Node)) {
         e.preventDefault();
         e.stopPropagation();
@@ -74,7 +86,6 @@ export default function TerminalCommandBar({ blocks, visible, screen, focusTermi
   const close = useCallback(() => {
     request.current++;
     setPanel(undefined);
-    setInitialFavorite(undefined);
     if (preview) {
       void api.invoke("terminal:diagnosis:prepare", { tabId, sessionId, topicId: preview.topicId, cancel: preview.evidenceId }).catch(() => {});
       setPreview(undefined);
@@ -82,7 +93,7 @@ export default function TerminalCommandBar({ blocks, visible, screen, focusTermi
   }, [tabId, sessionId, preview]);
 
   useEffect(() => {
-    if ((!panel && !preview) || panel === "forward") return;
+    if (!panel && !preview) return;
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.isComposing || event.defaultPrevented) return;
       event.preventDefault();
@@ -102,6 +113,39 @@ export default function TerminalCommandBar({ blocks, visible, screen, focusTermi
     };
   }, [panel, preview, close, focusTerminal]);
 
+  const leaving = useRef(false);
+  async function changeTools(next?: ToolsPage, favorite?: string) {
+    if (leaving.current || (next === "history" && blocks.state?.activity === "password")) return;
+    if (next === "forward" && !ssh) return;
+    if (tools === "files" && next !== "files" && sftp.current) {
+      leaving.current = true;
+      try {
+        if (!await sftp.current.leave() || !bar.current) return;
+      } finally { leaving.current = false; }
+    }
+    blocks.showMenu();
+    close();
+    setInitialFavorite(favorite);
+    if (next) lastPage.current = next;
+    if (next === "history") blocks.loadHistory();
+    setTools(next);
+    if (!next && visible) focusTerminal();
+  }
+  // Keep the title bar controller stable while command output and timers update.
+  const toggleTools = useRef<() => void>(() => {});
+  useLayoutEffect(() => {
+    toggleTools.current = () => void changeTools(tools ? undefined :
+      lastPage.current === "history" && state?.activity === "password" ? "files" : lastPage.current);
+  });
+  useLayoutEffect(() => registerTerminalTools(tabId, {
+    open: !!tools, toggle: () => toggleTools.current(),
+  }), [tabId, tools]);
+  const [host, setHost] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    setHost(bar.current?.closest<HTMLElement>(".terminal-instance") ?? null);
+  }, []);
+  if (state?.activity === "password" && open) setTools(undefined);
+
   async function run(task: () => Promise<void>) {
     if (busy.current) return;
     busy.current = true;
@@ -120,7 +164,10 @@ export default function TerminalCommandBar({ blocks, visible, screen, focusTermi
   function togglePanel(next: typeof panel) {
     blocks.showMenu();
     close();
-    if (next && next !== panel) setPanel(next);
+    if (next && next !== panel) {
+      if (tools === "history" || tools === "forward") setTools(undefined);
+      setPanel(next);
+    }
     else if (next) focusTerminal();
   }
 
@@ -137,6 +184,7 @@ export default function TerminalCommandBar({ blocks, visible, screen, focusTermi
   }
 
   function prepare(source: Source, review = false, explain = false) {
+    if (open || tools === "forward") setTools(undefined);
     close();
     void run(async () => {
       const id = request.current;
@@ -256,18 +304,26 @@ export default function TerminalCommandBar({ blocks, visible, screen, focusTermi
     {!password && !agent && !state?.integrated && <button title="将当前屏幕加入排障草稿" aria-label="排查当前屏幕" onClick={() => capture()}>
       <ScanText size={14}/>{!selected && !suggest && !agent && "排查屏幕"}
     </button>}
-    {sessionId.startsWith("ssh_") && <SftpPanel tabId={tabId} sessionId={sessionId} visible={visible} directoryRevision={state?.directoryRevision ?? 0}
+    {ssh ? <SftpPanel ref={sftp} slot={slot} open={tools === "files"} show={value => void changeTools(value ? "files" : undefined)}
+      tabId={tabId} sessionId={sessionId} visible={visible} directoryRevision={state?.directoryRevision ?? 0}
       expanded={panel === "transfers"} expand={value => togglePanel(value ? "transfers" : undefined)}
-      obscured={!!preview || !!blocks.menu || (!!panel && panel !== "transfers")}/>}
-    {sessionId.startsWith("ssh_") && <SshForwardPanel tabId={tabId} sessionId={sessionId} visible={visible}
-      open={panel === "forward"} show={value => togglePanel(value ? "forward" : undefined)} focusTerminal={focusTerminal}/>}
+      obscured={!!preview || !!blocks.menu || (!!panel && panel !== "transfers")}/>
+      : <button title="本机文件" aria-label="本机文件" aria-expanded={tools === "files"}
+          onClick={() => void changeTools(tools === "files" ? undefined : "files")}><FolderOpen size={15}/></button>}
+    {ssh && <SshForwardPanel tabId={tabId} sessionId={sessionId} visible={visible} slot={slot}
+      open={tools === "forward"} show={value => void changeTools(value ? "forward" : undefined)} />}
     <button className="tc-history-toggle" disabled={password} aria-label="最近命令与排障选项" title="命令历史与收藏 ⌘⇧H" aria-expanded={open}
-      onClick={() => { togglePanel("history"); if (!open) blocks.loadHistory(); }}><History size={14}/><ChevronDown size={11}/></button>
-    {open && visible && !password && <div className="tc-popover tc-history">
-      {!multiple ? <CommandHistoryPanel blocks={blocks} close={close} focusTerminal={focusTerminal}
+      onClick={() => void changeTools(open ? undefined : "history")}><History size={14}/></button>
+    {tools && host && <TerminalToolsSidebar host={host} page={tools} ssh={ssh} change={changeTools} slot={setSlot}>
+      {tools === "files" && !ssh && <LocalFilesPanel tabId={tabId} sessionId={sessionId} visible={visible}
+        directoryRevision={state?.directoryRevision ?? 0} dir={localDir} browse={setLocalDir} hidden={hidden} hide={setHidden}/>}
+      {open && visible && !password && <div className="tc-popover tc-history">
+      {!multiple ? <CommandHistoryPanel blocks={blocks} query={query} setQuery={setQuery} close={() => void changeTools()} focusTerminal={focusTerminal}
         preview={commandId => prepare({ kind: "command", commandId }, true)}
+        explain={commandId => prepare({ kind: "command", commandId }, false, true)}
+        investigate={commandId => { setChosen(new Set([commandId])); setMultiple(true); }}
         initialFavorite={initialFavorite} multi={() => { setInitialFavorite(undefined); setMultiple(true); setChosen(new Set()); }}>
-        {previous && <button onClick={() => { close(); previous(); }}>上次连接</button>}
+        {previous && <button onClick={() => { void changeTools(); previous(); }}>上次连接</button>}
         <button aria-label={state?.integrated ? "排查当前屏幕" : undefined} onClick={() => capture(undefined, true)}>预览屏幕并排查</button>
         {incident && <button onClick={() => act(incident.muted ? "unmute" : "mute")}>
           {incident.muted ? "恢复错误提示" : "本会话静音"}</button>}
@@ -307,10 +363,11 @@ export default function TerminalCommandBar({ blocks, visible, screen, focusTermi
       </div>
       </>}
     </div>}
+    </TerminalToolsSidebar>}
     {visible && blocks.menu && blocks.normal && !password && <TerminalBlockMenu blocks={blocks}
-      favorite={id => { close(); setMultiple(false); setChosen(new Set()); setInitialFavorite(id); setPanel("history"); }}
+      favorite={id => { close(); setMultiple(false); setChosen(new Set()); void changeTools("history", id); }}
       key={blocks.menu.commandId} chosen={chosen.has(blocks.menu.commandId)} focusTerminal={focusTerminal}
-      toggle={id => { toggle(id); setPanel("history"); blocks.loadHistory(); }}
+      toggle={id => { toggle(id); void changeTools("history"); }}
       prepare={(commandId, explain) => prepare({ kind: "command", commandId }, false, explain)} />}
     {visible && composing && !password && <TerminalCommandComposer close={close} blocks={blocks} focusTerminal={focusTerminal}/>}
     {visible && preview && !panel && !password && <DiagnosisPreview data={preview} tabId={tabId} topicId={preview.topicId} close={close} confirm={(selections, reference) => void run(async () => {

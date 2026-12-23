@@ -1,10 +1,11 @@
 import { Button, ToastProvider } from "@cherrystudio/ui";
-import { Columns2, X } from "lucide-react";
+import { PanelRight, X } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import AgentOpsHost from "../components/agents/AgentOpsHost";
 import AppRail, { SidebarToggle } from "../components/AppRail";
 import ChatBrowserPane from "../components/chat/ChatBrowserPane";
+import ReferenceTargetPicker from "../components/chat/ReferenceTargetPicker";
 import CommandPalette from "../components/CommandPalette";
 import UpdateBadge from "../components/UpdateBadge";
 import WorkspaceCreateMenu from "../components/WorkspaceCreateMenu";
@@ -24,7 +25,6 @@ import {
   type WorkspaceSurface,
 } from "../shared/workspaceNav";
 import {
-  clearWorkspaceSplit,
   focusWorkspaceSplitPane,
   getWorkspaceTabs,
   openWorkspaceTab,
@@ -34,6 +34,7 @@ import {
   syncWorkspaceTabs,
   type WorkspaceTab,
 } from "../shared/workspaceTabs";
+import { getTerminalTools, subscribeTerminalTools } from "../shared/terminalToolsSidebar";
 import { openBoundHostSession } from "../shared/hostWorkspace";
 import {
   defaultSplitLeftFraction,
@@ -88,6 +89,9 @@ function ChatWindow() {
   const paneTabs = splitActive ? [leftTab, rightTab].filter((tab): tab is WorkspaceTab => Boolean(tab)) : (focusedTab ? [focusedTab] : []);
   const chatPaneTopics = paneTabs.filter((tab) => tab.kind === "chat").map((tab) => tab.refId);
   const terminalPaneIds = paneTabs.filter((tab) => tab.kind === "terminal").map((tab) => tab.refId);
+  // In a chat/terminal split the editor can have focus while the terminal stays visible.
+  const toolsTabId = focusedTab?.kind === "terminal" ? focusedTab.refId : terminalPaneIds[0];
+  const tools = useSyncExternalStore(subscribeTerminalTools, () => getTerminalTools(toolsTabId));
   const browserPaneIds = paneTabs.filter((tab) => tab.kind === "browser").map((tab) => tab.refId);
   const chatOnLeft = leftTab?.kind === "chat";
   const terminalOnLeft = leftTab?.kind === "terminal";
@@ -417,18 +421,18 @@ function ChatWindow() {
             />
             <div className="chat-app-topbar-drag" aria-hidden />
             <UpdateBadge />
-            {workspaceTabs.tabs.length > 1 && (
+            {terminalVisible && (
               <Button
                 variant="ghost"
                 className="chat-browser-toggle"
-                aria-pressed={splitActive}
-                title={splitActive ? "取消拆分" : "左右拆分"}
-                onClick={() => {
-                  if (splitActive) clearWorkspaceSplit();
-                  else if (workspaceTabs.activeTabId) splitWorkspaceTab(workspaceTabs.activeTabId, "right");
-                }}
+                aria-expanded={!!tools?.open}
+                aria-pressed={!!tools?.open}
+                aria-label="终端侧栏"
+                title={tools?.open ? "收起终端侧栏" : "展开终端侧栏"}
+                disabled={!tools}
+                onClick={() => tools?.toggle()}
               >
-                <Columns2 size={16} />
+                <PanelRight size={16} />
               </Button>
             )}
             {!isMac && (
@@ -553,6 +557,7 @@ function ChatWindow() {
       </div>
 
       <AgentOpsHost />
+      <ReferenceTargetPicker />
       <CommandPalette
         key={paletteOpen ? "open" : "closed"}
         open={paletteOpen}

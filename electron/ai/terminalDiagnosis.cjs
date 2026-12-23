@@ -192,6 +192,25 @@ function boundSession(sender, service, topicId, sessionId) {
 }
 
 function registerDiagnosis(ipcMain, service) {
+  ipcMain.handle('chat:reference:prepare', ({ sender }, input) => {
+    const { title, tabId, sessionId, commandId, host, verification } = input;
+    let { text } = input;
+    const metadata = { host, verification };
+    let warnings = [];
+    if (tabId) {
+      const session = owned(sender, tabId, sessionId);
+      if (session.control?.state() === 'password') throw new Error('正在输入密码，暂不能引用');
+      if (commandId) {
+        const { readCommand, historyRow } = require('../terminalCommandText.cjs');
+        const row = historyRow(session, commandId);
+        if (row.status === 'running') throw new Error('请等待命令结束');
+        ({ text, warnings } = readCommand(session, { commandId, field: 'both' }));
+        Object.assign(metadata, { cwd: row.cwd, executedAt: row.startedAt,
+          exitCode: row.status === 'exited' && row.trustedEnd ? row.exitCode : null });
+      }
+    }
+    return require('../terminalCommandText.cjs').prepareReference(title, text, warnings, metadata);
+  });
   const bind = (name, fn) => ipcMain.handle('terminal:diagnosis:' + name, ({ sender }, payload) => {
     const session = boundSession(sender, service, payload.topicId, payload.sessionId);
     assertTab(session, payload.tabId);

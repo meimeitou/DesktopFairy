@@ -225,6 +225,8 @@ function registerAiStreamHandlers(ipcMain, deps) {
     }
     const lastApiMsg = apiMessages.at(-1);
     const boundTopic = deps.hostConversationService?.getTopic(topicId);
+    if (boundTopic?.terminalTabId && boundTopic.agentId && boundTopic.agentId !== agentConfig.id)
+      throw new Error('绑定智能体已变化，请重新选择');
     const boundTerminalId = terminalSessionId && !selected.hosts.length && !payload.compact
       && (topicId.startsWith('terminal:') || topicId.startsWith('legacy:') || boundTopic?.terminalTabId)
       ? terminalSessionId : undefined;

@@ -28,18 +28,18 @@
 .tc-compose-toggle { anchor-name: --compose; }
 .sf-transfer-toggle { anchor-name: --files; }
 .sf-progress.tc-popover { position-anchor: --files; }
-.terminal-command-bar button:focus-visible {
+:is(.terminal-command-bar, .tt-content) button:focus-visible {
   outline: 1px solid var(--bone-300);
   outline-offset: -1px;
 }
-.terminal-command-bar span {
+:is(.terminal-command-bar, .tt-content) span {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.terminal-command-bar button {
+:is(.terminal-command-bar, .tt-content) button {
   color: inherit;
   border: 0;
   background: transparent;
@@ -52,16 +52,16 @@
   border-radius: 6px;
   gap: 4px;
 }
-.terminal-command-bar button:hover,
-.terminal-command-bar button[aria-expanded="true"] {
+:is(.terminal-command-bar, .tt-content) button:hover,
+:is(.terminal-command-bar, .tt-content) button[aria-expanded="true"] {
   background: var(--hairline);
   color: var(--bone-100);
 }
-.terminal-command-bar .tc-cta {
+:is(.terminal-command-bar, .tt-content) .tc-cta {
   background: var(--persimmon-soft);
   color: var(--persimmon-bright);
 }
-.terminal-command-bar .tc-failure { color: var(--persimmon-bright); }
+:is(.terminal-command-bar, .tt-content) .tc-failure { color: var(--persimmon-bright); }
 .tc-popover {
   position: absolute;
   bottom: calc(100% + 6px);
@@ -147,7 +147,7 @@
 .tc-row button:first-child { min-width: 0; }
 .tc-row button:first-child span { text-align: left; }
 
-.terminal-command-bar button:disabled { opacity: .45; cursor: default; }
+:is(.terminal-command-bar, .tt-content) button:disabled { opacity: .45; cursor: default; }
 .tc-history .tc-row .tc-history-item { flex: 1; min-width: 0; text-align: left; }
 .tc-popover .tc-actions {
   position: sticky;

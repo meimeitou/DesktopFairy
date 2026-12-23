@@ -8,6 +8,7 @@ interface Props {
   y: number;
   onDiagnose: () => void;
   onAddToChat: () => void;
+  onReference: () => void;
   onClose: () => void;
 }
 
@@ -19,6 +20,7 @@ export default function TerminalSelectionTooltip({
   y,
   onDiagnose,
   onAddToChat,
+  onReference,
   onClose,
 }: Props) {
   const ref = useRef<HTMLDivElement>(null);
@@ -77,8 +79,9 @@ export default function TerminalSelectionTooltip({
       <Button variant="ghost" className="terminal-selection-tooltip-btn primary" onClick={onDiagnose} title="将选区加入排障草稿">排查选中内容</Button>
       <Button variant="ghost" className="terminal-selection-tooltip-btn primary" onClick={onAddToChat} title="发送到 AI 助手输入框">
         <MessageSquare size={13} />
-        <span>引用到聊天</span>
+        <span>引用到当前对话</span>
       </Button>
+      <Button variant="ghost" className="terminal-selection-tooltip-btn" onClick={onReference}>引用到智能体…</Button>
       <div className="terminal-selection-tooltip-divider" />
       <Button variant="ghost" className="terminal-selection-tooltip-btn" onClick={handleCopy} title="复制到剪贴板">
         <Copy size={16} />

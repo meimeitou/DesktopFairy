@@ -19,10 +19,13 @@ import {
   type AgentStreamOpenPayload,
 } from "./IpcChatTransport";
 
+import { withReference, referenceSnapshot, type ReferenceContent } from "../../shared/referenceContent";
+
 type ComposerState = AgentSessionState & { attachments?: ChatAttachment[] };
 type RequestInput =
   | {
     kind: "message";
+    reference?: ReferenceContent;
     text: string;
     rawText: string;
     attachments?: ChatAttachment[];
@@ -59,7 +62,7 @@ export async function submitAgentRequest<State extends ComposerState>(
   const history = filterForAgentHistory(transcript);
   const compact = input.kind === "compact";
   const messages = input.kind === "message"
-    ? buildAgentApiMessages(history, input.text, input.files ?? { textFiles: [], images: [] })
+    ? buildAgentApiMessages(history, withReference(input.text, input.reference), input.files ?? { textFiles: [], images: [] })
     : buildAgentHistoryMessages(history);
   const base = { ...previous, messages: transcript };
   const message = input.kind === "message" ? input : undefined;
@@ -69,6 +72,8 @@ export async function submitAgentRequest<State extends ComposerState>(
       requestId,
       userText: message?.text ?? "",
       rawText: message?.rawText,
+      terminalSessionId: request.terminalSessionId,
+      reference: message?.reference && referenceSnapshot(message.reference),
       selectedSkillIds: request.selectedSkillIds,
       selectedHosts: request.selectedHosts,
       attachments: message?.attachments?.length ? [...message.attachments] : undefined,

@@ -48,6 +48,21 @@ function fixture(topicId = "local") {
 beforeEach(() => { invoke.mockReset(); });
 
 describe("submitAgentRequest through the Electron transport", () => {
+  it.each([false, true])("keeps a single reference separate from editable text on resend=%s", async (resend) => {
+    const run = fixture("host-topic");
+    const reference = { title: "主机", text: "原始记录", warnings: [],
+      source: { kind: "message", surface: "desktop", topicId: "private-topic", agentId: "private-agent", messageId: "private-id" } } as const;
+    run.options.input = { kind: "message", text: "继续分析", rawText: "继续分析", resend,
+      rewindMessageId: resend ? "old" : undefined, reference: { ...reference, warnings: [] } };
+    invoke.mockImplementation(async (_channel, payload) => ({ mode: "started", requestId: payload.requestId }));
+    expect((await run.submit()).status).toBe("accepted");
+    const payload = invoke.mock.calls[0][1];
+    expect(payload.userMessage).toMatchObject({ content: "继续分析", reference });
+    expect(JSON.stringify(payload.messages).match(/原始记录/g)).toHaveLength(1);
+    expect(JSON.stringify(payload.messages)).not.toContain("private-");
+    expect(run.state().messages.at(-2)?.referenceTurn?.requestId).toBe(payload.requestId);
+  });
+
   it.each(["local", "terminal:tab", "host-topic"])("registers before opening from %s and uses the exact optimistic user message", async (topicId) => {
     const run = fixture(topicId);
     if (topicId.startsWith("terminal:")) {

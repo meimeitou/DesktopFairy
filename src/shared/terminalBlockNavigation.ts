@@ -2,10 +2,11 @@ import { createContext } from "react";
 import { warning } from "@cherrystudio/ui";
 import { getTerminalSessionId } from "./terminalSessionRegistry";
 import { getWorkspaceNav } from "./workspaceNav";
-import { activateWorkspaceTab, getWorkspaceTabs } from "./workspaceTabs";
+import { activateWorkspaceTab, getWorkspaceTabs, openWorkspaceTab } from "./workspaceTabs";
+import type { MessageSource } from "./referenceContent";
 import type { CommandRef, ToolRef } from "./terminalDiagnosis";
 
-export const TerminalTopicContext = createContext<{ id: string; terminalTabId?: string } | null>(null);
+export const TerminalTopicContext = createContext<{ id: string; name?: string; terminalTabId?: string; agentId?: string } | null>(null);
 
 export interface BlockLink {
   tool: ToolRef;
@@ -15,7 +16,7 @@ export interface BlockLink {
   outputOnly: boolean;
   reveal: () => boolean;
 }
-type ChatTarget = (link: BlockLink) => "done" | "pending" | "missing";
+type ChatTarget = (link: BlockLink | MessageSource) => "done" | "pending" | "missing";
 const chats = new Map<string, Set<ChatTarget>>();
 const links = new Map<string, Set<BlockLink>>();
 const listeners = new Set<() => void>();
@@ -69,7 +70,7 @@ export function registerCommands(sessionId: string, reveal: (commandId: string) 
   return () => { if (commands.get(sessionId) === reveal) commands.delete(sessionId); };
 }
 
-export function locateCommand(ref: CommandRef, topicId: string) {
+export function locateCommand(ref: CommandRef, topicId?: string) {
   const reveal = commands.get(ref.sessionId);
   if (!reveal) return warning("原终端已关闭");
   navigate({ ...ref, reveal: () => reveal(ref.commandId) }, topicId, () => commands.get(ref.sessionId) === reveal);
@@ -79,14 +80,48 @@ export function locateBlock(link: BlockLink, destination: "chat" | "terminal") {
   navigate(link, link.tool.topicId, () => findBlock(link.tool) === link, destination === "chat" ? link : undefined);
 }
 
-function navigate(link: CommandRef & { reveal: () => boolean }, topicId: string, exists: () => boolean, chatLink?: BlockLink) {
+function navigate(link: CommandRef & { reveal: () => boolean }, topicId: string | undefined, exists: () => boolean, chatLink?: BlockLink) {
   pending?.cancel();
   const id = chatLink ? "chat:" + topicId : "terminal:" + link.tabId;
   const valid = () => exists() && getTerminalSessionId(link.tabId) === link.sessionId;
   if (!valid()) return warning("命令已失效或终端已重新连接");
-  if (!getWorkspaceNav().chat.topics.some(topic =>
+  if (topicId && !getWorkspaceNav().chat.topics.some(topic =>
     topic.id === topicId && topic.terminalTabId === link.tabId)) return warning("原对话已删除或绑定已变化");
   if (!getWorkspaceTabs().tabs.some(tab => tab.id === id)) return warning("原对话或终端已关闭");
+  schedule(id, () => {
+    if (!showing(id)) activateWorkspaceTab(id, { restoreHostSplit: false });
+  }, () => {
+    if (!valid()) return "命令已滚出历史或会话已变化";
+    if (chatLink) return revealChat(chatLink.tool.topicId, chatLink);
+    return link.reveal() ? "done" : "pending";
+  });
+}
+
+function revealChat(topicId: string, link: BlockLink | MessageSource) {
+  for (const reveal of chats.get(topicId) ?? []) {
+    const result = reveal(link);
+    if (result === "done") return "done";
+    if (result === "missing") return "原消息已删除或不在当前历史中";
+  }
+  return "pending";
+}
+
+// A saved message remains readable without its original PTY. Never reopen SSH to locate it.
+export function locateMessage(source: MessageSource) {
+  const topic = () => getWorkspaceNav().chat.topics.find(t => t.id === source.topicId &&
+    t.agentId === source.agentId && Boolean(t.terminalTabId) === (source.surface === "terminal"));
+  const original = topic();
+  if (!original) return warning("原对话已删除或绑定已变化");
+  const id = "chat:" + source.topicId;
+  schedule(id, () => {
+    if (showing(id)) return;
+    openWorkspaceTab("chat", source.topicId, false);
+    activateWorkspaceTab(id, { restoreHostSplit: !!getTerminalSessionId(original.terminalTabId) });
+  }, () => topic() ? revealChat(source.topicId, source) : "原对话已删除或绑定已变化");
+}
+
+function schedule(id: string, open: () => void, reveal: () => string) {
+  pending?.cancel();
   let frame = 0;
   const cancel = () => {
     cancelAnimationFrame(frame);
@@ -97,30 +132,15 @@ function navigate(link: CommandRef & { reveal: () => boolean }, topicId: string,
   pending = { id, cancel };
   window.addEventListener("wheel", cancel, true);
   window.addEventListener("pointerdown", cancel, true);
-  // Restoring a host split may create a conversation or select another topic.
-  if (!showing(id)) activateWorkspaceTab(id, { restoreHostSplit: false });
+  open();
   const deadline = performance.now() + 2000;
   const step = () => {
     if (!showing(id)) return cancel();
-    if (!valid()) {
+    const result = reveal();
+    if (result === "done") return cancel();
+    if (result !== "pending" || performance.now() >= deadline) {
       cancel();
-      return warning("命令已滚出历史或会话已变化");
-    }
-    if (!chatLink) {
-      if (link.reveal()) return cancel();
-    } else {
-      for (const reveal of chats.get(topicId) ?? []) {
-        const result = reveal(chatLink);
-        if (result === "done") return cancel();
-        if (result === "missing") {
-          cancel();
-          return warning("原工具消息已删除或不属于当前对话");
-        }
-      }
-    }
-    if (performance.now() >= deadline) {
-      cancel();
-      return warning("无法定位，请检查目标面板是否已就绪");
+      return warning(result === "pending" ? "无法定位，请检查目标面板是否已就绪" : result);
     }
     frame = requestAnimationFrame(step);
   };

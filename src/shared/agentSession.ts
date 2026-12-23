@@ -142,6 +142,8 @@ export function beginSend(
   opts: {
     requestId: string;
     userText: string;
+    reference?: ChatMsg["reference"];
+    terminalSessionId?: string;
     isCompact?: boolean;
     keepInput?: boolean;
     attachments?: ChatMsg["attachments"];
@@ -161,6 +163,9 @@ export function beginSend(
             id: genSessionId(),
             role: "user" as const,
             content: opts.userText,
+            ...(opts.reference && { reference: opts.reference }),
+            ...(opts.reference?.source?.kind === "message" && opts.reference.source.surface === "desktop" &&
+              { referenceTurn: { requestId: opts.requestId, sessionId: opts.terminalSessionId } }),
             ...(opts.selectedSkillIds?.length || opts.selectedHosts?.length
               ? { selectedSkillIds: opts.selectedSkillIds, selectedHosts: opts.selectedHosts, rawText: opts.rawText } : {}),
             ...(opts.attachments && opts.attachments.length > 0
@@ -207,10 +212,15 @@ export function beginContinue(
   state: AgentSessionState,
   requestId: string,
 ): AgentSessionState {
+  const messages = [...state.messages];
+  const index = messages.findLastIndex(m => m.role === "user");
+  if (messages[index]?.referenceTurn?.limited) {
+    messages[index] = { ...messages[index], referenceTurn: { requestId, sessionId: messages[index].referenceTurn?.sessionId, afterId: messages.at(-1)?.id } };
+  }
   return {
     ...state,
     messages: [
-      ...state.messages,
+      ...messages,
       {
         id: genSessionId(),
         role: "assistant" as const,
@@ -267,6 +277,20 @@ export function applyDone(
     finishDiagnosis(reconcileToolMessages(state.messages, event.tools, Boolean(event.aborted), event.requestId),
       event.requestId, event.aborted ? "aborted" : event.maxTurnsReached ? "limited" : "done"),
   );
+  // Bind one completed request to its final reply. A queued input, tool-only
+  // ending, context reset, cancellation or unrelated follow-up cannot inherit it.
+  const index = messages.findLastIndex(m => m.role === "user");
+  const turn = messages[index]?.referenceTurn;
+  if (turn && turn.requestId === event.requestId && state.requestId === event.requestId &&
+      !event.aborted && !event.isCompact && !opts.isCompact) {
+    const last = messages.at(-1);
+    if (event.maxTurnsReached) {
+      messages[index] = { ...messages[index], referenceTurn: { requestId: event.requestId, sessionId: turn.sessionId, limited: true } };
+    } else if (last?.role === "assistant" && !last.type && !last.error && last.content.trim() &&
+        (!turn.afterId || messages.slice(index, -1).some(m => m.id === turn.afterId))) {
+      messages[index] = { ...messages[index], referenceTurn: { requestId: event.requestId, sessionId: turn.sessionId, resultMessageId: last.id } };
+    }
+  }
   // Web-search citations: hang the turn's source links under the final reply.
   const webCitations = event.aborted ? [] : extractWebCitations(event.tools);
   if (webCitations.length > 0) {

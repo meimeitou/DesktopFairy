@@ -91,7 +91,7 @@ function createTerminalCommandHistory(commandSource = 'shell', hooks = {}) {
     if (expectCwd && code === '7') {
       trustedCwd = /^file:\/\/[^/]*(\/.*)$/.exec(value)?.[1];
       // Notify without exposing the path or resetting manual browsing on every prompt.
-      if (commandSource === 'ssh' && trustedCwd && trustedCwd !== previousDirectory) {
+      if (trustedCwd && trustedCwd !== previousDirectory) {
         previousDirectory = trustedCwd;
         directoryRevision++;
         changed();

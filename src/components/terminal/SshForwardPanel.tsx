@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useCallback, useEffect, useState } from "react";
 import {
   ArrowLeftRight,
   ArrowRight,
@@ -10,7 +11,6 @@ import {
   Plus,
   Square,
   Trash2,
-  X,
 } from "lucide-react";
 import type { ForwardRequest, ForwardRow, ForwardSnapshot } from "../../shared/sshForward";
 import "./SshForwardPanel.css";
@@ -26,16 +26,15 @@ export default function SshForwardPanel({
   visible,
   open,
   show,
-  focusTerminal,
+  slot,
 }: {
   tabId: string;
   sessionId: string;
   visible: boolean;
   open: boolean;
   show: (value: boolean) => void;
-  focusTerminal: () => void;
+  slot: HTMLElement | null;
 }) {
-  const root = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<ForwardSnapshot>();
   const [adding, add] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -72,31 +71,10 @@ export default function SshForwardPanel({
     };
   }, [sessionId, tabId, receive]);
 
-  useEffect(() => {
-    if (!open) return;
-    const outside = (e: Event) => {
-      if (!root.current?.contains(e.target as Node)) show(false);
-    };
-    const escape = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.isComposing || !visible) return;
-      e.preventDefault();
-      e.stopPropagation();
-      if (adding || deleting) {
-        add(false);
-        askRemove("");
-        fail("");
-      } else {
-        show(false);
-        focusTerminal();
-      }
-    };
-    window.addEventListener("pointerdown", outside, true);
-    window.addEventListener("keydown", escape, true);
-    return () => {
-      window.removeEventListener("pointerdown", outside, true);
-      window.removeEventListener("keydown", escape, true);
-    };
-  }, [open, visible, focusTerminal, adding, deleting, show]);
+  if (!open && (adding || deleting)) {
+    add(false);
+    askRemove("");
+  }
 
   async function run(input: ForwardRequest) {
     if (busy) return;
@@ -137,7 +115,7 @@ export default function SshForwardPanel({
     add(true);
   }
   return (
-    <div className="fw-root" ref={root}>
+    <div className="fw-root">
       <button
         type="button"
         title={
@@ -159,8 +137,16 @@ export default function SshForwardPanel({
         <ArrowLeftRight size={15} />
         {active > 0 && <b>{active}</b>}
       </button>
-      {visible && open && (
-        <div className="tc-popover fw-panel" role="dialog" aria-label="SSH 端口转发">
+      {visible && open && slot && createPortal(
+        <div className="tc-popover fw-panel" role="region" aria-label="SSH 端口转发" onKeyDown={e => {
+          if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+            if (!adding && !deleting) return show(false);
+            e.stopPropagation();
+            add(false);
+            askRemove("");
+            fail("");
+          }
+        }}>
           <div className="fw-head">
             <Plug size={13} aria-hidden />
             <strong>{adding ? "新建端口转发" : "端口转发"}</strong>
@@ -170,16 +156,6 @@ export default function SshForwardPanel({
                 <Plus size={16} />
               </button>
             )}
-            <button
-              aria-label="关闭端口转发面板"
-              title="关闭面板，不停止转发"
-              onClick={() => {
-                show(false);
-                focusTerminal();
-              }}
-            >
-              <X size={15} />
-            </button>
           </div>
           {adding ? (
             <form
@@ -352,7 +328,7 @@ export default function SshForwardPanel({
             </>
           )}
           {error && <p role="alert">{error}</p>}
-        </div>
+        </div>, slot
       )}
     </div>
   );

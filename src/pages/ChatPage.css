@@ -302,6 +302,17 @@
   opacity: 1;
   transform: translateY(0);
 }
+.msg-actions.msg-return {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+.msg-return-action {
+  order: -1;
+  gap: 4px;
+}
+.msg-bubble:not(:hover) .msg-return:not(:focus-within) > button:not(.msg-return-action) {
+  opacity: 0;
+}
 .msg-user.msg-editing .msg-bubble {
   background: color-mix(in srgb, var(--persimmon) 30%, transparent);
   width: min(92%, 680px);

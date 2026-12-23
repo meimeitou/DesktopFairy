@@ -1,3 +1,5 @@
+import type { MessageSource } from "../../shared/referenceContent";
+import type { ChatTopic } from "../../shared/chatSession";
 import type { ToolRef } from "../../shared/terminalDiagnosis";
 import {
   forwardRef,
@@ -45,6 +47,7 @@ function ContextClearDivider({ compacted = false }: { compacted?: boolean }) {
 
 export type MessageListHandle = {
   revealDiagnosis: (requestId: string) => void;
+  revealMessage: (messageId: string) => "done" | "pending" | "missing";
   revealTool: (tool: ToolRef) => "done" | "pending" | "missing";
   scrollToBottom: () => void;
   getContainer: () => HTMLDivElement | null;
@@ -52,6 +55,7 @@ export type MessageListHandle = {
 
 export interface MessageListProps {
   messages: ChatMsg[];
+  topics?: ChatTopic[];
   pendingContent?: ReactNode;
   streaming: boolean;
   invalidAttachmentPaths?: Set<string>;
@@ -76,6 +80,7 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(
   function MessageList(
     {
       messages,
+      topics,
       pendingContent,
       streaming,
       invalidAttachmentPaths = EMPTY_SET,
@@ -173,6 +178,20 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(
       prevItemsRef.current = stable;
       return stable;
     }, [messages]);
+    const returnTargets = useMemo(() => {
+      const targets = new Map<string, MessageSource>();
+      if (!streaming && topics) {
+        for (const msg of messages) {
+          const id = msg.referenceTurn?.resultMessageId;
+          const source = msg.reference?.source;
+          if (id && source?.kind === "message" && source.surface === "desktop" &&
+              topics.some(t => t.id === source.topicId && t.agentId === source.agentId && !t.terminalTabId)) {
+            targets.set(id, source);
+          }
+        }
+      }
+      return targets;
+    }, [messages, topics, streaming]);
     const avatarMessageIds = useMemo(() => assistantAvatarMessageIds(messages), [messages]);
 
     // Include streaming so plain→markdown height change after stream end re-pins bottom.
@@ -253,6 +272,24 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(
       pinToBottom();
     }, [cancelPendingPin, items.length, pinToBottom]);
 
+    const revealRow = useCallback((index: number, selector: string) => {
+      const root = parentRef.current;
+      if (!root?.clientHeight) return "pending" as const;
+      detachFromBottom();
+      const row = root.querySelector<HTMLElement>(`[data-index="${index}"]`);
+      if (!row || row.dataset.messageId !== items[index].id) {
+        virtualizer.scrollToIndex(index, { align: "center" });
+        return "pending" as const;
+      }
+      const rect = row.getBoundingClientRect();
+      const available = Math.max(40, root.clientHeight - overlayPad);
+      root.scrollTop += rect.top - root.getBoundingClientRect().top - Math.max(0, (available - rect.height) / 2);
+      const card = row.querySelector<HTMLElement>(selector);
+      card?.animate([{ boxShadow: "inset 0 0 0 2px var(--persimmon-bright)" },
+        { boxShadow: "inset 0 0 0 2px transparent" }], { duration: 1500, easing: "ease-in" });
+      return "done" as const;
+    }, [items, virtualizer, detachFromBottom, overlayPad]);
+
     useImperativeHandle(
       ref,
       () => ({
@@ -277,6 +314,10 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(
           };
           reveal(8);
         },
+        revealMessage(messageId: string) {
+          const index = items.findIndex(item => item.kind === "message" && item.id === messageId);
+          return index < 0 ? "missing" as const : revealRow(index, ".msg-bubble");
+        },
         revealTool(tool: ToolRef) {
           const root = parentRef.current;
           if (!root?.clientHeight) return "pending" as const;
@@ -285,22 +326,10 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(
             item.msg.toolCallId === tool.toolCallId;
           const index = items.findIndex(matches);
           if (index < 0 || items.some((item, i) => i !== index && matches(item))) return "missing" as const;
-          detachFromBottom();
-          const row = root.querySelector<HTMLElement>(`[data-index="${index}"]`);
-          if (!row || row.dataset.messageId !== items[index].id) {
-            virtualizer.scrollToIndex(index, { align: "center" });
-            return "pending" as const;
-          }
-          const rect = row.getBoundingClientRect();
-          const available = Math.max(40, root.clientHeight - overlayPad);
-          root.scrollTop += rect.top - root.getBoundingClientRect().top - Math.max(0, (available - rect.height) / 2);
-          const card = row.querySelector<HTMLElement>(".agent-tool-card");
-          card?.animate([{ boxShadow: "inset 0 0 0 2px var(--persimmon-bright)" },
-            { boxShadow: "inset 0 0 0 2px transparent" }], { duration: 1500, easing: "ease-in" });
-          return "done" as const;
+          return revealRow(index, ".agent-tool-card");
         },
       }),
-      [scrollToBottom, items, virtualizer, detachFromBottom, overlayPad],
+      [scrollToBottom, items, virtualizer, detachFromBottom, revealRow],
     );
 
     const handleScroll = useCallback(() => {
@@ -459,6 +488,7 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(
                   ) : (
                     <MessageBubble
                       msg={item.msg}
+                      returnTo={returnTargets.get(item.msg.id)}
                       isStreamingTarget={item.msg.id === streamingAssistantId}
                       streaming={streaming}
                       thinkingClockLive={item.msg.id === thinkingClockLiveId}

@@ -291,6 +291,9 @@ function normalizeChatMessage(raw: unknown): ChatMsg | null {
     id: m.id,
     role: m.role,
     content: m.content,
+    ...(m.role === "user" && !m.type && m.reference && typeof m.reference.text === "string" &&
+      typeof m.reference.title === "string" && Array.isArray(m.reference.warnings)
+      ? { reference: m.reference, referenceTurn: m.referenceTurn } : {}),
     diagnosisTurn: m.role === "user" ? m.diagnosisTurn : undefined,
     partId: typeof m.partId === "string" ? m.partId : undefined,
     selectedHosts: normalizeSelectedHosts(m.selectedHosts),

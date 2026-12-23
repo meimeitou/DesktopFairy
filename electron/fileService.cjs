@@ -199,7 +199,37 @@ async function openFilePath(_event, filePath) {
   return { ok: true };
 }
 
+function localSession(sender, { tabId, sessionId }) {
+  const session = require('./ptyService.cjs').getOwnedSession(sessionId, sender);
+  require('./terminalSessionState.cjs').assertTab(session, tabId);
+  return session;
+}
+
+async function listLocalFolder({ sender }, input) {
+  const session = localSession(sender, input);
+  // Only the OSC 7 immediately following our shell marker can steer browsing.
+  // Our integration emits raw $PWD, including literal percent signs.
+  const home = os.homedir();
+  const cwd = session.commandHistory?.trustedCwd;
+  const dir = input.dir ?? (cwd && path.isAbsolute(cwd) ? cwd : home);
+  const folder = dir === '~' ? home : dir.startsWith('~/') ? path.join(home, dir.slice(2)) : dir;
+  if (!path.isAbsolute(folder)) throw new Error('请输入绝对路径或 ~/ 开头的目录');
+  const root = path.normalize(folder);
+  const rows = await fs.promises.readdir(root, { withFileTypes: true });
+  const entries = rows.filter(row => row.isDirectory() || row.isFile() || row.isSymbolicLink())
+    .map(row => ({ name: row.name, path: path.join(root, row.name), directory: row.isDirectory(), link: row.isSymbolicLink() }));
+  // Keep symlinks distinct. No recursive scans or per-file stat calls.
+  if (localSession(sender, input) !== session) throw new Error('本机终端已切换');
+  return { folder: root, parent: path.dirname(root), entries };
+}
+
 function registerFileHandlers(ipcMain) {
+  ipcMain.handle('terminal:local-files:list', listLocalFolder);
+  ipcMain.handle('terminal:local-files:reveal', ({ sender }, input) => {
+    localSession(sender, input);
+    if (!path.isAbsolute(input.path) || !fs.existsSync(input.path)) throw new Error('文件不存在');
+    shell.showItemInFolder(input.path);
+  });
   ipcMain.handle('file:select', selectFiles);
   ipcMain.handle('file:read', readFileContent);
   ipcMain.handle('file:stat_path', statFilePath);

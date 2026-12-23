@@ -307,7 +307,7 @@ export function RemoteFileEditor({
           topicId,
           tabId,
           sessionId,
-          remoteFile: true,
+          fileReference: true,
           label:
             "远程文件 " +
             JSON.stringify(doc.file) +

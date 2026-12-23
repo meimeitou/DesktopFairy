@@ -154,6 +154,26 @@ describe('chat:topics:fork', () => {
     expect(r.topic.name).toBe('副本');
   });
 
+  it('keeps a readable reference in a fork without routing its replies to the original task', async () => {
+    const h = makeHarness();
+    try {
+      const src = await createTopic(h);
+      const reference = { title: '来源', text: '记录', warnings: [],
+        source: { kind: 'message', surface: 'desktop', topicId: 'desk', agentId: 'a', messageId: 'origin' } };
+      const referenceTurn = { requestId: 'r', sessionId: 'ssh', resultMessageId: 'a1' };
+      const messages = [{ id: 'u1', role: 'user', content: 'q', reference, referenceTurn },
+        { id: 'a1', role: 'assistant', content: 'a' }];
+      const r = await h.handlers['chat:topics:fork']({}, {
+        sourceTopicId: src.id, uptoMessageId: 'a1', messages,
+      });
+      expect(r.ok).toBe(true);
+      const loaded = await h.handlers['chat:session:load']({}, r.topic.id);
+      expect(loaded.messages[0].reference).toEqual(reference);
+      expect(loaded.messages[0].referenceTurn).toBeUndefined();
+      expect(messages[0].referenceTurn).toEqual(referenceTurn);
+    } finally { fs.rmSync(h.tmp, { recursive: true, force: true }); }
+  });
+
   it('host topic fork inherits host state and updates activeHostId', async () => {
     const h = makeHarness();
     const src = await createTopic(h, { agentId: 'personal-assistant', hostId: 'h1' });

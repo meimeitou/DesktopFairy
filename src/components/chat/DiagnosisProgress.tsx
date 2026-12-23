@@ -1,3 +1,6 @@
+import { chooseReferenceTarget } from "../../shared/conversationReference";
+import { getWorkspaceNav } from "../../shared/workspaceNav";
+import { boundTerminalLabel } from "../../shared/hostWorkspace";
 import { diagnosisText } from "../../shared/terminalDiagnosis";
 import { useContext, useEffect, useState } from "react";
 import { ArrowUpRight } from "lucide-react";
@@ -33,6 +36,28 @@ export default function DiagnosisProgress({ turn, messages, streaming }: {
   const title = { analyze: "证据分析", investigate: "排查过程", verify: "验证过程" }[turn.phase];
   const state = active ? "进行中" : turn.outcome === "limited" ? "已达轮次上限" : turn.outcome === "error" ?
     "请求失败" : turn.outcome === "aborted" ? "已停止" : "";
+  function shareResult() {
+    if (!topic?.agentId || !verification) return;
+    const message = messages.find(m => m.diagnosisTurn?.requestId === turn.requestId);
+    if (!message) return;
+    const root = messages.find(m => m.diagnosisTurn?.requestId === turn.rootRequestId);
+    const current = messages.findLast(m => m.role === "user");
+    const historical = getTerminalSessionId(tabId) !== sessionId || current?.id !== message.id;
+    const summary = verificationLabel(verification);
+    const rows = verification.checks.map((check, index) => {
+      const result = verification.results[index];
+      const status = { passed: "通过", failed: "未通过", pending: "待验证", inconclusive: "无法确认" };
+      return [check.description, result && status[result.state], result?.reason].filter(Boolean).join(" · ");
+    });
+    chooseReferenceTarget({
+      destination: "desktop",
+      source: { kind: "message", topicId: topic.id, messageId: message.id, agentId: topic.agentId, surface: "terminal" },
+      title: "排障结果 · " + (topic.name || title),
+      host: boundTerminalLabel(tabId, getWorkspaceNav().terminal.groups) ?? undefined,
+      verification: historical ? "历史记录（当前状态未验证）" : summary,
+      text: [root?.content || message.content, ...rows].join("\n"),
+    });
+  }
   function link(label: string, commandId?: string) {
     return connected && commandId ? <button onClick={() => locateCommand({ tabId: tabId!, sessionId, commandId }, topicId)}
       title="定位终端">{label}<ArrowUpRight size={12}/></button> : <span>{label}</span>;
@@ -50,6 +75,8 @@ export default function DiagnosisProgress({ turn, messages, streaming }: {
       {v.results.map((r,i) => <span key={i}>{r.timestamp && new Date(r.timestamp).toLocaleTimeString()} {r.reason}</span>)}</div>)}
     {verification?.checks.map((check, i) => <div key={i}>
       {link(check.description, verification.results[i]?.commandId)}<span>{verification.results[i]?.timestamp && new Date(verification.results[i].timestamp!).toLocaleTimeString()} · {verification.results[i]?.reason}</span></div>)}
+    {verification && topic?.id === topicId && !streaming &&
+      <div><button type="button" onClick={shareResult}>引用结果<ArrowUpRight size={12}/></button></div>}
     {!connected && tabId && topic?.id === topicId && messages.findLast(m => m.diagnosisTurn?.rootRequestId === turn.rootRequestId)?.diagnosisTurn === turn && <DiagnosisReport target={{tabId,topicId,sessionId,rootRequestId:turn.rootRequestId}}
       recover={!!diagnosisText({tabId,topicId,sessionId,rootRequestId:turn.rootRequestId}).report}
       historical={() => {

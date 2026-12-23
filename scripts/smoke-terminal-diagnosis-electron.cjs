@@ -20,6 +20,10 @@ process.env.SHELL = '/bin/zsh';
 process.env.ZDOTDIR = dir;
 
 const requests = [];
+const handoff = process.env.DF_AGENT_HANDOFF;
+if (handoff && process.env.DF_RESTORE_REFERENCES) {
+  require('node:fs').cpSync(path.join(process.env.DF_BLOCK_SHOTS, 'saved-chat'), path.join(profile, 'pi-chat'), {recursive:true});
+}
 const scenario86 = process.env.DF_SMOKE_86;
 const calls86 = [];
 let connections = 0, businessExecs = 0, probes = 0, launches = 0, otherExecs = 0;
@@ -221,6 +225,7 @@ const connect = async target => {
 };
 const input = ({sessionId}, data) => evaluate(`window.electronAPI.invoke('${sessionId.startsWith('ssh_') ? 'ssh' : 'pty'}:input', ${JSON.stringify({sessionId, data})})`);
 const bar = '.terminal-instance.active .terminal-command-bar';
+const historyPanel = '.terminal-instance.active .terminal-tools .tc-history';
 const lastPrompt = () => JSON.stringify(requests.at(-1).messages.at(-1));
 async function sendDraft(count) {
   await wait(() => has('取消排障'), 'draft');
@@ -288,7 +293,7 @@ async function verifyBlock(target, name, expected) {
   await wait(() => evaluate(`document.querySelector('${locate}').closest('.agent-tool-card').getAnimations().length>0`), 'terminal to chat');
   if (process.env.DF_BLOCK_SHOTS) writeFileSync(path.join(process.env.DF_BLOCK_SHOTS, 'df81-'+name+'.png'), (await chat.capturePage()).toPNG());
   await click(bar+' button[aria-label="最近命令与排障选项"]');
-  const history = bar+' .ch-entry[data-command-id="'+agent.commandId+'"]';
+  const history = historyPanel+' .ch-entry[data-command-id="'+agent.commandId+'"]';
   await wait(() => evaluate(`!!document.querySelector('${history}')`), 'agent history');
   await click(history+' [title="定位命令"]');
   await wait(() => has('返回最新'), 'history reveal');
@@ -368,8 +373,8 @@ async function verifyControl(target, takeover) {
   if (!await evaluate("!!document.querySelector("+JSON.stringify(bar+' button[aria-label="排查当前屏幕"]')+")"))
     await click(bar+' [aria-label="最近命令与排障选项"]');
   const fromHistory = await evaluate("!!document.querySelector('.ch-head')");
-  if (fromHistory) await click(bar+' [aria-label="历史设置与排障"]');
-  await click(bar+' button[aria-label="排查当前屏幕"]');
+  if (fromHistory) await click(historyPanel+' [aria-label="历史设置与排障"]');
+  await click((fromHistory ? historyPanel : bar)+' button[aria-label="排查当前屏幕"]');
   if (fromHistory) {
     await wait(() => has("加入输入框"), "screen preview");
     await click(bar + " .tc-preview .tc-cta");
@@ -470,12 +475,17 @@ async function smoke() {
     }));
   }
   writeFileSync(path.join(profile,'da_settings.json'), JSON.stringify({
-    ...(scenario86 && {sshHosts}),
+    ...((scenario86 || handoff) && {sshHosts}),
     selectionEnabled: false, activeChatAgentId:'personal-assistant',
     ...(policy === 'smart' && {defaultModels:{decision:{providerId:'fixture',modelName:'decision'}}}),
-    providers: [{id:'fixture',decisionModels:['decision'], name:'Fixture', type:'openai', enabled:true, apiHost:'http://127.0.0.1:'+http.address().port, models:['fixture'], apiKey:'fixture'}],
+    providers: [{id:'fixture',decisionModels:['decision'], name:'Fixture', type:'openai', enabled:true, apiHost:'http://127.0.0.1:'+http.address().port, models:handoff ? ['fixture','ops-model'] : ['fixture'], apiKey:'fixture'}],
     agents: [{id:'personal-assistant', name:'测试助手', knowledgeBaseIds:advanced || process.env.DF_SMOKE_RECONNECT?[vaultId]:[], providerId:'fixture', modelName:'fixture',
-      chatMode: policy==='plan' || policy==='smart' ? policy : process.env.DF_SMOKE_APPROVAL || scenario86==='denied' ? 'normal' : 'full-auto'}],
+      chatMode: policy==='plan' || policy==='smart' ? policy : process.env.DF_SMOKE_APPROVAL || scenario86==='denied' ? 'normal' : 'full-auto'},
+      ...(handoff ? [
+        {id:'ops',name:'运维助手',providerId:'fixture',modelName:'ops-model',chatMode:'full-auto',soul:'DF_OPS_ONLY'},
+        {id:'dev',name:'研发助手'},
+        {id:'data',name:'数据分析助手 · 日志分析和资源使用情况'},
+      ] : [])],
   }));
   // Terminal is scene-gated, and migration deliberately strips per-agent overrides.
   // Restrict the isolated main process only, leaving the renderer to read actual availability.
@@ -485,6 +495,9 @@ async function smoke() {
   await main.webContents.executeJavaScript("window.electronAPI.invoke('open_chat_window')");
   chat = await wait(() => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('window=chat') && !w.webContents.isLoading()), 'chat');
   await wait(() => evaluate("!!document.querySelector('.terminal-page')"), 'terminal page');
+  if (handoff) return require('./smoke-agent-handoff-electron.cjs')({
+    profile, chat, evaluate, click, wait, has, requests, connect, input, connections:()=>connections, writes:()=>sshWrites, ...smokeControls(),
+  });
   if (process.env.DF_SMOKE_RESOURCES) return require('./smoke-ssh-resources-electron.cjs').verify({
     chat, port, password, connect, input, evaluate, click, wait, has, requests, sendDraft,
     writes: () => sshWrites, ...smokeControls()
@@ -495,7 +508,7 @@ async function smoke() {
   if (process.env.DF_COMMAND_HISTORY) return require('./smoke-command-history-electron.cjs')({
     profile, chat, port, password, connect, input, evaluate, click, wait, has, requests, ...smokeControls()
   });
-  if (process.env.DF_SMOKE_SFTP) return require('./smoke-sftp-electron.cjs')({dir,connect,port,password,evaluate,click,wait,chat,input,requests});
+  if (process.env.DF_SMOKE_SFTP && !process.env.DF_SMOKE_SIDEBAR) return require('./smoke-sftp-electron.cjs')({dir,connect,port,password,evaluate,click,wait,chat,input,requests});
   if (scenario86) return verify86(port);
   if (slowShell) {
     const target = await connect({kind:'quick',host:{id:'slow',name:'慢速 SSH',host:'127.0.0.1',port,user:'bash',authMethod:'password',password}});
@@ -519,6 +532,9 @@ async function smoke() {
   }
   if (process.env.DF_SMOKE_RECONNECT) return reconnectSmoke(port);
   const local = await connect({ kind: 'local' });
+  if (process.env.DF_SMOKE_SIDEBAR) return require('./smoke-terminal-sidebar-electron.cjs')({
+    dir, chat, local, input, wait, evaluate, click, requests, connect, port, password, ...smokeControls()
+  });
   if (process.env.DF_SMOKE_VIM) return require('./smoke-vim-electron.cjs')({
     dir, chat, local, input, wait, evaluate
   });
@@ -831,6 +847,16 @@ async function workflow(target, shell) {
     }
     await press('确认已恢复');
     await wait(() => has('用户确认已恢复'),'confirmation');
+    const requestsBeforeShare = requests.length;
+    const writesBeforeShare = sshWrites;
+    await wait(() => evaluate("Array.from(document.querySelectorAll('.df-progress')).some(d => d.textContent.includes('用户确认已恢复') && d.textContent.includes('引用结果'))"), 'share confirmed result');
+    await evaluate("Array.from(document.querySelectorAll('.df-progress')).findLast(d=>d.textContent.includes('用户确认已恢复')).open=true");
+    await btn('引用结果');
+    await until('.ref-picker');
+    await click('.ref-picker [aria-label="取消选择"]');
+    assert.equal(requests.length, requestsBeforeShare);
+    assert.equal(sshWrites, writesBeforeShare);
+    console.log('PASS',shell,'share confirmed verification without sending');
     await click('.df-check-panel button[aria-label="收起验证"]');
     if (!await evaluate("Array.from(document.querySelectorAll('.df-actions > button')).some(b=>b.textContent==='生成报告')")) {
       await press('更多','.df-actions');
@@ -873,10 +899,10 @@ async function workflow(target, shell) {
     await input(target,'df84_another_unknown\r');
     await wait(async () => (await read()).recent.length===7,'new failure');
     await click(bar+' [aria-label="最近命令与排障选项"]');
-    await btn('多选',bar);
-    await until(bar+' .tc-history input');
-    await click(bar+' .tc-history input');
-    await btn('预览并排障',bar);
+    await btn('多选',historyPanel);
+    await until(historyPanel+' input');
+    await click(historyPanel+' input');
+    await btn('预览并排障',historyPanel);
     await until('.tc-reference summary');
     await click('.tc-reference summary');
     await btn('搜索知识库');
@@ -906,6 +932,9 @@ async function workflow(target, shell) {
   await wait(async () => (await read()).latest?.exitCode === 1, 'failed command');
   const manual = '.terminal-instance.active .tc-mark[data-source="user"][data-status="failed"]:not([hidden])';
   await until(manual);
+  // Let the initial split layout and xterm scroll settle before opening the popover.
+  // Both resize and outside scroll intentionally dismiss it.
+  await delay(500);
   await evaluate("document.querySelector("+JSON.stringify(manual)+").dispatchEvent(new MouseEvent('contextmenu',{clientX:650,clientY:125,bubbles:true,cancelable:true}))");
   await until('.tc-block-menu');
   await shot('menu');
@@ -918,7 +947,7 @@ async function workflow(target, shell) {
     await until('.tc-block-menu');
   }
   await btn('加入排障','.tc-block-menu');
-  await until(bar+' .tc-history input:checked');
+  await until(historyPanel+' input:checked');
   await click(bar+' [aria-label="最近命令与排障选项"]');
   const writes = sshWrites;
   await evaluate("document.querySelector('.terminal-instance.active .xterm textarea').dispatchEvent(new KeyboardEvent('keydown',{key:'i',code:'KeyI',metaKey:true,bubbles:true,cancelable:true}))");
@@ -943,9 +972,9 @@ async function workflow(target, shell) {
   assert.equal((await read()).latest.source,'user');
   console.log('PASS', shell, 'menu, isolated generation, one insert, waits for Enter');
   await click(bar+' [aria-label="最近命令与排障选项"]');
-  await until(bar+' .tc-history input:not(:checked)');
-  await click(bar+' .tc-history input:not(:checked)');
-  await btn('预览并排障',bar);
+  await until(historyPanel+' input:not(:checked)');
+  await click(historyPanel+' input:not(:checked)');
+  await btn('预览并排障',historyPanel);
   await until(bar+' .tc-preview');
   await shot('preview');
   await btn('加入输入框',bar);
@@ -1161,9 +1190,9 @@ async function reconnectSmoke(port) {
     assert.equal((await state(second)).recent.length,0);
     assert(!await evaluate("document.querySelector('.terminal-instance.active .xterm-rows').textContent.includes('DF_PREVIOUS_ONLY')"));
     await click(bar+' [aria-label="最近命令与排障选项"]');
-    await click(bar+' [aria-label="历史设置与排障"]');
+    await click(historyPanel+' [aria-label="历史设置与排障"]');
     await wait(()=>has('上次连接'),'history menu');
-    await evaluate(`Array.from(document.querySelector('${bar}').querySelectorAll('button')).find(b=>b.textContent==='上次连接').click()`);
+    await evaluate(`Array.from(document.querySelector('${historyPanel}').querySelectorAll('button')).find(b=>b.textContent==='上次连接').click()`);
     await wait(()=>evaluate("document.querySelector('.ssh-archive pre')?.textContent.includes('DF_PREVIOUS_ONLY')"),'read-only archive');
     await shot('archive');
     await click('.ssh-archive header button');
@@ -1310,8 +1339,8 @@ async function verify86(port) {
     assert.equal(connections,2);
     assert.equal(sshWrites,0);
     await click(bar+' [aria-label="最近命令与排障选项"]');
-    await click(bar+' [aria-label="历史设置与排障"]');
-    await btn('上次连接',bar);
+    await click(historyPanel+' [aria-label="历史设置与排障"]');
+    await btn('上次连接',historyPanel);
     await wait(()=>evaluate("document.querySelector('.ssh-archive pre')?.textContent.includes('DF_PREVIOUS_PROMPT')"),'archive');
     console.log('PASS missing marker, no fallback, cancel and single confirmed restart, old archive');
     return;

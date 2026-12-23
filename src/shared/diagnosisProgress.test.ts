@@ -41,6 +41,7 @@ describe("diagnosis progress", () => {
       revision: 1, confirmed: false, candidates: [] };
     expect(verificationLabel(data)).toBe("所选检查已通过");
     expect(verificationLabel({ ...data, confirmed: true })).toBe("用户确认已恢复");
+    expect(verificationLabel({ ...data, confirmed: true, outdated: true })).toBe("验证已过期");
     data.results.push({ state: "inconclusive", reason: "" });
     expect(verificationLabel(data)).toBe("验证未完成");
   });

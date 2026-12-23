@@ -1,3 +1,4 @@
+import { createTopicForAgent } from "../../shared/createTopicForAgent";
 import { useCallback, useEffect, useState } from "react";
 import { useConfirm } from "../../hooks/useConfirm";
 import {
@@ -18,17 +19,6 @@ const api = window.electronAPI;
 function newAgentId() {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID();
   return `agent-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-async function createTopicForAgent(agent: AgentConfig) {
-  const result = (await api.invoke("chat:topics:create", {
-    name: "",
-    agentId: agent.id,
-    chatMode: agent.chatMode,
-    ...(agent.knowledgeBaseIds.length > 0 ? { knowledgeBaseIds: agent.knowledgeBaseIds } : {}),
-  })) as { ok?: boolean; topic?: ChatTopic };
-  window.dispatchEvent(new CustomEvent("chat:topics-changed"));
-  return result?.ok ? result.topic ?? null : null;
 }
 
 export default function AgentOpsHost() {

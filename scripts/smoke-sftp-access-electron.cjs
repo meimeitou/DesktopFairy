@@ -181,22 +181,32 @@ async function verify({
     await click(start);
     await visible(stop);
     await idle();
-    await click(".sf-panel [title=关闭]");
+    await click(".terminal-tools [data-page=history]");
+    await visible(".terminal-tools .ch-panel");
+    await wait(() => !live.files.access && !live.files.closed, "leaving the files page revokes elevated access");
+    await click(button);
+    await visible(start);
+    await click(start);
+    await visible(stop);
+    await idle();
+    await click(".terminal-tools .tt-close");
     await wait(() => !live.files.access && !live.files.closed, "panel close");
     await click(button);
     await visible(start);
     await click(start);
     await visible(stop);
     await idle();
+    const beforeReconnect = starts;
+    assert.equal(beforeReconnect, 4);
     live.conn.destroy();
     await press("重新连接");
     await wait(() => evaluate("document.body.innerText.includes('命令识别已启用')"), "reconnected");
     await click(button);
     await visible(start);
     assert(!live.files.access);
-    assert.equal(starts, 3);
+    assert.equal(starts, beforeReconnect);
     assert.equal(requests.length, 0);
-    console.log("PASS passwordless, panel close, reconnect with no elevation, zero AI requests");
+    console.log("PASS passwordless, switch page and panel close revoke elevation, reconnect with no elevation, zero AI requests");
   } finally {
     dialog.showMessageBox = previous;
   }

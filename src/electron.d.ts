@@ -12,6 +12,7 @@ declare global {
         (channel: "ai:stream_open", payload: import("./services/aiTransport/IpcChatTransport").AgentStreamOpenPayload): Promise<import("./services/aiTransport/IpcChatTransport").AgentStreamOpenResult>;
         (channel: "terminal:command:library", payload: {tabId:string; sessionId:string} & Extract<import("./shared/terminalCommands").CommandOperation, {action:"list"}>): Promise<import("./shared/terminalCommands").CommandPage>;
         (channel: "terminal:command:library", payload: {tabId:string; sessionId:string} & import("./shared/terminalCommands").CommandOperation): Promise<import("./shared/terminalCommands").CommandPage | void>;
+        (channel: "chat:reference:prepare", payload: { host?: string; verification?: string; title: string; text?: string; tabId?: string; sessionId?: string; commandId?: string }): Promise<import("./shared/conversationReference").ReferenceContent>;
         (channel: "terminal:command:read", payload: import("./shared/terminalDiagnosis").CommandRef & { field: "command" | "output" | "both" }): Promise<{ text: string; warnings: string[]; epoch: number }>;
         (channel: "terminal:diagnosis:generate", payload: Record<string, unknown>): Promise<import("./shared/terminalDiagnosis").Generation>;
         (channel: "terminal:diagnosis:case", payload: Record<string, unknown>): Promise<import("./shared/terminalDiagnosis").CaseData | null>;
@@ -22,6 +23,8 @@ declare global {
         (channel: "terminal:diagnosis:verification", payload: Record<string, unknown>): Promise<import("./shared/terminalDiagnosis").Verification>;
         (channel: "terminal:command:suggest", payload: Record<string, unknown> & { preview: true }): Promise<import("./shared/terminalDiagnosis").SuggestionContext>;
         (channel: "terminal:command:suggest", payload: Record<string, unknown>): Promise<import("./shared/terminalDiagnosis").Suggestion>;
+        (channel: "terminal:local-files:list", payload: { tabId: string; sessionId: string; dir?: string }): Promise<import("./shared/terminalToolsSidebar").LocalFolder>;
+        (channel: "terminal:local-files:reveal", payload: { tabId: string; sessionId: string; path: string }): Promise<void>;
         (channel: "sftp:access", payload: {sessionId:string; tabId:string; action:"start"|"password"|"stop"; grant?:string; password?:string}): Promise<{grant?:string;challenge?:string;error?:string}>;
         (channel: "ssh:resources", payload: {tabId:string; sessionId:string; pause:true}): Promise<void>;
         (channel: "ssh:resources", payload: {tabId:string; sessionId:string}): Promise<import("./shared/sshResources").ResourceResult>;

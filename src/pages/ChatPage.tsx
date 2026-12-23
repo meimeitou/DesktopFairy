@@ -1,3 +1,9 @@
+import ConversationReference from "../components/chat/ConversationReference";
+import {
+  assertReferenceTarget, checkReferenceResume, checkReferenceTerminal, getReference, pruneReferences, putReference,
+  referenceChannel, removeReference, subscribeReferences,
+} from "../shared/conversationReference";
+import { getWorkspaceTabs } from "../shared/workspaceTabs";
 import { locatingTopic, registerChatTarget, TerminalTopicContext } from "../shared/terminalBlockNavigation";
 import AgentPendingInputs from "../components/chat/AgentPendingInputs";
 import { resolveKnowledgeBaseIds } from "../shared/knowledgeSelection";
@@ -312,7 +318,7 @@ export default function ChatPage({
   const topicAgent =
     (activeTopic
       ? findAgentById(chatSettings.agents, activeTopic.agentId)
-      : undefined) ?? currentAgent;
+      : undefined) ?? (activeTopic?.terminalTabId ? null : currentAgent);
   const workspaceNav = useSyncExternalStore(subscribeWorkspaceNav, getWorkspaceNav, getWorkspaceNav);
   const boundHostLabel = formatBoundTerminalHost(
     boundTerminalHostInfo(activeTopic?.terminalTabId, workspaceNav.terminal.groups),
@@ -598,6 +604,7 @@ export default function ChatPage({
         && !(currentTopic.name || "").trim()
         && currentState?.sessionReady
         && currentState.messages.length === 0
+        && !getReference(currentTopic.id)
         && !currentState.streaming
       ) {
         window.dispatchEvent(new CustomEvent("workspace:open-tab", { detail: { kind: "chat", refId: currentTopic.id } }));
@@ -921,6 +928,7 @@ export default function ChatPage({
       const list = messageListRef.current;
       const el = list?.getContainer();
       if (!list || !el?.clientHeight || getComputedStyle(el).visibility !== "visible") return "pending";
+      if ("messageId" in link) return list.revealMessage(link.messageId);
       if (link.tabId !== activeTopic.terminalTabId) return "missing";
       return list.revealTool(link.tool);
     });
@@ -1046,6 +1054,42 @@ export default function ChatPage({
   const [diagnosisDrafts, setDiagnosisDrafts] = useState<Record<string, DiagnosisInput & { question: string }>>({});
   const draft = activeTopicId ? diagnosisDrafts[activeTopicId] : undefined;
   const staleDraft = draft && draft.sessionId !== activeSession;
+  const reference = useSyncExternalStore(subscribeReferences, () => getReference(activeTopicId));
+  const staleReference = reference && (reference.agentId !== topicAgent?.id ||
+    reference.tabId !== activeTopic?.terminalTabId || reference.sessionId !== activeSession);
+
+  useEffect(() => {
+    if (owner && topicsLoaded) pruneReferences(topics);
+  }, [owner, topics, topicsLoaded]);
+
+  useEffect(() => {
+    if (!isActive || !activeTopicId || !activeSessionReady) return;
+    return referenceChannel.listen(activeTopicId, async (task) => {
+      const check = () => {
+        assertReferenceTarget(task);
+        const state = topicStatesRef.current[task.topicId];
+        if (task.topicId !== activeTopicIdRef.current || !state?.sessionReady ||
+          !findAgentById(getSettingsSnapshot().agents, task.agentId)) throw Error("目标对话或智能体已变化");
+        if (task.returnTo && (task.returnTo.topicId !== task.topicId || task.returnTo.agentId !== task.agentId ||
+          !state.messages.some(m => m.id === task.returnTo?.messageId && m.role === "assistant" && !m.type))) {
+          throw Error("原消息已删除，请手动选择引用目标");
+        }
+        if (state.streaming || agentSendLockRef.current.has(task.topicId) || hasPending ||
+          getPendingInteractions(state.messages).length) throw Error("请先结束目标对话的当前任务");
+        if (draft || editingMsgId || state.attachments.length) throw Error("请先处理目标对话中的附件或编辑内容");
+        return state;
+      };
+      check();
+      const old = getReference(task.topicId);
+      if (old && !await confirm({title:"替换引用？", content:"保留已填写的问题，替换引用内容。", okText:"替换"})) return;
+      await checkReferenceTerminal(task);
+      const state = check();
+      if (getReference(task.topicId) !== old) throw Error("引用已变化，请重新选择");
+      const prompt = task.returnTo ? "请结合执行结果继续分析。" : task.tabId ? "请结合当前终端分析引用内容，先给出建议，不修改系统。" : "请整理引用内容，提取关键结论。";
+      putReference({...task, prompt:state.input ? undefined : prompt});
+      setInputFocusSignal(n => n + 1);
+    });
+  }, [isActive, activeTopicId, activeSessionReady, hasPending, draft, editingMsgId, confirm]);
   const forgetDiagnosis = useCallback((task: DiagnosisInput) => {
     setDiagnosisDrafts((prev) => {
       if (prev[task.topicId]?.diagnosis?.evidenceId !== task.diagnosis?.evidenceId) return prev;
@@ -1081,7 +1125,7 @@ export default function ChatPage({
       const settings = getSettingsSnapshot();
       const topic = topicsRef.current.find((t) => t.id === topicId);
       if (topic?.terminalTabId !== tabId || activeTopicIdRef.current !== topicId) throw new Error("绑定对话已切换");
-      const agent = findAgentById(settings.agents, topic.agentId) ?? findAgentById(settings.agents, settings.activeChatAgentId);
+      const agent = findAgentById(settings.agents, topic.agentId);
       const apiConfig = agent && getChatApiConfig(settings, agent);
       if (!agent || !apiConfig?.apiHost || !apiConfig.modelName) {
         if (agent) requestEditAgent(agent.id);
@@ -1092,7 +1136,7 @@ export default function ChatPage({
       assertDiagnosisTarget(task);
       const result = await submitRequest({
         request: { topicId, apiConfig, agentConfig: { ...agent, chatMode: topic.chatMode ?? agent.chatMode },
-          terminalSessionId: sessionId, terminalContextEnabled: task.remoteFile || (!!diagnosisFollowUp && !planAttempt), diagnosis, diagnosisFollowUp, verificationId, planAttempt },
+          terminalSessionId: sessionId, terminalContextEnabled: task.fileReference || (!!diagnosisFollowUp && !planAttempt), diagnosis, diagnosisFollowUp, verificationId, planAttempt },
         input: { kind: "message", text: label, rawText: label, resend: false },
         submitted: state,
         read: () => topicStatesRef.current[topicId],
@@ -1100,7 +1144,7 @@ export default function ChatPage({
         onStart: scrollToBottom,
       });
       if (result.status !== "accepted") throw new Error(result.status === "rejected" ? result.error : "当前对话已变化");
-      if (diagnosis || task.remoteFile) forgetDiagnosis(task);
+      if (diagnosis || task.fileReference) forgetDiagnosis(task);
       scheduleTopicSave(topicId);
     } finally {
       agentSendLockRef.current.delete(topicId);
@@ -1111,11 +1155,12 @@ export default function ChatPage({
     if (!owner || !activeTopicId || !activeSessionReady) return;
     return listenForDiagnosis(activeTopicId, async (task) => {
       assertDiagnosisTarget(task);
+      if (getReference(task.topicId)) throw Error("请先处理对话中的引用");
       if (task.topicId !== activeTopicIdRef.current) throw new Error("绑定对话已切换");
       const session = topicStatesRef.current[task.topicId];
       if (session?.streaming || agentSendLockRef.current.has(task.topicId)) throw new Error("当前任务进行中，请结束后再排障");
       const old = diagnosisDrafts[task.topicId];
-      if (old && (task.remoteFile || old.remoteFile)) throw new Error("请先处理已有附件");
+      if (old && (task.fileReference || old.fileReference)) throw new Error("请先处理已有附件");
       if (old && old.diagnosis?.evidenceId !== task.diagnosis?.evidenceId) {
         const replace = await confirm({ title: "替换排障附件？", content: "保留已填写的问题，换成这次选择的证据。", okText: "替换附件" });
         if (!replace) throw new Error("已保留原草稿");
@@ -1159,13 +1204,18 @@ export default function ChatPage({
         await flushSettingsSave();
         const settings = getSettingsSnapshot();
         const topic = topicsRef.current.find((t) => t.id === topicId);
-        const agent =
-          (topic ? findAgentById(settings.agents, topic.agentId) : null) ??
-          findAgentById(settings.agents, settings.activeChatAgentId);
-        if (!agent) return;
+        const agent = topic && findAgentById(settings.agents, topic.agentId);
+        if (!agent) return warning("对话或智能体已删除，请重新选择");
         const apiConfig = getChatApiConfig(settings, agent);
         if (!apiConfig?.apiHost || !apiConfig.modelName) return;
         const terminalSessionId = pinned.session;
+        const last = state.messages.findLast(m => m.role === "user");
+        if (last?.referenceTurn?.limited) {
+          try {
+            await checkReferenceResume({ topicId, agentId: agent.id, tabId: topic?.terminalTabId, sessionId: terminalSessionId },
+              last.referenceTurn.sessionId);
+          } catch (e) { warning((e as Error).message); return; }
+        }
         if (!pinned.valid()) {
           warning("终端已断开，请重新连接后再发送");
           return;
@@ -1212,6 +1262,11 @@ export default function ChatPage({
       const state = topicStatesRef.current[topicId];
       if (!state) return;
       if (agentSendLockRef.current.has(topicId)) return;
+      const ref = overrideText === undefined ? getReference(topicId) : undefined;
+      if (ref && (state.streaming || hasPending || getPendingInteractions(state.messages).length)) {
+        warning("请先结束当前任务，再发送引用");
+        return;
+      }
       if (state.streaming) {
         if (state.messages.findLast((message) => message.role === "user")?.diagnosisTarget) {
           warning("排障期间请等待当前回复结束");
@@ -1248,7 +1303,7 @@ export default function ChatPage({
         ? (options?.resendAttachments ?? [])
         : state.attachments;
 
-      const text = (overrideText ?? state.input).trim();
+      const text = (overrideText ?? (state.input || ref?.prompt || "")).trim();
       if (!text && sendAttachments.length === 0) return;
 
       const isCompactRequest = overrideText === COMPACT_PROMPT;
@@ -1260,7 +1315,8 @@ export default function ChatPage({
         warning("请输入要使用技能完成的任务。");
         return;
       }
-      const finalText = invocation.text;
+      const previous = options?.resendMessageId
+        ? state.messages.find(m => m.id === options.resendMessageId) : undefined;
       if (!isCompactRequest && !overrideText) {
         const parsed = parseSlashCommand(text);
         if (parsed?.command === "clear") {
@@ -1282,10 +1338,8 @@ export default function ChatPage({
         await flushSettingsSave();
         const settings = getSettingsSnapshot();
         const topic = topicsRef.current.find((t) => t.id === topicId);
-        const agent =
-          (topic ? findAgentById(settings.agents, topic.agentId) : null) ??
-          findAgentById(settings.agents, settings.activeChatAgentId);
-        if (!agent) return;
+        const agent = topic && findAgentById(settings.agents, topic.agentId);
+        if (!agent) return warning("对话或智能体已删除，请重新选择");
         const apiConfig = getChatApiConfig(settings, agent);
 
         {
@@ -1331,6 +1385,20 @@ export default function ChatPage({
           return;
         }
 
+        if (previous?.reference?.source?.kind === "message" && previous.reference.source.surface === "desktop") {
+          try {
+            await checkReferenceResume({ topicId, agentId: agent.id, tabId: topic?.terminalTabId, sessionId: pinned.session },
+              previous.referenceTurn?.sessionId);
+          } catch (e) { warning((e as Error).message); return; }
+        }
+        if (ref) {
+          try {
+            await checkReferenceTerminal(ref);
+            assertReferenceTarget(ref);
+            if (agent.id !== ref.agentId || activeTopicIdRef.current !== topicId || getReference(topicId) !== ref ||
+              topicStatesRef.current[topicId]?.input !== state.input) throw Error("对话或草稿已变化，请重新确认");
+          } catch (e) { warning((e as Error).message); return; }
+        }
         const terminalSessionId = pinned.session;
         if (!pinned.valid()) {
           warning("终端尚未就绪或已断开，请稍后再发送");
@@ -1348,8 +1416,9 @@ export default function ChatPage({
           },
           input: isCompactRequest ? { kind: "compact" } : {
             kind: "message",
-            text: finalText,
+            text: invocation.text,
             rawText: invocation.rawText,
+            reference: ref ?? previous?.reference,
             attachments: sendAttachments,
             files,
             rewindMessageId: options?.resendMessageId,
@@ -1369,6 +1438,7 @@ export default function ChatPage({
           warning(result.error);
           return;
         }
+        if (ref) removeReference(ref);
         if (state.messages.length === 0) {
           const autoTitle = generateTopicTitle(text);
           void api.invoke("chat:topics:rename", { topicId, name: autoTitle }).then(() => {
@@ -1384,6 +1454,7 @@ export default function ChatPage({
     },
     [
       skills,
+      hasPending,
       pinSession,
       agentInputs,
       patchTopicState,
@@ -1612,7 +1683,11 @@ export default function ChatPage({
     const onSelect = (event: Event) => {
       const topicId = (event as CustomEvent<string>).detail;
       const paneId = paneTopicIdRef.current;
-      if (paneId && topicId !== paneId) return;
+      if (paneId && topicId !== paneId) {
+        // Leaving a split dispatches the selection before React clears the old pane id.
+        const { activeTabId, split } = getWorkspaceTabs();
+        if (activeTabId !== "chat:" + topicId || split?.leftTabId === activeTabId || split?.rightTabId === activeTabId) return;
+      }
       if (topicId) handleSelectTopic(topicId);
     };
     const onSelectAgent = (event: Event) => {
@@ -1809,6 +1884,7 @@ export default function ChatPage({
         <ToolCancelContext.Provider value={handleCancelTool}>
           <MessageList
             ref={messageListRef}
+            topics={topics}
             pendingContent={<AgentPendingInputs pending={pendingInputs} streaming={streaming} withdraw={agentInputs.withdraw}
               onContinue={() => { if (activeTopicId) void handleContinue(activeTopicId); }}
               onRestore={(message) => {
@@ -1859,19 +1935,20 @@ export default function ChatPage({
             />
           )}
 
+        {reference && <ConversationReference key={"reference:" + reference.topicId} content={reference} stale={staleReference} onRemove={() => removeReference(reference)}/>}
         {draft && <div className="diagnosis-followup diagnosis-draft">
-          <span title={draft.label}>{draft.remoteFile ? (staleDraft ? "原终端已断开，请重新引用文件" : draft.label) : staleDraft ? "原终端已断开，排障证据已失效" : draft.label+" · 仅分析，发送前可补充问题"}</span>
+          <span title={draft.label}>{draft.fileReference ? (staleDraft ? "原终端已断开，请重新引用文件" : draft.label) : staleDraft ? "原终端已断开，排障证据已失效" : draft.label+" · 仅分析，发送前可补充问题"}</span>
           {staleDraft && <Button variant="ghost" size="sm" onClick={() => {
             setActiveInput([activeState.input, draft.question].filter(Boolean).join("\n"));
             forgetDiagnosis(draft);
           }}>取回问题</Button>}
           <Button variant="ghost" size="sm" onClick={() => {
             forgetDiagnosis(draft);
-            if (!draft.remoteFile) void api.invoke("terminal:diagnosis:prepare", { topicId: draft.topicId, tabId: draft.tabId,
+            if (!draft.fileReference) void api.invoke("terminal:diagnosis:prepare", { topicId: draft.topicId, tabId: draft.tabId,
               sessionId: draft.sessionId, cancel: draft.diagnosis?.evidenceId }).catch(() => {});
-          }}>{draft.remoteFile ? "移除引用" : "取消排障"}</Button>
+          }}>{draft.fileReference ? "移除引用" : "取消排障"}</Button>
         </div>}
-        {!draft && diagnosisTarget && activeTopicId && activeTopic?.terminalTabId && (
+        {!draft && !reference && diagnosisTarget && activeTopicId && activeTopic?.terminalTabId && (
           <DiagnosisActions key={JSON.stringify([activeTopicId,activeTopic.terminalTabId,diagnosisTarget.sessionId,diagnosisTarget.requestId])}
             target={{topicId:activeTopicId,tabId:activeTopic.terminalTabId,sessionId:diagnosisTarget.sessionId,rootRequestId:diagnosisTarget.requestId}}
             mode={activeChatMode} visible={isActive} streaming={streaming} host={boundHostLabel} submit={submitTerminalDiagnosis}
@@ -1892,7 +1969,7 @@ export default function ChatPage({
           attachments={[]} attachmentsEnabled={false} onAttachmentsChange={() => {}}
           focusSignal={inputFocusSignal} autoFocus={isActive}
           streaming={streaming} hasMessages={messages.length > 0}
-          chatMode={draft.remoteFile ? activeChatMode : "plan"} showModeSelector={false} onChatModeChange={() => {}}
+          chatMode={draft.fileReference ? activeChatMode : "plan"} showModeSelector={false} onChatModeChange={() => {}}
           reasoningEffort={topicAgent?.reasoningEffort ?? "default"} onReasoningEffortChange={handleReasoningEffortChange}
           modelName={topicAgent ? resolveActiveModelName(topicAgent) : ""}
           onStop={handleStop}
@@ -1913,8 +1990,13 @@ export default function ChatPage({
             setTopicStates((prev) => ({ ...prev, [activeTopicId]: { ...(prev[activeTopicId] ?? emptyTopicState()), selectedSkillIds: ids, skillErrors: undefined } }));
             scheduleTopicSave(activeTopicId);
           }}
-          input={input}
-          onInputChange={setActiveInput}
+          input={input || reference?.prompt || ""}
+          onInputChange={value => {
+            if (reference?.prompt && getReference(reference.topicId) === reference) {
+              putReference({ ...reference, prompt: undefined });
+            }
+            setActiveInput(value);
+          }}
           attachments={attachments}
           onAttachmentsChange={setActiveAttachments}
           streaming={streaming}

@@ -1,3 +1,4 @@
+import { createDraftChannel } from "./draftChannel";
 import { getTerminalSessionId } from "./terminalSessionRegistry";
 import { getWorkspaceTabs } from "./workspaceTabs";
 
@@ -43,7 +44,7 @@ export type CommandState = {
 };
 
 export type DiagnosisInput = {
-  remoteFile?: boolean;
+  fileReference?: boolean;
   topicId: string;
   tabId: string;
   sessionId: string;
@@ -61,24 +62,9 @@ export function assertDiagnosisTarget({ topicId, tabId, sessionId }: DiagnosisIn
     (current !== `chat:${topicId}` && current !== `terminal:${tabId}`)) throw new Error("终端或对话已切换，请重新选择");
 }
 
-type Submit = (input: DiagnosisInput) => Promise<void>;
-const destinations = new Map<string, Submit>();
-
-export function listenForDiagnosis(topicId: string, submit: Submit) {
-  destinations.set(topicId, submit);
-  return () => { if (destinations.get(topicId) === submit) destinations.delete(topicId); };
-}
-
-export async function stageDiagnosis(input: DiagnosisInput) {
-  // The bound chat can still be loading after opening the split.
-  for (let i = 0; i < 80; i++) {
-    assertDiagnosisTarget(input);
-    const send = destinations.get(input.topicId);
-    if (send) return send(input);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  throw new Error("绑定对话尚未就绪，请重试");
-}
+const diagnosisDrafts = createDraftChannel(assertDiagnosisTarget);
+export const listenForDiagnosis = diagnosisDrafts.listen;
+export const stageDiagnosis = diagnosisDrafts.stage;
 
 export type CommandRef = { tabId: string; sessionId: string; commandId: string };
 export type EvidenceRef = { partId: string; commandId?: string; label: string };

@@ -1,4 +1,4 @@
-import { Button } from "@cherrystudio/ui";
+import { Button, warning } from "@cherrystudio/ui";
 import {
   ChevronDown,
   MessageSquare,
@@ -121,10 +121,10 @@ export default function AppRail({
     return () => window.removeEventListener("host:connect-picker", onPicker);
   }, []);
 
-  const connectTarget = (target: { kind: "local" } | { kind: "host"; hostId: string } | { kind: "quick"; host: SshHost }) => {
+  const connectTarget = (target: { kind: "local" } | { kind: "host"; hostId: string } | { kind: "quick"; host: SshHost }, agentId?: string) => {
     setConnectPicker(null);
-    void connectHostWorkspace(target).catch((error) => {
-      console.warn(error);
+    void connectHostWorkspace(target, { agentId }).catch((error) => {
+      warning(error.message);
     });
   };
 
@@ -359,9 +359,9 @@ export default function AppRail({
           mode="connect"
           style={{ position: "fixed", top: connectPicker.top, left: connectPicker.left }}
           sshHosts={settings.sshHosts}
-          onPickLocal={() => connectTarget({ kind: "local" })}
-          onPickHost={(hostId) => connectTarget({ kind: "host", hostId })}
-          onQuickConnect={(host) => connectTarget({ kind: "quick", host })}
+          onPickLocal={id => connectTarget({ kind: "local" }, id)}
+          onPickHost={(hostId, id) => connectTarget({ kind: "host", hostId }, id)}
+          onQuickConnect={(host, id) => connectTarget({ kind: "quick", host }, id)}
           onNewConversation={() => undefined}
           onNewLocalConversation={() => undefined}
           onClose={() => setConnectPicker(null)}

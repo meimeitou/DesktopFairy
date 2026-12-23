@@ -82,7 +82,7 @@
 .fw-rule[data-error="true"] i {
   background: #ffab89;
 }
-.fw-root [role="alert"],
+.fw-panel [role="alert"],
 .fw-root .fw-toggle[data-error="true"] {
   color: #ffab89;
   opacity: 1;

@@ -1,9 +1,9 @@
 import { useTerminalMenu } from "./useTerminalMenu";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import FileList from "./TerminalFileList";
 import { createPortal } from "react-dom";
 import "../WorkspaceTabContextMenu.css";
 import { Link2, Link2Off, Trash2 } from "lucide-react";
-import { useLayoutEffect, useMemo, useState, useRef, useEffect, useCallback } from "react";
+import { useEffectEvent, useImperativeHandle, type Ref, useLayoutEffect, useMemo, useState, useRef, useEffect, useCallback } from "react";
 import {
   Shield,
   FolderOpen,
@@ -37,36 +37,6 @@ const labels = {
   failed: "失败",
   publishing: "正在保存",
 };
-// Keep the selection and its anchor in the complete directory. Only the DOM
-// window changes while scrolling, including during a Shift selection.
-function FileList({ count, render }: { count: number; render: (index: number) => React.ReactNode }) {
-  const list = useRef<HTMLDivElement>(null);
-  const large = count > 100;
-  const virtual = useVirtualizer({
-    count,
-    enabled: large,
-    getScrollElement: () => list.current,
-    estimateSize: () => 28,
-    overscan: 6,
-  });
-  return (
-    <div className="sf-list" ref={list}>
-      {!count && <p>空目录</p>}
-      {large ? (
-        <div style={{ height: virtual.getTotalSize(), position: "relative" }}>
-          {virtual.getVirtualItems().map(({ index, start, size }) => (
-            <div key={index} style={{ position: "absolute", top: start, width: "100%", height: size }}>
-              {render(index)}
-            </div>
-          ))}
-        </div>
-      ) : (
-        Array.from({ length: count }, (_, index) => render(index))
-      )}
-    </div>
-  );
-}
-
 export default function SftpPanel({
   tabId,
   sessionId,
@@ -75,7 +45,12 @@ export default function SftpPanel({
   expanded,
   expand,
   obscured,
+  open, show, slot, ref,
 }: {
+  open: boolean;
+  show: (value: boolean) => void;
+  slot: HTMLElement | null;
+  ref: Ref<{ leave: () => Promise<boolean> }>;
   expanded: boolean;
   expand: (value: boolean) => void;
   obscured: boolean;
@@ -88,7 +63,6 @@ export default function SftpPanel({
   const [challenge, setChallenge] = useState<string>();
   const [accessError, setAccessError] = useState("");
   const [switching, setSwitching] = useState(false);
-  const [open, show] = useState(false);
   const [view, setView] = useState<Folder>();
   const [pick, setPick] = useState<PickFiles>();
   const [dir, setDir] = useState("");
@@ -112,32 +86,10 @@ export default function SftpPanel({
   const anchor = useRef("");
   const [follow, setFollow] = useState(true);
   const seen = useRef(0);
-  const button = useRef<HTMLButtonElement>(null);
-  const [host, setHost] = useState<HTMLElement | null>(null);
-  const [width, setWidth] = useState(() => Number(localStorage.getItem("sf.width")) || 316);
-  useLayoutEffect(() => {
-    if (!open || !host) return;
-    const resize = () => {
-      const space = host.clientWidth;
-      const docked = space >= 610;
-      const panel = Math.min(Math.max(254, width), docked ? space - 340 : space);
-      host.style.setProperty("--sf-width", panel + "px");
-      // React owns the terminal's className and replaces it when pane focus changes.
-      host.toggleAttribute("data-sf-docked", docked);
-    };
-    resize();
-    const observer = new ResizeObserver(resize);
-    observer.observe(host, { box: "border-box" });
-    return () => {
-      observer.disconnect();
-      host.style.removeProperty("--sf-width");
-      host.removeAttribute("data-sf-docked");
-    };
-  }, [host, open, width]);
   useLayoutEffect(() => {
     const el = pathInput.current;
     if (el && document.activeElement !== el) el.scrollLeft = el.scrollWidth;
-  }, [view, open, width]);
+  }, [view, open, slot]);
   const request = useRef(0);
   const invoke = useCallback(
     (op: string, data = {}) => api.invoke("sftp:" + op, { sessionId, tabId, grant, ...data }),
@@ -155,7 +107,6 @@ export default function SftpPanel({
       setMenu(undefined);
       setSelection([]);
       anchor.current = "";
-      setHost(button.current?.closest<HTMLElement>(".terminal-instance") ?? null);
       setAccessError("");
       setView(value);
       setDir(value.folder);
@@ -191,7 +142,7 @@ export default function SftpPanel({
         setPick(picked);
       }
     },
-    [load, sessionId, tabId, grant, view?.folder],
+    [load, sessionId, tabId, grant, view?.folder, show],
   );
   useEffect(() => {
     const drop = (e: Event) => {
@@ -313,13 +264,29 @@ export default function SftpPanel({
       setSwitching(false);
     }
   }
-  async function close() {
-    if (switching || ((grant || challenge) && !(await changeAccess("stop")))) return;
-    show(false);
-    setPick(undefined);
-    setMenu(undefined);
-    request.current++;
-  }
+  useImperativeHandle(ref, () => ({
+    async leave() {
+      if (switching || ((grant || challenge) && !(await changeAccess("stop")))) return false;
+      setPick(undefined);
+      setSelection([]);
+      setMenu(undefined);
+      request.current++;
+      return true;
+    },
+  }));
+  // A drag/drop may have already picked files and loaded the destination.
+  const openList = useEffectEvent(() => {
+    if (pick || switching || grant || challenge) return;
+    seen.current = directoryRevision;
+    void load(follow ? undefined : view?.folder).catch((error) => {
+      setView({ host: "", folder: "", entries: [] });
+      setDir("");
+      setAccessError(error.message.replace(/^.*Error: /, ""));
+    });
+  });
+  useEffect(() => {
+    if (open) openList();
+  }, [open]);
   async function upload() {
     if (!pick || busy) return;
     setBusy(true);
@@ -339,7 +306,7 @@ export default function SftpPanel({
       topicId,
       tabId,
       sessionId,
-      remoteFile: true,
+      fileReference: true,
       question: "",
       label:
         (bytes === undefined ? "远程目录 " : "远程文件 ") +
@@ -488,7 +455,7 @@ export default function SftpPanel({
       topicId,
       tabId,
       sessionId,
-      remoteFile: true,
+      fileReference: true,
       question: "",
       label: "远程文件与目录 " + view?.host + " · " + JSON.stringify(paths),
     });
@@ -595,34 +562,15 @@ export default function SftpPanel({
         </button>
       )}
       <button
-        ref={button}
         aria-label="远程文件"
         title={grant ? "远程文件 · root" : "远程文件 · SFTP"}
         aria-expanded={open}
-        onClick={() => {
-          if (open) {
-            close();
-            return;
-          }
-          expand(false);
-          seen.current = directoryRevision;
-          void load()
-            .then((v) => {
-              if (v) show(true);
-            })
-            .catch((error) => {
-              setHost(button.current?.closest<HTMLElement>(".terminal-instance") ?? null);
-              setView({ host: "", folder: "", entries: [] });
-              setDir("");
-              setAccessError(error.message.replace(/^.*Error: /, ""));
-              show(true);
-            });
-        }}
+        onClick={() => show(!open)}
       >
         <FolderOpen size={15} />
         {grant && <b className="sf-root">root</b>}
       </button>
-      {open && view && host
+      {open && view && slot
         ? createPortal(
             <aside
               aria-label="SFTP 文件侧栏"
@@ -638,31 +586,12 @@ export default function SftpPanel({
                 e.stopPropagation();
                 if (e.key === "Escape" && !e.nativeEvent.isComposing) {
                   if (challenge) void changeAccess("stop");
-                  else void close();
+                  else show(false);
                 }
               }}
             >
-              <div
-                className="sf-resize"
-                role="separator"
-                aria-orientation="vertical"
-                aria-label="调整侧栏宽度"
-                onPointerDown={(e) => {
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                }}
-                onPointerMove={(e) => {
-                  if (e.currentTarget.hasPointerCapture(e.pointerId))
-                    setWidth(
-                      Math.max(
-                        254,
-                        Math.min(host.clientWidth - 340, host.getBoundingClientRect().right - e.clientX),
-                      ),
-                    );
-                }}
-                onPointerUp={() => localStorage.setItem("sf.width", String(width))}
-              />
               <div className="sf-row">
-                <strong>{pick ? "上传到" : "远程文件"}</strong>
+                <strong>{pick ? "上传到" : "SFTP"}</strong>
                 <span title={view.host}>{view.host}</span>
                 <button
                   className={grant ? "sf-root" : ""}
@@ -693,9 +622,6 @@ export default function SftpPanel({
                   disabled={!!pick || !!grant || switching || !!challenge}
                 >
                   {follow && !grant ? <Link2 size={16} /> : <Link2Off size={16} />}
-                </button>
-                <button title="关闭" onClick={close}>
-                  <X size={15} />
                 </button>
               </div>
               {challenge && (
@@ -876,9 +802,9 @@ export default function SftpPanel({
               )}
               {progress}
             </aside>,
-            host,
+            slot,
           )
-        : !obscured && progress}
+        : open && slot ? createPortal(<div className="tt-loading">正在读取远程目录…</div>, slot) : !obscured && progress}
     </>
   );
 }

@@ -48,3 +48,21 @@ it('keeps split control sequences aligned with the UTF-16 display and never echo
   expect(JSON.stringify([frame,last])).not.toMatch(/secret|nonce|host/);
   expect(history.accept(osc('D;0')).boundaries).toBeUndefined();
 });
+
+it.each(['shell', 'bash-first-command'])('publishes only the revision of a verified %s working directory', source => {
+  const history = createTerminalCommandHistory(source, { promptToken: 'local' });
+  const prompt = '\x1b]633;D;local;0\x07';
+  const cwd = '\x1b]7;file://localhost/work/中文 %20\x07';
+  history.accept(cwd);
+  expect(history.snapshot().directoryRevision).toBeUndefined();
+  history.accept(prompt + cwd.slice(0, 2));
+  history.accept(cwd.slice(2));
+  expect(history.trustedCwd).toBe('/work/中文 %20');
+  expect(history.snapshot().directoryRevision).toBe(1);
+  history.accept(prompt + cwd);
+  history.accept('\x1b]7;file://localhost/other\x07');
+  expect(history.snapshot().directoryRevision).toBe(1);
+  history.accept(prompt + '\x1b]7;file://localhost/other\x07');
+  expect(history.snapshot().directoryRevision).toBe(2);
+  expect(JSON.stringify(history.snapshot())).not.toContain('/other');
+});

@@ -1,6 +1,12 @@
 import { Button } from "@cherrystudio/ui";
-import { Check, Copy, File, Flame, GitFork, Pencil, RefreshCw, Settings, Trash2, X } from "lucide-react";
-import { memo, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { boundTerminalLabel } from "../../shared/hostWorkspace";
+import { getWorkspaceNav } from "../../shared/workspaceNav";
+import ConversationReference from "./ConversationReference";
+import type { MessageSource } from "../../shared/referenceContent";
+import { chooseReferenceTarget } from "../../shared/conversationReference";
+import { TerminalTopicContext } from "../../shared/terminalBlockNavigation";
+import { ArrowRightFromLine, Check, CornerUpLeft, Copy, File, Flame, GitFork, Pencil, RefreshCw, Settings, Trash2, X } from "lucide-react";
+import { memo, useContext, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { ChatMsg } from "../../shared/chatMessages";
 import { formatMsgTime } from "../../shared/time";
 import InlineReferences from "./InlineReferences";
@@ -14,6 +20,7 @@ import UserAvatar from "../UserAvatar";
 
 export interface MessageBubbleProps {
   msg: ChatMsg;
+  returnTo?: MessageSource;
   isStreamingTarget: boolean;
   /** Topic-level stream; reasoning lives on the first assistant, not always the last. */
   streaming?: boolean;
@@ -38,6 +45,7 @@ export interface MessageBubbleProps {
 
 function MessageBubble({
   msg,
+  returnTo,
   isStreamingTarget,
   streaming = false,
   thinkingClockLive,
@@ -56,6 +64,21 @@ function MessageBubble({
   agentSeed,
   showAvatar = true,
 }: MessageBubbleProps) {
+  const topic = useContext(TerminalTopicContext);
+  const handoff = topic?.terminalTabId ? "引用到智能体…" : "在终端继续…";
+  function shareReply(original?: MessageSource) {
+    if (!topic || !agentSeed) return;
+    const host = boundTerminalLabel(topic.terminalTabId, getWorkspaceNav().terminal.groups) ?? undefined;
+    chooseReferenceTarget({
+      destination: topic.terminalTabId ? "desktop" : "terminal",
+      source: {kind: "message", topicId: topic.id, messageId: msg.id, agentId: agentSeed,
+        surface: topic.terminalTabId ? "terminal" : "desktop"},
+      returnTo: original,
+      agentId: agentSeed, host,
+      title: [agentName, topic.name !== host && topic.name].filter(Boolean).join(" · "),
+      text: msg.content,
+    });
+  }
   const [copied, setCopied] = useState(false);
   const [editDraft, setEditDraft] = useState(msg.content);
   const editTextareaRef = useRef<HTMLTextAreaElement>(null);
@@ -137,6 +160,7 @@ function MessageBubble({
         <div className="msg-header">
           <span className="msg-header-time">{formatMsgTime(msg.timestamp)}</span>
         </div>
+        {isUser && msg.reference && <ConversationReference content={msg.reference} />}
         {msg.attachments && msg.attachments.length > 0 && (
           <div className="msg-attachments">
             {msg.attachments.map((a) => (
@@ -231,8 +255,22 @@ function MessageBubble({
             <Button variant="ghost" size="sm" className="msg-action-btn" onClick={() => onCancelEdit?.()} title="取消"><X size={13} /></Button>
           </div>
         ) : (showUserActions || showAssistantActions) ? (
-          <div className="msg-actions">
+          <div className={topic?.terminalTabId && returnTo ? "msg-actions msg-actions-visible msg-return" : "msg-actions"}>
             <Button variant="ghost" size="sm" className="msg-action-btn" onClick={handleCopy} title="复制">{copied ? <Check size={16} /> : <Copy size={16} />}</Button>
+            {topic && agentSeed && !streaming && !msg.error && msg.role === "assistant" && !msg.type && msg.content.trim() && (
+              <>
+                {topic.terminalTabId && returnTo && (
+                  <Button variant="ghost" size="sm" className="msg-action-btn msg-return-action" title="返回原对话" aria-label="返回原对话"
+                    onClick={() => shareReply(returnTo)}>
+                    <CornerUpLeft size={14} />返回原对话
+                  </Button>
+                )}
+                <Button variant="ghost" size="sm" className="msg-action-btn" title={handoff} aria-label={handoff}
+                  onClick={() => shareReply()}>
+                  <ArrowRightFromLine size={16} />
+                </Button>
+              </>
+            )}
             {onFork && (
               <Button variant="ghost" size="sm" className="msg-action-btn" onClick={() => onFork(msg.id)} title="从此处分叉新对话"><GitFork size={16} /></Button>
             )}

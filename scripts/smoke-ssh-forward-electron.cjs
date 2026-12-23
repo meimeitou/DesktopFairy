@@ -90,11 +90,12 @@ async function verify({
       const pane = document.querySelector('.terminal-instance.active');
       const rect = selector => pane.querySelector(selector).getBoundingClientRect();
       const bar = rect('.terminal-command-bar'), popup = rect('.fw-panel');
-      const trigger = rect('.fw-toggle'), viewport = rect('.terminal-viewport');
+      const side = rect('.terminal-tools'), viewport = rect('.terminal-viewport');
       return {
-        anchor: Math.abs(popup.right - Math.max(trigger.right, bar.left + 6 + popup.width)),
-        contained: popup.left >= bar.left && popup.right <= bar.right &&
-          popup.top >= viewport.top && popup.bottom <= bar.top,
+        anchor: Math.abs(popup.right - side.right),
+        contained: popup.left >= side.left && popup.top >= side.top && popup.bottom <= side.bottom &&
+          (pane.hasAttribute('data-sf-docked') ? side.left >= bar.right - 1 : side.bottom <= bar.top + 1) &&
+          side.top >= viewport.top - 12,
         aligned: rect('.tc-gutter').top === rect('.xterm-screen').top,
         overflow: pane.querySelector('.fw-panel').scrollWidth - pane.querySelector('.fw-panel').clientWidth,
       };
@@ -150,9 +151,16 @@ async function verify({
     const raw = fs.readFileSync(file, "utf8");
     assert(!raw.includes(password) && !raw.includes("listening"));
     assert.equal(opens, 0);
+    await click(terminal + " .terminal-tools [data-page=history]");
+    await until(terminal + " .ch-panel");
+    await click(terminal + " .tt-close");
+    assert.equal((await invoke("list")).rules[0].listening, true);
     const actual = await Promise.all([get(localPort, "a"), get(localPort, "b")]);
     assert.deepEqual(actual, ["forwarded /a", "forwarded /b"]);
     assert.equal(opens, 2);
+    await click(toggle);
+    await until(panel);
+    console.log("PASS forwarding remains available after switching tools and closing the sidebar");
     assert((await get(localPort, "large")) === large.toString());
     // Capture the URL without opening a browser on the developer's desktop.
     const { shell } = require("electron");

@@ -68,7 +68,7 @@ function normalizeDiagnosisTurn(turn) {
         verification.checks.length === verification.results?.length &&
         verification.checks.every(c => typeof c?.description === 'string') &&
         verification.results.every(r => typeof r?.reason === 'string')) {
-      return { id: verification.id, confirmed: verification.confirmed === true,
+      return { id: verification.id, confirmed: verification.confirmed === true, outdated: verification.outdated === true,
         revision: verification.revision, candidates: [],
         checks: verification.checks.map(({ description, kind, code, text, op }) => ({ description, kind, code, text, op })),
         results: verification.results.map(({ commandId, reason, state, timestamp }) => ({ commandId, reason, state, timestamp })) };
@@ -109,6 +109,42 @@ function normalizeToolMessage(m) {
   return tool;
 }
 
+// References are immutable local snapshots. Never load routing fields from the quoted text.
+function referenceFields(message) {
+  const { reference: ref, referenceTurn: turn } = message;
+  if (message.role !== 'user' || message.type || !ref || typeof ref.title !== 'string' ||
+      typeof ref.text !== 'string' || !ref.text.trim() || Buffer.byteLength(ref.text) > 8192) return {};
+  const id = value => typeof value === 'string' && value.length > 0 && value.length <= 256 && !/[\x00-\x1f]/.test(value);
+  const warnings = Array.isArray(ref.warnings) ? ref.warnings.filter(id).slice(0, 8) : [];
+  const reference = { title: ref.title.slice(0, 160), text: ref.text, warnings };
+  const c = ref.context;
+  if (c && typeof c === 'object') {
+    const context = {};
+    for (const key of ['host', 'cwd', 'verification']) {
+      if (typeof c[key] === 'string') context[key] = c[key].replace(/[\r\n\u2028\u2029]/g, ' ').slice(0, 513);
+    }
+    if (c.exitCode === null || Number.isInteger(c.exitCode)) context.exitCode = c.exitCode;
+    if (Number.isSafeInteger(c.executedAt) && c.executedAt > 0 && c.executedAt < 8640000000000000)
+      context.executedAt = c.executedAt;
+    reference.context = context;
+  }
+  const { kind, topicId, agentId, messageId, surface, tabId, sessionId, commandId } = ref.source || {};
+  if (kind === 'message' && [topicId, agentId, messageId].every(id) && ['desktop', 'terminal'].includes(surface)) {
+    reference.source = { kind, topicId, agentId, messageId, surface };
+    if (surface === 'desktop' && id(turn?.requestId)) {
+      const referenceTurn = { requestId: turn.requestId };
+      if (id(turn.sessionId)) referenceTurn.sessionId = turn.sessionId;
+      if (id(turn.resultMessageId)) referenceTurn.resultMessageId = turn.resultMessageId;
+      else if (turn.limited === true) referenceTurn.limited = true;
+      else if (id(turn.afterId)) referenceTurn.afterId = turn.afterId;
+      return { reference, referenceTurn };
+    }
+  } else if (kind === 'command' && [tabId, sessionId, commandId].every(id)) {
+    reference.source = { kind, tabId, sessionId, commandId, ...(id(topicId) && { topicId }) };
+  } else if (kind === 'selection') reference.source = { kind };
+  return { reference };
+}
+
 function normalizeChatMessage(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const m = raw;
@@ -121,6 +157,7 @@ function normalizeChatMessage(raw) {
   }
   if (m.type === 'tool') return normalizeToolMessage(m);
   return {
+    ...referenceFields(m),
     diagnosisTurn: m.role === 'user' ? normalizeDiagnosisTurn(m.diagnosisTurn) : undefined,
     id: m.id,
     role: m.role,
@@ -581,7 +618,8 @@ function registerChatSessionHandlers({
 
     const idx = messages.findIndex((m) => m && m.id === uptoMessageId);
     if (idx === -1) return { ok: false, error: 'Message not found' };
-    const forkMessages = messages.slice(0, idx + 1);
+    const forkMessages = messages.slice(0, idx + 1).map(message =>
+      message?.referenceTurn ? { ...message, referenceTurn: undefined } : message);
 
     const now = Date.now();
     const newTopic = {

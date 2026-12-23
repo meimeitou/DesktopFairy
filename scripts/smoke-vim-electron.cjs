@@ -36,6 +36,13 @@ module.exports = async ({ dir, chat, local, input, wait, evaluate }) => {
   await wait(async () => (await rows()).at(-1)?.includes("INSERT"), "insert mode");
   await chat.webContents.insertText("EDIT ");
   await check("insert");
+  const tools = () => evaluate("document.querySelector('[aria-label=终端侧栏]').click()");
+  await tools();
+  await check("sidebar-open");
+  assert(pty.cols < initial);
+  await tools();
+  await check("sidebar-close");
+  assert.equal(pty.cols, initial);
   const [w, h] = chat.getSize();
   chat.setSize(w - 270, h - 155);
   await check("shrink");

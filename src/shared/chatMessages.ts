@@ -7,9 +7,13 @@ import { formatToolEvidenceForApi } from "./toolEvidence";
 import type { KnowledgeCitation } from "./knowledge";
 import type { WebCitation } from "./webCitation";
 
+import { withReference } from "./referenceContent";
+
 export type ChatRole = "user" | "assistant";
 
 export interface ChatMsg {
+  reference?: import("./referenceContent").ReferenceContent;
+  referenceTurn?: import("./referenceContent").ReferenceTurn;
   diagnosisTurn?: import("./terminalDiagnosis").DiagnosisTurn;
   terminalFact?: import("./terminalDiagnosis").CommandSummary;
   diagnosisTarget?: { requestId: string; sessionId: string };
@@ -428,7 +432,7 @@ export function buildAgentHistoryMessages(messages: ChatMsg[]): ApiMessage[] {
       i++;
       continue;
     }
-    result.push({ role: m.role, content: m.role === "user" ? (m.agentInputContent ?? m.content) : m.content });
+    result.push({ role: m.role, content: m.role === "user" ? (m.agentInputContent ?? withReference(m.content, m.reference)) : m.content });
     i++;
   }
   return result;

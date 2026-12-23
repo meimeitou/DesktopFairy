@@ -1,8 +1,12 @@
-import { Button } from "@cherrystudio/ui";
-import { Globe, Play, Search, SquareTerminal } from "lucide-react";
+import { Button, Select, SelectContent, SelectItem, SelectTrigger } from "@cherrystudio/ui";
+import { ChevronsUpDown, Globe, Play, Search, SquareTerminal } from "lucide-react";
+import AgentAvatar from "../AgentAvatar";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { AgentConfig } from "../../shared/agent";
 import type { SshHost } from "../../shared/terminalSettings";
+import { getDefaultAssistant, getChatAgents } from "../../shared/settings";
+import { useSettings } from "../../shared/settingsStore";
 import { parseQuickConnect } from "../../shared/sshQuickConnect";
 
 const UNGROUPED = "未分组";
@@ -15,9 +19,10 @@ interface Props {
   mode: "terminal" | "conversation" | "connect";
   style?: React.CSSProperties;
   sshHosts: SshHost[];
-  onPickLocal: () => void;
-  onPickHost: (hostId: string) => void;
-  onQuickConnect: (host: SshHost) => void;
+  defaultAgentId?: string;
+  onPickLocal: (agentId?: string) => void;
+  onPickHost: (hostId: string, agentId?: string) => void;
+  onQuickConnect: (host: SshHost, agentId?: string) => void;
   onNewConversation: (hostId: string) => void;
   /** 对话模式下的「本机」项：新建无主机的普通对话 */
   onNewLocalConversation: () => void;
@@ -29,8 +34,18 @@ type Item =
   | { kind: "host"; host: SshHost; group: string }
   | { kind: "quick"; query: string };
 
+function AgentLabel({ agent }: { agent: AgentConfig }) {
+  return (
+    <span className="ssh-picker-agent-label">
+      <AgentAvatar avatar={agent.avatar} seed={agent.id} tile />
+      <span>{agent.name}</span>
+    </span>
+  );
+}
+
 export default function TerminalHostPicker({
   mode,
+  defaultAgentId,
   style,
   sshHosts,
   onPickLocal,
@@ -40,6 +55,12 @@ export default function TerminalHostPicker({
   onNewLocalConversation,
   onClose,
 }: Props) {
+  const settings = useSettings();
+  const agents = getChatAgents(settings);
+  const [agentId, setAgentId] = useState(() =>
+    mode === "connect" ? defaultAgentId ?? getDefaultAssistant(settings)?.id : undefined,
+  );
+  const selectedAgent = agents.find((agent) => agent.id === agentId);
   const [query, setQuery] = useState("");
   const [selectedIdx, setSelectedIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -102,13 +123,13 @@ export default function TerminalHostPicker({
       switch (item.kind) {
         case "local":
           if (mode === "conversation") onNewLocalConversation();
-          else onPickLocal();
+          else onPickLocal(agentId);
           onClose();
           return;
         case "host":
           // 对话模式：选主机即新建对话，历史对话在左侧栏里点。
           if (mode === "conversation") onNewConversation(item.host.id);
-          else onPickHost(item.host.id);
+          else onPickHost(item.host.id, agentId);
           onClose();
           return;
         case "quick": {
@@ -121,7 +142,7 @@ export default function TerminalHostPicker({
             port: parsed.port,
             user: parsed.user,
             authMethod: "auto",
-          });
+          }, agentId);
           onClose();
           return;
         }
@@ -129,6 +150,7 @@ export default function TerminalHostPicker({
     },
     [
       items,
+      agentId,
       mode,
       onClose,
       onNewConversation,
@@ -141,6 +163,10 @@ export default function TerminalHostPicker({
   );
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    // Portalled select events also bubble through the host picker.
+    if (e.defaultPrevented) return;
+    if (e.target instanceof Element && e.target.closest(".ssh-picker-agent-menu")) return;
+    if (e.target !== inputRef.current && e.key !== "Escape") return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
       setSelectedIdx((i) => Math.min(i + 1, items.length - 1));
@@ -239,6 +265,37 @@ export default function TerminalHostPicker({
         tabIndex={-1}
         onKeyDown={handleKeyDown}
       >
+        {mode === "connect" && agents.length > 1 && (
+          <div className="ssh-picker-agent">
+            <span>智能体</span>
+            <Select value={agentId} onValueChange={setAgentId}>
+              <SelectTrigger
+                className="ssh-picker-agent-trigger"
+                aria-label={`本次连接的智能体，${selectedAgent?.name ?? "请选择"}`}
+                title={selectedAgent?.name}
+              >
+                {selectedAgent ? <AgentLabel agent={selectedAgent} /> : "请选择智能体"}
+                <ChevronsUpDown size={15} aria-hidden />
+              </SelectTrigger>
+              <SelectContent
+                className="ssh-picker-agent-menu"
+                align="end"
+                sideOffset={5}
+                collisionPadding={8}
+                onCloseAutoFocus={(event) => {
+                  event.preventDefault();
+                  inputRef.current?.focus({ preventScroll: true });
+                }}
+              >
+                {agents.map((agent) => (
+                  <SelectItem key={agent.id} value={agent.id} textValue={agent.name} title={agent.name}>
+                    <AgentLabel agent={agent} />
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
         <div className="ssh-picker-search-wrap">
           <Search size={13} className={"ssh-picker-search-icon"} />
           <input
@@ -248,7 +305,7 @@ export default function TerminalHostPicker({
             placeholder={
               mode === "conversation"
                 ? "搜索主机，选中即新建对话"
-                : "搜索主机或输入 user@host:port 快速连接"
+                : "搜索主机或输入 user@host:port"
             }
             value={query}
             onChange={(e) => setQuery(e.target.value)}

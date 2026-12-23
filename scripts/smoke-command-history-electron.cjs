@@ -53,7 +53,7 @@ module.exports = async ({
       );
   };
   const bar = ".terminal-instance.active .terminal-command-bar";
-  const panel = bar + " .ch-panel";
+  const panel = ".terminal-instance.active .terminal-tools .ch-panel";
   const toggle = bar + " .tc-history-toggle";
   const count = (n) =>
     wait(() => evaluate("document.querySelectorAll('" + panel + " .ch-entry').length===" + n), "rows " + n);
@@ -136,6 +136,14 @@ module.exports = async ({
   assert.equal(await evaluate("window.copied"), "echo alpha_test hello");
   console.log("PASS arrow keys and Command+C");
   await shot("list");
+  await evaluate(`document.querySelector("${panel} .ch-entry:nth-child(2)").dispatchEvent(new MouseEvent('contextmenu',{clientX:1100,clientY:240,bubbles:true,cancelable:true}))`);
+  await until('[aria-label="命令快捷操作"]');
+  await shot("context");
+  assert(await has("解释命令"));
+  assert(await has("加入排障"));
+  await press("复制命令", '[aria-label="命令快捷操作"]');
+  await wait(() => evaluate("window.copied==='false'"),"context copy");
+  console.log("PASS command sidebar context menu, copy, explain and diagnosis available");
   await field("搜索命令", "hello ALPHA");
   await count(1);
   assert(await has("2 次"));
@@ -203,6 +211,9 @@ module.exports = async ({
   await input(other, "\x03");
   await ready(other);
   await click(toggle);
+  await until(panel);
+  assert.equal(await evaluate("document.querySelector('.terminal-instance.active .ch-search input').value"), "alpha");
+  await field("搜索命令", "");
   await field("命令范围", "all");
   await count(3);
   await click(panel + " [title=删除历史]");

@@ -15,6 +15,7 @@ import { publishWorkspaceStatus } from "../shared/workspaceStatus";
 import { openWorkspaceSettings, publishTerminalRail } from "../shared/workspaceNav";
 import { activateWorkspaceTab } from "../shared/workspaceTabs";
 import { connectHostWorkspace, openBoundHostSession } from "../shared/hostWorkspace";
+import { chooseReferenceTarget } from "../shared/conversationReference";
 import { setTerminalSession } from "../shared/terminalSessionRegistry";
 import AgentSettingsModal from "../components/agents/AgentSettingsModal";
 import WorkspaceSplitResize from "../components/WorkspaceSplitResize";
@@ -354,7 +355,7 @@ function TerminalInstance({
       // Only local terminals accept literal paths. SSH drops open a transfer draft.
       const handleDrop = (e: DragEvent) => {
         clearDrag();
-        if (e.target instanceof Element && e.target.closest(".sf-panel, .remote-editor")) return;
+        if (e.target instanceof Element && e.target.closest(".terminal-tools, .remote-editor")) return;
         e.preventDefault();
         const files = e.dataTransfer?.files;
         if (!files?.length) return;
@@ -381,12 +382,12 @@ function TerminalInstance({
       const clearDrag = () => el?.classList.remove("sf-drag");
       const handleDragOver = (e: DragEvent) => {
         e.preventDefault();
-        if (e.target instanceof Element && e.target.closest(".sf-panel, .remote-editor")) return clearDrag();
+        if (e.target instanceof Element && e.target.closest(".terminal-tools, .remote-editor")) return clearDrag();
         if (isSsh && e.dataTransfer?.types.includes("Files")) el?.classList.add("sf-drag");
       };
       // 右键上下文菜单 — 拦截浏览器默认行为，把坐标交给父组件渲染菜单。
       const handleContextMenu = (e: MouseEvent) => {
-        if (e.target instanceof Element && e.target.closest(".terminal-command-bar, .tc-gutter, .sf-panel, .remote-editor, .terminal-search-bar, .terminal-selection-tooltip")) return;
+        if (e.target instanceof Element && e.target.closest(".terminal-command-bar, .tc-gutter, .terminal-tools, .remote-editor, .terminal-search-bar, .terminal-selection-tooltip")) return;
         e.preventDefault();
         if (!sessionIdRef.current || readingRef.current) return;
         onContextMenu?.(tabId, e.clientX, e.clientY);
@@ -778,6 +779,7 @@ export default function TerminalPage({
     x: number;
     y: number;
     tabId: string;
+    sessionId?: string;
   } | null>(null);
   const [contextMenu, setContextMenu] = useState<{
     sessionId?: string;
@@ -1200,7 +1202,7 @@ export default function TerminalPage({
         return;
       }
       setContextMenu(null);
-      setSelectionTip({ text, x, y, tabId });
+      setSelectionTip({ text, x, y, tabId, sessionId:sessionMapRef.current.get(tabId)?.sessionId });
     },
     [],
   );
@@ -1743,6 +1745,11 @@ export default function TerminalPage({
                     onDiagnose={() => {
                       window.dispatchEvent(new CustomEvent("terminal:diagnose", { detail: { tabId: selectionTip.tabId, selection: selectionTip.text } }));
                       setSelectionTip(null);
+                    }}
+                    onReference={() => {
+                      const {tabId,sessionId,text} = selectionTip;
+                      setSelectionTip(null);
+                      chooseReferenceTarget({destination:"desktop",title:"终端选区",tabId,sessionId,text});
                     }}
                     onAddToChat={() => {
                       const text = selectionTip.text;

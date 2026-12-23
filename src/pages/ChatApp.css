@@ -110,7 +110,8 @@ html.chat-window-shell body {
 }
 
 .chat-browser-toggle[aria-pressed="true"] {
-  color: var(--bone-100);
+  color: var(--persimmon-bright);
+  background: var(--persimmon-soft);
 }
 
 .chat-app-workspace {

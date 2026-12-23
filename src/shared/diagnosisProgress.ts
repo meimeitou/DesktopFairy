@@ -2,6 +2,7 @@ import type { ChatMsg } from "./chatMessages";
 import type { CaseData, DiagnosisTurn, Verification, CommandState } from "./terminalDiagnosis";
 
 export function verificationLabel(data: Verification) {
+  if (data.outdated) return "验证已过期";
   if (data.results.some(row => row.state === "failed")) return "验证未通过";
   if (!data.results.length || data.results.some(row => row.state !== "passed")) return "验证未完成";
   return data.confirmed ? "用户确认已恢复" : "所选检查已通过";

@@ -1,5 +1,6 @@
 import type { ChatTopic } from "./chatSession";
 import { getDefaultAssistant } from "./settings";
+import { findAgentById } from "./agent";
 import { getSettingsSnapshot } from "./settingsStore";
 import type { SshHost } from "./terminalSettings";
 import { getTerminalSessionId, waitForTerminalSession } from "./terminalSessionRegistry";
@@ -75,23 +76,30 @@ async function waitForTerminalTab(tabId: string) {
   });
 }
 
-async function waitForChatTopic(topicId: string) {
+export async function waitForChatTopic(topicId: string) {
   await waitFor(() => getWorkspaceNav().chat.topics.some((topic) => topic.id === topicId));
 }
 
-export async function connectHostWorkspace(target: HostConnectTarget) {
-  const opened = await requestOpenTerminalSession(target);
-  return createBoundTopic(opened);
+function connectionAgent(agentId?: string) {
+  const settings = getSettingsSnapshot();
+  const agent = agentId === undefined ? getDefaultAssistant(settings) : findAgentById(settings.agents, agentId);
+  if (!agent) throw new Error("智能体已删除，请重新选择");
+  return agent;
 }
 
-async function createBoundTopic(opened: OpenedTerminalSession, forDiagnosis = false) {
-  const settings = getSettingsSnapshot();
-  const agent = getDefaultAssistant(settings);
+export async function connectHostWorkspace(target: HostConnectTarget, options: { agentId?: string } = {}) {
+  const agentId = connectionAgent(options.agentId).id;
+  const opened = await requestOpenTerminalSession(target);
+  return createBoundTopic(opened, { agentId });
+}
+
+async function createBoundTopic(opened: OpenedTerminalSession, options: { agentId?: string; forDiagnosis?: boolean }) {
+  const agent = connectionAgent(options.agentId);
   const result = (await window.electronAPI.invoke("chat:topics:create", {
     name: opened.title,
-    agentId: agent?.id,
-    chatMode: agent?.chatMode ?? "normal",
-    knowledgeBaseIds: agent?.knowledgeBaseIds || [],
+    agentId: agent.id,
+    chatMode: agent.chatMode,
+    knowledgeBaseIds: agent.knowledgeBaseIds,
     origin: "terminal",
     terminalTabId: opened.tabId,
   })) as { ok?: boolean; topic?: ChatTopic; error?: string };
@@ -101,7 +109,7 @@ async function createBoundTopic(opened: OpenedTerminalSession, forDiagnosis = fa
   window.dispatchEvent(new CustomEvent("chat:topics-changed"));
   await waitForTerminalTab(opened.tabId);
   await waitForChatTopic(result.topic.id);
-  if (forDiagnosis && getWorkspaceTabs().activeTabId !== `terminal:${opened.tabId}`) throw new Error("终端已切换");
+  if (options.forDiagnosis && getWorkspaceTabs().activeTabId !== `terminal:${opened.tabId}`) throw new Error("终端已切换");
   openWorkspaceTab("terminal", opened.tabId, false);
   openWorkspaceTab("chat", result.topic.id, false);
   bindWorkspaceSplit(`chat:${result.topic.id}`, `terminal:${opened.tabId}`, "left");
@@ -117,7 +125,7 @@ export async function ensureBoundTopic(tabId: string) {
   if (current && current !== `terminal:${tabId}` && current !== `chat:${topic?.id}`) throw new Error("终端已切换");
   if (!topic) {
     if (matches.length) throw new Error("请先打开要使用的绑定对话");
-    return createBoundTopic({ tabId, title: "终端排障" }, true);
+    return createBoundTopic({ tabId, title: "终端排障" }, { forDiagnosis: true });
   }
   openWorkspaceTab("terminal", tabId, false);
   openWorkspaceTab("chat", topic.id, false);
@@ -125,10 +133,11 @@ export async function ensureBoundTopic(tabId: string) {
   return { tabId, topicId: topic.id };
 }
 
-export async function openBoundHostSession(tabId: string, focus: "left" | "right" = "right") {
+export async function openBoundHostSession(tabId: string, focus: "left" | "right" = "right", expectedTopicId?: string) {
   if (typeof tabId !== "string" || !tabId) return;
   const store = (await window.electronAPI.invoke("chat:topics:list")) as { topics?: ChatTopic[] };
-  const topic = (store.topics || []).find((item) => item.terminalTabId === tabId);
+  const topic = (store.topics || []).find((item) => item.terminalTabId === tabId && (!expectedTopicId || item.id === expectedTopicId));
+  if (expectedTopicId && !topic) throw new Error("绑定对话已变化，请重新选择");
   openWorkspaceTab("terminal", tabId, false);
   window.dispatchEvent(new CustomEvent("terminal:select", { detail: tabId }));
   if (!topic) {

@@ -313,9 +313,9 @@ interface LlmProvider {
 
 网页工具在独立 worker 内加载固定版本的 Pi Web Core，应用负责搜索供应商配置、结果卡、引用和长文补读。设置支持 DuckDuckGo、Brave、Tavily 和 SearXNG。Pi 的 `todo` 扩展沿用已保存的 `TodoWrite` 开关。
 
-**工具开关**：每个 agent 单套工具偏好（`toolOverrides` / 旧 `disabledToolIds`）。场景强制规则在 `getEnabledAgentBuiltinTools(agent, context)` 上层叠加——无绑定交互终端时禁 `Terminal`；绑定终端后开放 `Terminal`，继承默认助手的本地文件工具，禁 `bash`，命令走 `Terminal`。普通对话默认开放 `bash`。`ssh_*` 在各场景默认开放。设置面板以「场景强制」徽章展示。
+**工具开关**：每个 agent 单套工具偏好（`toolOverrides` / 旧 `disabledToolIds`）。场景强制规则在 `getEnabledAgentBuiltinTools(agent, context)` 上层叠加——无绑定交互终端时禁 `Terminal`；绑定终端后开放 `Terminal`，继承所选智能体的本地文件工具，禁 `bash`，命令走 `Terminal`。普通对话默认开放 `bash`。`ssh_*` 在各场景默认开放。设置面板以「场景强制」徽章展示。
 
-**主机连接**（使用当前默认助手）：连接本机或远程主机时，工作区同时打开左侧对话和右侧终端。对话写入 `ChatTopic.terminalTabId`，发送时带上该终端的 `terminalSessionId`，环境按绑定终端解析，`Terminal` 操作当前会话。已绑定终端的对话会显示当前主机信息：本机显示「本机」，远程主机显示名称和 `user@host`。主机助手就是当前默认助手加上当前终端操作能力。`electron/hostConversationService.cjs` 仍提供主机运行时：跨主机授权、`ssh_hosts` 变更、SFTP 与一次性远程命令。旧的独立主机对话和终端抽屉不再作为入口。
+**主机连接**（默认使用当前助手，可在连接时另选）：连接本机或远程主机时，工作区同时打开左侧对话和右侧终端。对话写入 `ChatTopic.terminalTabId`，发送时带上该终端的 `terminalSessionId`，环境按绑定终端解析，`Terminal` 操作当前会话。已绑定终端的对话会显示当前主机信息：本机显示「本机」，远程主机显示名称和 `user@host`。所选智能体仅绑定本次对话，不更改全局默认助手。`electron/hostConversationService.cjs` 仍提供主机运行时：跨主机授权、`ssh_hosts` 变更、SFTP 与一次性远程命令。旧的独立主机对话和终端抽屉不再作为入口。
 
 **技能系统**（`electron/agentSkillService.cjs`）：
 
@@ -578,11 +578,11 @@ public/
 
 ---
 
-### 默认助手与运行环境
+### 智能体选择与运行环境
 
-连接主机后，左侧对话绑定右侧终端，并共用当前默认助手（`activeChatAgentId`，缺省为小雅）。主机助手在默认助手功能上增加当前终端操作能力。主进程的 `agentEnvironment.cjs` 从 topic 的 `terminalTabId` 或属于请求窗口的有效 session 解析环境；本机 PTY 和 SSH 会话都使用绑定终端场景 `terminal`。`ai:stream_open` 使用该逻辑，不再根据助手角色判断远程环境。场景差异由系统提示词注入操作规则和环境信息，人格仍用该助手自己的 SOUL。绑定终端的对话里，用户说的「本机」默认指当前绑定主机；没有绑定主机的对话里，「本机」默认指安装 DesktopFairy 的这台电脑。
+连接弹窗仅在有多个智能体时显示选择器，默认选中当前助手（`activeChatAgentId`，缺省为小雅）。`connectHostWorkspace` 对本机、已保存的 SSH 主机和快速连接使用相同流程。新对话保存所选智能体的 ID、执行模式和知识库，左侧对话绑定右侧终端。恢复已有对话沿用原智能体。主进程的 `agentEnvironment.cjs` 从 topic 的 `terminalTabId` 或属于请求窗口的有效 session 解析环境；本机 PTY 和 SSH 会话都使用绑定终端场景 `terminal`。`ai:stream_open` 使用该逻辑，不再根据助手角色判断远程环境。场景差异由系统提示词注入操作规则和环境信息，人格仍用该助手自己的 SOUL。绑定终端的对话里，用户说的「本机」默认指当前绑定主机；没有绑定主机的对话里，「本机」默认指安装 DesktopFairy 的这台电脑。
 
-`agentEnvironmentPolicy.json` 是 renderer 与 main 共用的工具能力表：普通对话和终端页本机对话开放本地文件工具和 `bash`，禁用 `Terminal`；绑定终端继承默认助手工具，通过 `Terminal` 操作交互会话，并禁用 `bash`；旧主机对话兼容路径禁用本机文件工具、`bash` 和 `Terminal`，开放 `ssh_*` 与 `McpManager`。`ssh_*` 在各场景默认开放。`toolOverrides` 的缺省/true/false 表示环境默认/启用/禁用，不能突破环境或只读模式的限制。MCP、技能和知识库配置在各入口共用。
+`agentEnvironmentPolicy.json` 是 renderer 与 main 共用的工具能力表：普通对话和终端页本机对话开放本地文件工具和 `bash`，禁用 `Terminal`；绑定终端继承所选智能体工具，通过 `Terminal` 操作交互会话，并禁用 `bash`；旧主机对话兼容路径禁用本机文件工具、`bash` 和 `Terminal`，开放 `ssh_*` 与 `McpManager`。`ssh_*` 在各场景默认开放。`toolOverrides` 的缺省/true/false 表示环境默认/启用/禁用，不能突破环境或只读模式的限制。MCP、技能和知识库配置在各入口共用。
 
 执行模式包括审批模式、智能模式、只读模式和自动模式。只读模式按工具及操作白名单执行，跳过 MCP 和 Pi 扩展加载。审批卡上的「本次任务内允许」只把当前运行中的 requestId 切到自动模式，可随流重连恢复，任务结束后回到会话原模式。Pi 扩展、sudo 和首次跨主机等强制审批仍须逐项处理。
 
@@ -592,11 +592,27 @@ public/
 
 `terminal_context` 只在已绑定且开启上下文的终端请求中开放，只读模式也可使用。它通过拥有终端的窗口读取当前视口或近期输出，支持同一任务内读取增量。需要执行命令时使用 `Terminal` 和现有审批。zsh/bash 集成会记录最近命令、最近失败、工作目录、退出码和有限的输出。Bash 的复合命令记录首个执行片段和整条输入的退出码。SSH 会话有命令标记时提供命令记录，否则可读取屏幕和近期输出，退出码为未知。
 
+**桌面与终端双向引用**　桌面回复的「在终端继续…」可选择已有终端，或新建连接并预选来源智能体。终端回复、选区和命令块通过「引用到智能体…」选择桌面对话或新建对话。只带入选中的文本和来源，不复制整段会话、附件、审批和工具权限。主进程 `chat:reference:prepare` 核对终端归属，读取命令块并对文本做常见凭据脱敏，正文上限 8 KiB。
+
+`conversationReference.ts` 按 topic 在内存中保留一条引用。引用仅进入草稿，保留用户问题，替换前确认。投递和发送时核对目标对话、智能体和终端会话，断线重连后需重新引用。确认发送才进入目标会话的普通消息流程，沿用目标的模式、知识库和工具审批。与排障草稿共享 `draftChannel.ts` 的挂载等待逻辑，两类草稿互斥。
+
+**任务连续性**　发送后，用户问题与 `reference` 快照分别保存在消息中。命令块可携带主机标签、工作目录、执行时间和可信退出码。排障「引用结果」携带检查项、实际结果与验证状态。过期、未通过、检查通过和用户确认恢复分别标注。`referenceContent.ts` 在提交和重建历史时统一组装引用文本，定位 ID、路由和请求标识只留在本地。旧的纯文本消息保持原样。
+
+「查看来源」通过 `terminalBlockNavigation.ts` 定位原消息或同一终端会话中的命令块。历史对话可在断开 SSH 时查看，定位不会重连主机。选区只有快照。来源删除、命令滚出历史或终端重连时，仍可阅读已发送的快照。
+
+从桌面转入终端的请求在用户消息上记录 `referenceTurn`。仅同一请求成功结束的最后一条有效回复提供「返回原对话」。达到轮次上限后，继续时只关联续写的新结果。失败、停止、插入其他问题和分叉对话不会继承回传目标。重试和续写需核对原终端会话。回传只填入原对话草稿，保留已输入的问题，发送前仍由用户确认。
+
+启动 Vite 开发服务后，运行 `DF_AGENT_HANDOFF=1 node_modules/.bin/electron scripts/smoke-terminal-diagnosis-electron.cjs` 可用临时配置、回环 SSH 和模拟模型响应验证双向引用。要验证冷启动，先设置 `DF_BLOCK_SHOTS` 指向独立的空临时目录，首次运行保存模拟会话及截图，再加 `DF_RESTORE_REFERENCES=1` 运行同一脚本，核对历史定位和删除来源后的行为。
+
 **智能终端与排障**　终端创建时主进程按窗口和 tabId 跟踪当前 sessionId。`terminalSessionState.cjs` 将解码后的数据交给 `terminalCommandHistory.cjs`，驱动命令状态、工具捕获和每个会话最近 20 条记录。状态推送不带命令文本或输出。SSH 使用 `sshShellStartup.cjs` 在单独的非交互通道检查默认 Shell 和版本，最多等待 10 秒。确认支持后为带 PTY 的登录 Shell 启用会话钩子，不向终端输入探测指令。Bash 在首次提示时加载。Zsh 使用临时私有目录中的符号链接从管道读取初始化脚本，随即删除链接和目录，恢复原来的 ZDOTDIR 并读取用户自己的启动文件。脚本不写用户配置。拒绝 exec 或识别失败时回到普通 SSH。请求集成的 PTY 建立时开始计时，首个可信提示符与 Pi 的首次执行共享 4 秒期限。探测超时或首个标记缺失时，仅在未操作的会话显示「重新连接」。确认后主进程复核归属和输入状态，`manual-reconnect` 事件触发原标签归档并重新拨号。期间出现人工输入、交互程序、密码请求、取消或断线时直接放弃本次命令。没有命令标记时仍可选择文本或排查当前屏幕。
 
 **终端事件和交互**　`preload.cjs` 为每个终端事件通道共用一个 IPC 监听器，最后一个订阅者退出时释放。首屏输出可能早于创建结果返回，因此输出和退出按标签分发，命令状态、端口转发和文件事件按会话分发。接收端继续校验会话及重连批次。后台标签保留输出和命令边界，重新可见时再绘制命令标记。
 
-`TerminalCommandBar` 统一切换命令历史、生成命令、端口转发与传输列表，关闭浮层不会终止转发或传输。终端、命令块与远程文件右键菜单通过 `useTerminalMenu` 处理定位、方向键、Esc 和点击外部关闭。历史列表保留常用操作，更多菜单只补充该行未提供的操作。SFTP 目录超过 100 项后只渲染可见区及相邻行，跨屏多选仍按完整列表计算，单批操作上限保持不变。
+**终端右侧栏**　`ChatApp` 根据当前分屏的终端标签选择工具入口，单个终端与聊天并排时，在聊天框中也可以操作同一终端的侧栏。保留标签右键拆分以及绑定对话的自动布局。`TerminalCommandBar` 按会话管理当前页、搜索词和目录，向顶部注册开关，底栏快捷操作直达同一个 `TerminalToolsSidebar`。宽度沿用 `sf.width`，默认 320px，宽窗停靠，窄窗浮在终端上方并留出底栏。收起侧栏不会停止转发或普通传输，退出 SFTP 文件页须先释放临时管理员授权。
+
+本机文件列表使用 `terminal:local-files:list`，只读当前目录一级内容。首次打开优先使用本机 Shell 标记后紧接的 OSC 7 原始路径，缺失时回到用户主目录。手动浏览暂停跟随。双击文件调用 `file:open_path`，在 Finder 中显示使用 `terminal:local-files:reveal`。本机与 SFTP 共用虚拟列表和文件路径引用草稿，列表请求按窗口、标签和会话隔离。
+
+`TerminalCommandBar` 保留生成命令、资源概览和传输列表等快捷浮层。终端、命令块与远程文件右键菜单通过 `useTerminalMenu` 处理定位、方向键、Esc 和点击外部关闭。历史列表保留常用操作，更多菜单只补充该行未提供的操作。SFTP 目录超过 100 项后只渲染可见区及相邻行，跨屏多选仍按完整列表计算，单批操作上限保持不变。
 
 启动 Vite 后，运行 `DF_SMOKE_SFTP=1 DF_SFTP_OPENSSH=1 DF_STAGE5=1 node_modules/.bin/electron scripts/smoke-terminal-diagnosis-electron.cjs`，用临时 SSH 主机验证 1,200 项目录、浮层互斥、通知、菜单、排障预览与后台输出。使用 `DF_SMOKE_VIM=1` 单独验证本机 Vim、窗口缩放和拖动分屏。
 
@@ -622,11 +638,11 @@ Bash 的 DEBUG 钩子可能只返回首段。仅在单行输入摘要与该段�
 
 “让 Pi 分析”由主进程核对采样时间，用当前会话最近 30 秒内的最新快照创建排障草稿。后续刷新不会改变草稿，用户可修改问题并手动发送。首轮只分析快照，沿用已有排障流程的工具限制。运行 `DF_SMOKE_RESOURCES=1 node_modules/.bin/electron scripts/smoke-terminal-diagnosis-electron.cjs` 可在本地 Vite 服务下用临时 SSH 端点和模拟模型验证。
 
-**SSH 本地端口转发**　SSH 终端底栏的双向箭头打开 `SshForwardPanel`。指定本地端口、远程地址和远程端口，目标地址由 SSH 主机访问。只监听本机 `127.0.0.1`，应用不修改远端配置。`sshForwardService.cjs` 校验窗口、标签和会话，复用同一条 SSH 连接，每个 TCP 客户端对应一个 `forwardOut` 通道。面板中的“监听中”仅表示本地端口已打开，目标不可达会在发起访问后显示。浏览器按钮使用本地 HTTP 地址。
+**SSH 本地端口转发**　SSH 终端底栏的双向箭头或右侧栏的「转发」打开 `SshForwardPanel`。指定本地端口、远程地址和远程端口，目标地址由 SSH 主机访问。只监听本机 `127.0.0.1`，应用不修改远端配置。`sshForwardService.cjs` 校验窗口、标签和会话，复用同一条 SSH 连接，每个 TCP 客户端对应一个 `forwardOut` 通道。面板中的“监听中”仅表示本地端口已打开，目标不可达会在发起访问后显示。浏览器按钮使用本地 HTTP 地址。
 
 默认规则在当前会话内有效，意外断线后同一标签重新连接相同主机可保留临时规则。勾选“保存到当前主机”后，规则写入 `userData/ssh-forwards.json`，按已保存主机 ID、账号、目标、跳板及主机密钥指纹隔离。关闭标签、断线或退出会释放监听及客户端连接，重连和重启都需手动启动。启动 Vite 后执行 `DF_SMOKE_FORWARD=1 node_modules/.bin/electron scripts/smoke-terminal-diagnosis-electron.cjs` 验证本地转发、HTTP、错误恢复和资源回收。
 
-**SSH 文件传输**　终端底栏的 `SftpPanel` 通过 `sftp:*` 调用主进程 `sftpTransferService.cjs`。主进程核对窗口、标签与会话，复用已认证连接开独立通道。拖拽文件由 preload 解析，系统选择框由主进程打开，上传确认只接受本会话的临时选择凭证。默认目录取带本会话标记的提示符紧接的 OSC 7，无法确认时使用 SFTP 默认目录。工作目录变化时只广播目录版本号，侧栏按需重新读取。浏览同一目录时不会被重复提示符重置，编辑、选择或确认上传时暂缓跟随。每批最多 100 个顶层项目，按会话串行、分块读写。文件夹先扫描再写入同级临时目录，整棵目录完成后重命名。每棵树最多 10 万项、128 层，含符号链接或特殊文件时整棵树停止传输，不跟随链接，不合并或覆盖已有文件夹。远程覆盖要求服务器支持 OpenSSH 原子重命名。断线后仅原标签、相同连接目标和主机密钥链可手动从头重试。引用远程文件复用绑定草稿的会话校验，用户确认发送前不触发 Pi。
+**SSH 文件传输**　右侧栏的 `SftpPanel` 通过 `sftp:*` 调用主进程 `sftpTransferService.cjs`。主进程核对窗口、标签与会话，复用已认证连接开独立通道。拖拽文件由 preload 解析，系统选择框由主进程打开，上传确认只接受本会话的临时选择凭证。默认目录取带本会话标记的提示符紧接的 OSC 7，无法确认时使用 SFTP 默认目录。工作目录变化时只广播目录版本号，侧栏按需重新读取。浏览同一目录时不会被重复提示符重置，编辑、选择或确认上传时暂缓跟随。每批最多 100 个顶层项目，按会话串行、分块读写。文件夹先扫描再写入同级临时目录，整棵目录完成后重命名。每棵树最多 10 万项、128 层，含符号链接或特殊文件时整棵树停止传输，不跟随链接，不合并或覆盖已有文件夹。远程覆盖要求服务器支持 OpenSSH 原子重命名。断线后仅原标签、相同连接目标和主机密钥链可手动从头重试。引用远程文件复用绑定草稿的会话校验，用户确认发送前不触发 Pi。
 
 **远程文件编辑**　每个 SSH 标签拥有一个 `RemoteFileEditor`，断线和切换视图保留内存草稿。双击普通文件或右键「打开编辑」可编辑 1 MiB 以内的 UTF-8 文本。⌘F 查找替换，⌘I 生成选区或全文的修改预览，⌘Z 撤销，⌘S 写回。Pi 使用无工具的隔离会话，最多接收 32 KiB 文本。应用修改只更新草稿，引用到聊天只填入待发送内容。
 
@@ -671,7 +687,7 @@ interface AppSettings {
 
   // 多智能体
   agents: AgentConfig[];         // 内置小雅 personal-assistant + 自定义
-  activeChatAgentId: string;     // 当前默认助手；聊天和绑定终端的主机对话共用
+  activeChatAgentId: string;     // 新对话和新连接的默认智能体
 
   // 划词
   selectionEnabled: boolean;

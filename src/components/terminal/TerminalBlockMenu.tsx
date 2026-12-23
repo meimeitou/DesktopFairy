@@ -1,3 +1,4 @@
+import { chooseReferenceTarget } from "../../shared/conversationReference";
 import { useTerminalMenu } from "./useTerminalMenu";
 import { useState } from "react";
 import { createPortal } from "react-dom";
@@ -58,6 +59,10 @@ export default function TerminalBlockMenu({ blocks, chosen, toggle, prepare, foc
           <button onClick={() => read("output")}>复制输出</button>
           <button disabled={missing} onClick={() => read("both")}>复制命令及输出</button>
           <hr/>
+          <button disabled={row.status === "running"} onClick={() => {
+            close();
+            chooseReferenceTarget({destination:"desktop", tabId, sessionId, commandId, title:"命令与输出"});
+          }}>引用到智能体…</button>
           <button disabled={missing} onClick={() => { close(); prepare(commandId, true); }}>解释命令</button>
           <button onClick={() => { close(); prepare(commandId, false); }}>分析输出</button>
           <button onClick={() => { close(); toggle(commandId); }}>{chosen ? "移出排障" : "加入排障"}</button>
