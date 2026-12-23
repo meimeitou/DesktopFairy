@@ -220,11 +220,16 @@ function createHostConversationService({
     const bound = session.remoteHost ? {host: session.remoteHost, port: session.remotePort} : host;
     const commands = {
       stop() { stopped = true; },
+      get inChild() { return !!session.control?.inChild; },
+      checkShell() {
+        if (['nested', 'recognizing'].includes(session.control?.state?.())) session.control.assertReady();
+      },
       pinInput() {
         const epoch = session.manualEpoch;
+        const inChild = commands.inChild;
         return () => {
           commands.assertActive();
-          if (session.manualEpoch !== epoch) {
+          if (session.manualEpoch !== epoch || inChild !== commands.inChild) {
             stopped = true;
             throw new Error('等待期间用户已操作终端，未发送命令。');
           }

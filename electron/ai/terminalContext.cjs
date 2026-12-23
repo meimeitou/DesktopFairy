@@ -85,6 +85,8 @@ function createTerminalContextTool({ sender, topicId, tabId, sessionId, assertVa
         const activity = session.control.state();
         const startupIssue = session.control.startupIssue?.();
         const output = { activity, ready: activity === 'ready' && !session.capture, ...(startupIssue && {startupIssue}) };
+        if (activity === 'nested') output.hint = '未确认子 Shell。请用户手动操作或退出子 Shell。不要重试命令。';
+        if (activity === 'recognizing') output.hint = '正在自动识别子 Shell，请等待就绪。';
         return { content: [{ type: 'text', text: JSON.stringify(output) }], details: { output } };
       }
       if (mode === 'last_command' || mode === 'last_failure') {

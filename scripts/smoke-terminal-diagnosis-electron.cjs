@@ -168,6 +168,16 @@ const ssh = new Server({ hostKeys: [key] }, (client) => {
         stream.end();
         return;
       }
+      if (process.env.DF_SMOKE_CHILD && command.startsWith('LC_ALL=C ps -A ')) {
+        // The unprivileged fixture uses a shell function instead of a real sudo monitor.
+        const pid = Number(command.match(/-v root=(\d+)/)?.[1]);
+        assert([...fixtureShells].some(child => child.pid === pid), 'bound login shell PID');
+        const stream = ok();
+        stream.write('DF_CHILD_SHELL:bash\n');
+        stream.exit(0);
+        stream.end();
+        return;
+      }
       if (command !== startupCommand(shell, command.match(/633;D;([a-f0-9-]{36});/)?.[1])) { businessExecs++; return reject(); }
       const stream = ok();
       launches++;
@@ -509,6 +519,46 @@ async function smoke() {
     profile, chat, port, password, connect, input, evaluate, click, wait, has, requests, ...smokeControls()
   });
   if (process.env.DF_SMOKE_SFTP && !process.env.DF_SMOKE_SIDEBAR) return require('./smoke-sftp-electron.cjs')({dir,connect,port,password,evaluate,click,wait,chat,input,requests});
+  if (process.env.DF_SMOKE_CHILD) {
+    const target = await connect({kind:'quick',host:{id:'child',name:'子 Shell 验证',host:'127.0.0.1',port,user:'bash',authMethod:'password',password}});
+    const read = () => evaluate("window.electronAPI.invoke('terminal:command:state',"+JSON.stringify({tabId:target.tabId,sessionId:target.sessionId,includeRecent:true})+")");
+    const {btn} = smokeControls();
+    const ready = () => wait(async () => (await read()).activity === 'ready', 'ready');
+    await ready();
+    // Local fixture only: shadow sudo with a function launching a second, unprivileged Bash.
+    await input(target, "sudo() { PS1='[root@demo tmp]# ' /bin/bash --noprofile --norc -i; }; [[ $(type -t sudo) = function ]]\r");
+    await wait(async () => (await read()).latest?.exitCode === 0, 'fixture function');
+    await ready();
+    const before = sshWrites + 1;
+    await input(target, 'sudo su\r');
+    await wait(async () => {
+      const state = await read();
+      return state.inChild && state.activity === 'ready';
+    }, 'automatic child recognition');
+    assert.equal(sshWrites,before+1);
+    assert(!await has('启用命令识别'));
+    console.log('PASS automatic child integration, no manual click');
+    toolCommand = 'printf "DF_CHILD_%s\\n" OK';
+    await evaluate("(()=>{const el=document.querySelector('.chat-input-dock textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,'验证'); el.dispatchEvent(new Event('input',{bubbles:true}));})()");
+    await delay(100);
+    await click('.chat-input-dock .chat-send-btn');
+    await wait(() => has('拒绝'), 'approval card');
+    assert.equal(sshWrites,before+1);
+    await btn('允许');
+    await wait(() => requests.length >= 2, 'child result');
+    assert.match(lastPrompt(),/DF_CHILD_OK/);
+    assert.equal(sshWrites,before+2);
+    assert.equal((await read()).latest.source,'agent');
+    console.log('PASS Pi approval, single command and result');
+    await input(target,'exit\r');
+    await wait(async () => (await read()).latest?.source === 'user','parent');
+    await ready();
+    await input(target,'true\r');
+    await wait(async () => (await read()).recent[0]?.label === 'true','parent command');
+    assert(!(await read()).inChild);
+    console.log('PASS original shell recovered');
+    return;
+  }
   if (scenario86) return verify86(port);
   if (slowShell) {
     const target = await connect({kind:'quick',host:{id:'slow',name:'慢速 SSH',host:'127.0.0.1',port,user:'bash',authMethod:'password',password}});

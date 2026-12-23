@@ -1,4 +1,4 @@
-const { createHash } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { stripVTControlCharacters } = require('node:util');
 
 // Never infer "ready" from screen text. A prompt emitted by our own shell
@@ -7,6 +7,8 @@ const passwordPrompt = /(?:\b(?:password|passphrase|verification code|one[- ]tim
 const reasons = {
   unknown: '尚未确认 Shell 提示符，可读取终端或手动操作',
   running: '终端正在执行命令',
+  recognizing: '正在识别子 Shell，请等待就绪后再操作。',
+  nested: '子 Shell 尚未启用命令识别。无法确认前台 Bash 或 Zsh，请手动操作或退出子 Shell。请勿重试或切换执行通道。',
   editing: '终端有未提交的输入，请先完成输入或按 Ctrl+C 清空',
   interactive: '终端处于交互程序中，请先退出该程序',
   password: '等待用户在终端输入密码或验证码，请勿索取凭据',
@@ -22,11 +24,63 @@ function createTerminalControl(session) {
   let password = false;
   let sensitiveInput = false;
   // Keep just the matched prefix length, never the credential being echoed.
-  const marker = session.promptToken && '\x1b]633;D;' + session.promptToken + ';';
+  const parentMarker = session.promptToken && '\x1b]633;D;' + session.promptToken + ';';
   let markerLength = 0;
   let line = '';
   let submitted = 0;
   let paste = false;
+  let loginPid, childToken, pending;
+  let childCandidate = false, canProbe = false;
+  // Prompt text is only a cue to verify the foreground process. It never
+  // authorizes a tool write or completes an outstanding command.
+  function childPrompt() {
+    return childCandidate && !password && !alternate && !sensitiveInput && !session.pendingUserInput && !paste &&
+      !session.capture && session.commandRunning && /[#$%]\s*$/.test(stripVTControlCharacters(line));
+  }
+  function cancelSetup() {
+    clearTimeout(pending?.timer);
+    pending = undefined;
+  }
+  function checkChild() {
+    if (!canProbe || closed || pending?.challenge) return;
+    cancelSetup();
+    if (!childPrompt() || !loginPid || !session.conn) return;
+    const attempt = { epoch: session.inputEpoch };
+    pending = attempt;
+    // Let split prompts, password requests and the rest of this PTY frame
+    // settle. Any new input or output invalidates an outstanding probe.
+    attempt.timer = setTimeout(async () => {
+      const shell = await require('./sshShellStartup.cjs').detectChildShell(session.conn, loginPid);
+      if (pending !== attempt) return;
+      canProbe = false;
+      const fail = () => {
+        cancelSetup();
+        session.commandHistory.changed();
+      };
+      if (!shell || closed || session.disposed || !childPrompt() || session.inputEpoch !== attempt.epoch) {
+        return fail();
+      }
+      attempt.challenge = randomUUID();
+      attempt.echo = true;
+      attempt.timer = setTimeout(fail, 8000);
+      session.manualEpoch++;
+      session.inputEpoch++;
+      try {
+        const script = require('./terminalShellIntegration.cjs').childScript(attempt.challenge, shell);
+        session.stream.write(script + '\r');
+      } catch { fail(); }
+    }, 150);
+  }
+  function childMarker(value) {
+    if (!pending?.challenge || pending.key) return;
+    const [, id, key] = value.split(';');
+    if (id === pending.challenge && /^[a-f0-9]{32}$/.test(key)) pending.key = key;
+  }
+  function promptKind(value) {
+    if (session.promptToken && value.startsWith('D;' + session.promptToken + ';')) return 'parent';
+    const token = pending?.key || childToken;
+    if (token && value.startsWith('D;' + token + ';')) return pending ? 'attached' : 'child';
+  }
 
   // Bash DEBUG reports just the first simple command. Confirm exact, unedited
   // submissions without retaining typed text or reading the user's shell history.
@@ -51,6 +105,8 @@ function createTerminalControl(session) {
     if (closed) return 'closed';
     if (password) return 'password';
     if (alternate) return 'interactive';
+    if (pending) return 'recognizing';
+    if (childPrompt()) return 'nested';
     if (recovering) return 'recovering';
     if (session.commandRunning || session.capture?.id || (submitted && ready)) return 'running';
     if (session.pendingUserInput || paste) return 'editing';
@@ -114,12 +170,23 @@ function createTerminalControl(session) {
     }
     line = tail.slice(Math.max(tail.lastIndexOf('\n'), tail.lastIndexOf('\r')) + 1);
     if (!sensitiveInput) waiting(passwordPrompt.test(stripVTControlCharacters(line)));
+    if (alternate) canProbe = false;
+    if (alternate && pending) cancelSetup();
+    checkChild();
     notify(previous);
   }
   // Suppress even an accidental echo of a response. No typed credential is
   // retained for comparison, sent to the history parser, or rendered by xterm.
   function filterEcho(text) {
+    if (pending?.echo) {
+      // Hide the bootstrap line echoed by readline/ZLE, including split reads.
+      const end = text.search(/\n|\x1b\]/);
+      if (end < 0 && !text.endsWith('\x1b')) return '';
+      pending.echo = false;
+      text = end < 0 ? '\x1b' : text.slice(end);
+    }
     if (!sensitiveInput) return text;
+    const marker = childToken ? '\x1b]633;D;' + childToken + ';' : parentMarker;
     if (markerLength) text = marker.slice(0, markerLength) + text;
     markerLength = 0;
     const newline = text.indexOf('\n');
@@ -140,6 +207,9 @@ function createTerminalControl(session) {
     session.manualEpoch = (session.manualEpoch || 0) + 1;
     session.inputEpoch = (session.inputEpoch || 0) + 1;
     const previous = state();
+    if (!password) canProbe = false;
+    cancelSetup();
+    if (childCandidate && !password) line = '';
     observeSubmission(previous, data);
     if (data.includes('\x03')) {
       sensitiveInput = false;
@@ -172,11 +242,15 @@ function createTerminalControl(session) {
     }
     notify(previous);
   }
-  function end(trusted) {
+  function end(trusted, kind) {
     typing = submission = undefined;
     const previous = state();
     session.commandRunning = false;
     if (trusted) {
+      if (kind === 'attached') childToken = pending.key;
+      else if (kind === 'parent') childToken = undefined;
+      cancelSetup();
+      canProbe = childCandidate = false;
       session.inputEpoch = (session.inputEpoch || 0) + 1;
       submitted = Math.max(0, submitted - 1);
       ready = true;
@@ -193,9 +267,20 @@ function createTerminalControl(session) {
     matchesSubmission(command) {
       return !!submission && submission === createHash('sha256').update(command).digest('hex');
     },
-    start() { session.commandRunning = true; ready = false; line = ''; endStartup(); },
+    loginPid(pid) { if (Number.isSafeInteger(pid) && pid > 1) loginPid = pid; },
+    childMarker, promptKind,
+    get inChild() { return !!childToken; },
+    start(command) {
+      cancelSetup();
+      canProbe = childCandidate = session.sshStartup === 'integrated' && ready && !childToken && !session.capture && submitted === 1 &&
+        /^(?:(?:sudo +)?su(?: +-)?(?: +[\w][\w.-]*)?|sudo +-[is])$/.test(command?.trim());
+      session.commandRunning = true;
+      ready = false;
+      line = '';
+      endStartup();
+    },
     recover() { recovering = true; ready = false; },
-    close() { closed = true; ready = false; endStartup(); },
+    close() { cancelSetup(); closed = true; ready = false; endStartup(); },
     assertReady() {
       if (startupIssue() === 'plain') throw new Error('未启用命令识别，未发送命令。可手动操作终端。');
       if (startupIssue() === 'missing') throw new Error('未收到 Shell 就绪提示符，未发送命令。请重新连接。');

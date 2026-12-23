@@ -1,5 +1,13 @@
 # DesktopFairy 更新日志
 
+## [v0.8.10](https://github.com/meimeitou/DesktopFairy/releases/tag/v0.8.10)
+
+### SSH 终端自动识别子 Shell
+
+- 修复执行 `sudo su` 后已回到提示符，终端却持续显示「运行中」、Pi 无法执行命令的问题。切换到 Bash 或 Zsh 子 Shell 后自动启用命令识别，无需点击或修改远程配置文件。退出后恢复原 Shell 的命令识别。
+- 兼容 Bash 5.1 及以上版本的 `PROMPT_COMMAND` 数组，保留原有提示符钩子的执行顺序，避免把系统钩子误记为用户命令。
+- Pi 在子 Shell 中执行每条命令前都会请求确认。输入密码、已有待提交内容或无法核实前台 Shell 时，终端保留手动控制，不自动写入初始化命令。
+
 ## [v0.8.9](https://github.com/meimeitou/DesktopFairy/releases/tag/v0.8.9)
 
 ### 桌面智能体与终端协同

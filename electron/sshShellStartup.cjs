@@ -6,7 +6,7 @@ const probe = 'printf "\\nDF_SHELL:%s:%s:%s\\n" "$SHELL" "$BASH_VERSION" "$ZSH_V
 
 // The deadline includes opening the SSH channel (PAM, jump hosts and cold logins).
 // A fast reply still starts the interactive shell immediately.
-function detectShell(conn, timeout = 10_000) {
+function runProbe(conn, command, parse, timeout) {
   return new Promise((resolve) => {
     let finished = false;
     let stream;
@@ -15,12 +15,12 @@ function detectShell(conn, timeout = 10_000) {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
-      if (!shell) stream?.close();
+      if (!shell) stream?.close?.();
       resolve({shell, timedOut});
     };
     const timer = setTimeout(() => finish(undefined, true), timeout);
     try {
-      conn.exec(probe, (error, channel) => {
+      conn.exec(command, (error, channel) => {
         if (error) return finish();
         channel.on('error', () => finish());
         if (finished) return channel.close();
@@ -29,14 +29,39 @@ function detectShell(conn, timeout = 10_000) {
         channel.on('data', (chunk) => { reply = (reply + chunk.toString()).slice(-1024); });
         channel.on('close', (code) => {
           if (code !== 0) return finish();
-          const match = /(?:^|\n)DF_SHELL:(?:[^:\r\n]*\/)?(bash|zsh):([^:\r\n]*):([^:\r\n]*)$/.exec(reply.trimEnd());
-          if (match?.[1] === 'bash' && /^\d+\./.test(match[2]) && !match[3]) finish('bash');
-          else if (match?.[1] === 'zsh' && !match[2] && /^\d+\./.test(match[3])) finish('zsh');
-          else finish();
+          finish(parse(reply.trimEnd()));
         });
       });
     } catch { finish(); }
   });
+}
+
+function detectShell(conn, timeout = 10_000) {
+  return runProbe(conn, probe, reply => {
+    const match = /(?:^|\n)DF_SHELL:(?:[^:\r\n]*\/)?(bash|zsh):([^:\r\n]*):([^:\r\n]*)$/.exec(reply);
+    if (match?.[1] === 'bash' && /^\d+\./.test(match[2]) && !match[3]) return 'bash';
+    if (match?.[1] === 'zsh' && !match[2] && /^\d+\./.test(match[3])) return 'zsh';
+  }, timeout);
+}
+
+// Check only the login shell's su/sudo chain. sudo may insert a monitor and
+// allocate a different PTY. No process arguments or unrelated rows leave SSH.
+async function detectChildShell(conn, pid) {
+  if (!conn || !Number.isSafeInteger(pid) || pid < 2) return;
+  const command = `LC_ALL=C ps -A -o pid= -o ppid= -o stat= -o comm= | awk -v root=${pid} '
+    { parent[$1]=$2; state[$1]=$3; sub(/^.*\\//, "", $4); name[$1]=$4 }
+    END {
+      for (p in name) {
+        if (name[p] !~ /^-?(bash|zsh)$/ || state[p] !~ /^S.*[+]/) continue
+        a=parent[p]
+        for (i=0; i<4 && name[a] ~ /^(sudo|su)$/; ++i) a=parent[a]
+        if (i && a==root) { count++; shell=name[p] }
+      }
+      if (count==1) { sub(/^-/, "", shell); print "DF_CHILD_SHELL:" shell }
+    }'`;
+  const { shell } = await runProbe(conn, command, reply =>
+    /(?:^|\n)DF_CHILD_SHELL:(bash|zsh)$/.exec(reply)?.[1], 3000);
+  return shell;
 }
 
 function quote(value) {
@@ -44,15 +69,26 @@ function quote(value) {
 }
 
 function startupCommand(shell, promptToken) {
+  const parent = promptToken ? `printf '\\033]633;DFpid;${promptToken};%s\\007' "$$"` : ':';
   if (shell === 'bash') {
     // One-shot PROMPT_COMMAND lets the login shell run its own startup files.
-    // Leave a prompt installed by the user's profile alone.
+    // Bash may have appended its own hooks after our first array entry.
+    // Keep them, with DEBUG disarmed until the first real input (PS0).
+    // The arithmetic expansion sets DF_BUSY and contributes zero characters.
     const first = [
-      'unset PROMPT_COMMAND',
+      'if [[ $(declare -p PROMPT_COMMAND 2>/dev/null) == "declare -a"* ]]; then',
+      "  unset 'PROMPT_COMMAND[0]'",
+      'else unset PROMPT_COMMAND; fi',
+      parent,
       integrationScript('bash', false, promptToken),
-      'if [[ -n $DF_BASH_ACTIVE ]]; then __df_after 0; DF_BUSY=0; fi',
+      'if [[ -n $DF_BASH_ACTIVE ]]; then',
+      '  __df_after 0',
+      '  if [[ $DF_BASH_ACTIVE == array ]]; then',
+      `    PS0='\${DF_BUSY:0:$((DF_BUSY=0))}'"$PS0"`,
+      '  else DF_BUSY=0; fi',
+      'fi',
     ].join('\n');
-    return `export PROMPT_COMMAND=${quote(first)}; exec -a -bash "$BASH" -i`;
+    return `unset PROMPT_COMMAND; export PROMPT_COMMAND=${quote(first)}; exec -a -bash "$BASH" -i`;
   }
   if (shell !== 'zsh') throw new Error('不支持的 Shell');
   // Zsh has no --rcfile. Point a private temporary link at a pipe, remove
@@ -68,6 +104,7 @@ function startupCommand(shell, promptToken) {
     '__df_first_prompt() {',
     '  precmd_functions=("${(@)precmd_functions:#__df_first_prompt}")',
     '  unfunction __df_first_prompt',
+    parent,
     integrationScript('zsh', false, promptToken),
     '  if (( $+functions[__df_after] )); then __df_after; fi',
     '}',
@@ -98,4 +135,4 @@ async function openInteractiveShell(conn, pty, callback, promptToken) {
   } catch (error) { callback(error); }
 }
 
-module.exports = { detectShell, startupCommand, openInteractiveShell };
+module.exports = { detectShell, detectChildShell, startupCommand, openInteractiveShell };

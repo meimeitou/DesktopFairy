@@ -34,9 +34,10 @@ export type CommandState = {
   epoch?: number;
   incident?: { id?: string; anchorId?: string; category?: string; count?: number; commandIds?: string[]; muted: boolean };
   integrated: boolean;
+  inChild?: boolean;
   sshProbeTimedOut?: boolean;
   startupIssue?: "initializing" | "plain" | "timeout" | "missing";
-  activity?: "unknown" | "ready" | "running" | "editing" | "interactive" | "password" | "recovering" | "closed";
+  activity?: "unknown" | "nested" | "recognizing" | "ready" | "running" | "editing" | "interactive" | "password" | "recovering" | "closed";
   detectedShell?: "bash" | "zsh";
   current?: CommandSummary;
   latest?: CommandSummary;

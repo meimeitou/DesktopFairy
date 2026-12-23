@@ -411,7 +411,10 @@ async function executeAgentTool(toolCall, deps) {
     return blocked(new Error('未执行。当前终端不允许切换命令通道。'));
   }
   if (commands) {
-    try { commands.assertActive(); } catch (error) { return blocked(error); }
+    try {
+      commands.assertActive();
+      if (name === 'Terminal') commands.checkShell?.();
+    } catch (error) { return blocked(error); }
   }
   const checkInput = name === 'Terminal' ? commands?.pinInput() : undefined;
   const isSshTargetTool = deps.hostRuntime && name.startsWith('ssh_') && name !== 'ssh_hosts';
@@ -470,7 +473,7 @@ async function executeAgentTool(toolCall, deps) {
   if (name === 'Terminal') {
     try { deps.planPreflight?.(args.command, toolCallId); }
     catch (error) { return { denied: true, resultText: error.message }; }
-    args.targetLabel = '当前交互终端（跟随会话）';
+    args.targetLabel = commands?.inChild ? '当前子 Shell（可能是 root）' : '当前交互终端（跟随会话）';
     rawArgs = JSON.stringify(args);
   }
   deps.onToolArgs?.(toolCallId, name, rawArgs);
@@ -483,7 +486,8 @@ async function executeAgentTool(toolCall, deps) {
   const sensitiveOperation = hostForce || Boolean(sudoTarget) || explicitSudo;
   // Task approval can cover sudo in the terminal assistant, but smart-mode
   // host grants and host settings changes still require individual approval.
-  const force = (sensitiveOperation && !terminalAssistant) || (smartMode && hostForce);
+  const childShell = name === 'Terminal' && commands?.inChild;
+  const force = childShell || (sensitiveOperation && !terminalAssistant) || (smartMode && hostForce);
   const approvalMode = resolveToolApprovalMode(deps.agentConfig);
   const smart = deps.agentConfig?.chatMode === 'smart' && !deps.smartApproval?.fallback;
   const taskAllowed = (!smartMode || terminalAssistant) && deps.getBypassApproval?.();
@@ -495,7 +499,7 @@ async function executeAgentTool(toolCall, deps) {
   const needsApproval = !automatic && (sensitiveOperation || smartBrowserPrompt || shouldPromptForTool(name, approvalMode, args));
   let approvalMessage;
   let smartAllowed = false;
-  if (smart && needsApproval && !sensitiveOperation) {
+  if (smart && needsApproval && !sensitiveOperation && !childShell) {
     const { assessSmartCommand, mayAutoApproveSmartWrite, terminalReady } = require('./ai/smartToolApproval.cjs');
     if (commandTool) {
       if (name === 'ssh_exec' && !hostOperation) {

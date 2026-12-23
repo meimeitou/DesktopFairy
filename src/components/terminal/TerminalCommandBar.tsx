@@ -249,8 +249,8 @@ export default function TerminalCommandBar({ blocks, visible, screen, focusTermi
     });
   }
   const hint = activity && {
-    password: "等待输入密码或验证码", interactive: "交互程序中", editing: "正在输入",
-    recovering: row?.status === "timed-out" ? "命令超时 · 等待 Shell 恢复" : "等待 Shell 恢复", closed: "已断开", ready: "", running: row?.status === "running" ? "" : "执行中",
+    recognizing: "正在识别子 Shell", nested: "子 Shell · 仅可手动操作", password: "等待输入密码或验证码", interactive: "交互程序中", editing: "正在输入",
+    recovering: row?.status === "timed-out" ? "命令超时 · 等待 Shell 恢复" : "等待 Shell 恢复", closed: "已断开", ready: state?.inChild && row?.status === "unknown" ? "子 Shell · 命令识别已启用" : "", running: row?.status === "running" ? "" : "执行中",
     unknown: issue ? {
       initializing: "正在初始化 Shell", plain: "未启用命令识别 · 可手动操作",
       timeout: "Shell 探测超时", missing: "未收到 Shell 就绪标记",

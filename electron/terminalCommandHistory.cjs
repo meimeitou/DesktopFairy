@@ -26,12 +26,13 @@ function createTerminalCommandHistory(commandSource = 'shell', hooks = {}) {
   let revision = 0;
   let integrated = false;
   let taggedPrompt = false;
+  let loginShell, inChild = false;
   let detectedShell = hooks.shell;
   let shell = commandSource;
   const records = [];
   function snapshot(includeRecent = false) {
     const startupIssue = hooks.startupIssue?.();
-    return { revision, ...(directoryRevision && {directoryRevision}), integrated, detectedShell, activity: hooks.activity?.(), current: summary(active), latest: summary(records[0]),
+    return { revision, ...(inChild && {inChild}), ...(directoryRevision && {directoryRevision}), integrated, detectedShell, activity: hooks.activity?.(), current: summary(active), latest: summary(records[0]),
       ...(startupIssue && { startupIssue }),
       ...(startupIssue === 'timeout' && {sshProbeTimedOut:true}),
       ...(includeRecent && { recent: records.map((item) => summary(item, true)) }) };
@@ -87,7 +88,20 @@ function createTerminalCommandHistory(commandSource = 'shell', hooks = {}) {
   function event(code, value, mark) {
     // Only this session's shell can acknowledge readiness. Untagged OSC
     // reports are still useful as history on a plain SSH connection.
-    const trusted = code === '633' && !!hooks.promptToken && value.startsWith('D;' + hooks.promptToken + ';');
+    if (code === '633' && value.startsWith('DFpid;')) {
+      if (!taggedPrompt && hooks.promptToken && value.startsWith('DFpid;' + hooks.promptToken + ';')) {
+        hooks.loginPid?.(Number(value.slice(hooks.promptToken.length + 7)));
+      }
+      return;
+    }
+    if (code === '633' && value.startsWith('DFchild;')) {
+      hooks.childMarker?.(value);
+      return;
+    }
+    const kind = code === '633' && value.startsWith('D;') && (hooks.promptKind
+      ? hooks.promptKind(value)
+      : hooks.promptToken && value.startsWith('D;' + hooks.promptToken + ';') && 'parent');
+    const trusted = !!kind;
     if (expectCwd && code === '7') {
       trustedCwd = /^file:\/\/[^/]*(\/.*)$/.exec(value)?.[1];
       // Notify without exposing the path or resetting manual browsing on every prompt.
@@ -101,7 +115,12 @@ function createTerminalCommandHistory(commandSource = 'shell', hooks = {}) {
     if (trusted || value === 'DF1;off') trustedCwd = undefined;
     if (trusted) {
       taggedPrompt = true;
-      value = 'D;' + value.slice(hooks.promptToken.length + 3);
+      value = 'D;' + value.slice(value.indexOf(';', 2) + 1);
+      if (kind === 'parent' && inChild) {
+        inChild = false;
+        detectedShell = loginShell;
+        shell = detectedShell === 'bash' ? 'bash-first-command' : commandSource;
+      }
     }
     if (code === '7') {
       const match = /^file:\/\/[^/]*(\/.*)$/.exec(value);
@@ -117,7 +136,7 @@ function createTerminalCommandHistory(commandSource = 'shell', hooks = {}) {
     } else if (value === 'DF1;partial') {
       incomplete = true;
     } else if (value === 'C') {
-      const agent = hooks.start?.();
+      const agent = hooks.start?.(command);
       if (agent && active?.captureId === agent.id) {
         if (active.evidence === 'shell') return;
         active.evidence = 'shell';
@@ -130,6 +149,7 @@ function createTerminalCommandHistory(commandSource = 'shell', hooks = {}) {
       }
       mark('start', active);
     } else if (/^DF1;(bash|zsh|off)$/.test(value)) {
+      if (!inChild && taggedPrompt) loginShell = detectedShell;
       integrated = value !== 'DF1;off';
       detectedShell = integrated ? value.slice(4) : undefined;
       if (!integrated) {
@@ -144,14 +164,22 @@ function createTerminalCommandHistory(commandSource = 'shell', hooks = {}) {
       if (!trusted && hooks.promptToken && (active?.captureId || taggedPrompt)) return;
       // Syntax errors can return to the shell before preexec. A matching
       // prompt releases the terminal, but cannot prove the command ran.
+      // The child prompt cannot prove that the outer su process exited.
+      if (kind === 'attached') {
+        inChild = true;
+        if (active) {
+          active.output = '';
+          active.interactive = true;
+        }
+      }
       const missingStart = active?.evidence === 'capture';
       if (missingStart && !trusted) return;
-      const n = missingStart ? NaN : Number(value.split(';').at(-1));
+      const n = missingStart || kind === 'attached' ? NaN : Number(value.split(';').at(-1));
       const exitCode = Number.isInteger(n) && n >= 0 && n <= 255 ? n : null;
       if (active || trusted) integrated = true;
       const ended = active && !missingStart;
-      if (active) active.trustedEnd = trusted;
-      hooks.end?.(exitCode, active?.captureId, trusted);
+      if (active) active.trustedEnd = trusted && kind !== 'attached';
+      hooks.end?.(exitCode, active?.captureId, trusted, kind);
       finish(exitCode == null ? 'unknown' : 'exited', exitCode);
       if (ended) mark('end', records[0]);
       if (trusted) mark('prompt');

@@ -464,7 +464,7 @@ function AgentToolRenderer({ msg }: { msg: ChatMsg }) {
     (typeof input.pattern === "string" ? input.pattern : "");
   const compact = msg.toolName === "Terminal" && status !== "awaiting_approval" && status !== "awaiting_input";
   const reason = compact && !msg.terminalFact && errorText.match(
-    /未启用命令识别|未收到 Shell 就绪提示符|Shell 探测超时|尚未确认 Shell 提示符|终端有未提交的输入|等待期间用户已操作终端|终端正在执行命令|终端处于交互程序中|等待用户在终端输入密码或验证码|正在等待 Shell 返回|本轮终端操作已停止|终端已断开|无法确认本地 Shell 空闲/
+    /正在识别子 Shell|子 Shell 尚未启用命令识别|未启用命令识别|未收到 Shell 就绪提示符|Shell 探测超时|尚未确认 Shell 提示符|终端有未提交的输入|等待期间用户已操作终端|终端正在执行命令|终端处于交互程序中|等待用户在终端输入密码或验证码|正在等待 Shell 返回|本轮终端操作已停止|终端已断开|无法确认本地 Shell 空闲/
   )?.[0];
   const legacyExit = compact && !msg.terminalFact && status === "done"
     ? (parseToolOutput(msg.toolResultPreview) as { exitCode?: number } | null)?.exitCode : undefined;

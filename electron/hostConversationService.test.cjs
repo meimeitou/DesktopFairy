@@ -653,6 +653,18 @@ describe('interactive terminal command routing', () => {
     hosts[1].port++;
     expect(await run({hostId:'h2'})).toContain('配置已变化');
   });
+  it('does not prompt for approval of a command that cannot enter an unintegrated child shell', async () => {
+    const {rt, session, execute} = setup();
+    const sent = [];
+    session.control = {state: () => 'nested', assertReady() { throw new Error('子 Shell 尚未启用命令识别'); }};
+    const result = await executeAgentTool({id:'nested',function:{name:'Terminal',arguments:'{"command":"pwd"}'}}, {
+      context:'terminal', terminalSessionId:'ssh_1', hostRuntime:rt, requestId:'turn', agentConfig:{chatMode:'smart'},
+      nativeTool:{execute}, safeSend:(_,event) => sent.push(event),
+    });
+    expect(result.resultText).toContain('子 Shell');
+    expect(sent.some(e => e.status === 'awaiting_approval')).toBe(false);
+    expect(execute).not.toHaveBeenCalled();
+  });
   it('blocks subsequent command calls after manual activity until a new user request', async () => {
     const {rt,call,execute,session,questions,runtime}=setup();
     const check = rt.commands.pinInput();

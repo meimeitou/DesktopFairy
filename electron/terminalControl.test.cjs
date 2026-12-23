@@ -273,3 +273,161 @@ it('only promotes exact unedited Bash submissions with trusted completion', () =
   }
   expect(finish()).toBe('first');
 });
+
+function enterSu(command = 'sudo su', password = true, shell = 'bash') {
+  vi.useFakeTimers();
+  const t = setup('integrated');
+  const channel = new (require('node:events').EventEmitter)();
+  t.session.conn = { exec: vi.fn((cmd, done) => {
+    expect(cmd).toContain('root=541');
+    done(null, channel);
+    if (shell) {
+      channel.emit('data', 'DF_CHILD_SHELL:' + shell);
+      channel.emit('close', 0);
+    }
+  }) };
+  t.channel = channel;
+  t.output(osc('DFpid;other;80') + osc('DFpid;nonce;541') + osc('DF1;bash') + prompt + '$ ');
+  t.input(command + '\r');
+  t.output(command + '\r\n' + osc('E;' + command) + osc('C'));
+  if (password) {
+    t.output('[sudo] password for user: ');
+    expect(t.state()).toBe('password');
+    t.input('dummy\r');
+    t.output('\r\n');
+  }
+  t.output('\x1b[?2004h[root@demo user]# ');
+  return t;
+}
+
+it('distinguishes the sudo su child prompt from a busy command without trusting prompt text', async () => {
+  const t = enterSu();
+  t.input('true\r');
+  t.output('true\r\n[root@demo user]# ');
+  expect(t.state()).toBe('nested');
+  await expect(t.exec()).rejects.toThrow('子 Shell');
+  expect(t.write).not.toHaveBeenCalled();
+  t.input('exit\r');
+  t.output('exit\r\n' + prompt + '$ ');
+  expect(t.state()).toBe('ready');
+});
+
+it.each(['sudo su -', 'sudo -i', 'sudo -s', 'su - root'])('auto-detects %s once after the prompt settles', async command => {
+  const t = enterSu(command, false);
+  expect(t.state()).toBe('recognizing');
+  await vi.advanceTimersByTimeAsync(100);
+  t.output('\x1b[0m');
+  await vi.advanceTimersByTimeAsync(100);
+  expect(t.write).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(t.write).toHaveBeenCalledTimes(1);
+  disposeSession(t.session);
+});
+
+it.each(['sleep 100', 'sudo su -c id', 'sudo cat', 'echo sudo su'])('does not write to %s', async command => {
+  const t = enterSu(command, false);
+  expect(t.state()).toBe('running');
+  await vi.advanceTimersByTimeAsync(500);
+  expect(t.session.conn.exec).not.toHaveBeenCalled();
+  expect(t.write).not.toHaveBeenCalled();
+});
+
+it.each(['bash','zsh'])('attaches a real %s child once and discards its prompt token on exit', async shell => {
+  if (!require('node:fs').existsSync('/bin/' + shell)) return;
+  const t = enterSu('sudo su', true, shell);
+  expect(t.state()).toBe('recognizing');
+  await vi.advanceTimersByTimeAsync(200);
+  expect(t.write).toHaveBeenCalledTimes(1);
+  const script = t.write.mock.calls[0][0];
+  expect(script.trimEnd()).not.toMatch(/[\r\n]|nonce/);
+  const run = require('node:child_process').spawnSync('/bin/' + shell,
+    shell === 'bash' ? ['--noprofile', '--norc', '-i'] : ['-f', '-i'], {
+      input: [script.trimEnd(), 'echo test', 'exit', ''].join('\n'),
+      env: { PATH:'/usr/bin:/bin', HOME:'/tmp', HISTFILE:'/dev/null', TERM:'dumb' },
+      encoding:'utf8', timeout:3000,
+    });
+  expect(run.status).toBe(0);
+  const key = run.stdout.match(/DFchild;[^;]+;([a-f0-9]{32})/)?.[1];
+  expect(key).toBeTruthy();
+  expect(script).not.toContain(key);
+  const start = run.stdout.indexOf(osc('E;echo test'));
+  expect(start).toBeGreaterThan(0);
+  t.output(script + '\n');
+  for (const char of run.stdout.slice(0,start)) t.output(char);
+  expect(t.state()).toBe("ready");
+  expect(t.session.commandHistory.snapshot()).toMatchObject({inChild:true,activity:'ready',detectedShell:shell});
+  expect(t.session.commandHistory.latest()).toBeNull();
+  expect(JSON.stringify(t.send.mock.calls)).not.toContain(key);
+  const result = t.exec();
+  const end = run.stdout.indexOf(osc('E;exit'),start);
+  t.output(run.stdout.slice(start,end));
+  await expect(result).resolves.toMatchObject({exitCode:0,output:expect.stringContaining('test')});
+  t.input('exit\r');
+  t.output(run.stdout.slice(end) + prompt);
+  expect(t.session.control.inChild).toBe(false);
+  expect(t.session.commandHistory.snapshot().detectedShell).toBe('bash');
+  t.input('sleep 1\r');
+  t.output(osc('E;sleep 1') + osc('C') + osc('D;' + key + ';0'));
+  expect(t.state()).toBe('running');
+  t.output(prompt);
+  expect(t.state()).toBe('ready');
+});
+
+it('rejects unrelated markers, late responses and repeated setup', async () => {
+  const t = enterSu();
+  await vi.advanceTimersByTimeAsync(200);
+  const id = t.write.mock.calls[0][0].match(/DFchild;([^;]+);/)[1];
+  const key = 'a'.repeat(32);
+  expect(t.state()).toBe('recognizing');
+  t.output('\r\n' + osc('DFchild;wrong;' + key) + osc('D;' + key + ';0'));
+  expect(t.state()).toBe('recognizing');
+  vi.advanceTimersByTime(9000);
+  t.output(osc('DFchild;' + id + ';' + key) + osc('D;' + key + ';0'));
+  expect(t.state()).not.toBe('ready');
+  expect(t.write).toHaveBeenCalledTimes(1);
+});
+
+it.each(['partial', 'password', 'vim', 'disconnect', 'exit', 'interrupt', 'paste'])(
+  'discards a delayed probe after %s', async event => {
+    const t = enterSu('sudo su', false, null);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(t.session.conn.exec).toHaveBeenCalledOnce();
+    if (event === 'partial') t.input('a');
+    if (event === 'password') t.output('\r\nPassword: ');
+    if (event === 'vim') t.output('\x1b[?1049h# ');
+    if (event === 'disconnect') disposeSession(t.session);
+    if (event === 'exit') t.output(prompt + '$ ');
+    if (event === 'interrupt') t.input('\x03');
+    if (event === 'paste') t.input('\x1b[200~cmd\x1b[201~');
+    t.channel.emit('data', 'DF_CHILD_SHELL:bash');
+    t.channel.emit('close', 0);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(t.write).not.toHaveBeenCalled();
+  },
+);
+
+it('does not type into a second sudo password prompt, then recognizes a split child prompt', async () => {
+  const t = enterSu();
+  t.output('\r\n[sudo] password for user: ');
+  await vi.advanceTimersByTimeAsync(800);
+  expect(t.session.conn.exec).not.toHaveBeenCalled();
+  t.input('dummy\r');
+  t.output('dummy\r\n\x1b[32m[root@demo');
+  await vi.advanceTimersByTimeAsync(400);
+  expect(t.write).not.toHaveBeenCalled();
+  t.output(' tmp]\x1b[0m# ');
+  await vi.advanceTimersByTimeAsync(300);
+  expect(t.write).toHaveBeenCalledOnce();
+  expect(JSON.stringify(t.send.mock.calls)).not.toContain('dummy');
+  disposeSession(t.session);
+});
+
+it('stays manual when the foreground process cannot be verified', async () => {
+  const t = enterSu('sudo su', true, 'fish');
+  await vi.advanceTimersByTimeAsync(9000);
+  expect(t.state()).toBe('nested');
+  expect(t.write).not.toHaveBeenCalled();
+  t.output('\r\n# ');
+  await vi.advanceTimersByTimeAsync(500);
+  expect(t.session.conn.exec).toHaveBeenCalledOnce();
+});

@@ -102,3 +102,68 @@ it('opens a manual shell with a timeout reason and discards a late channel',asyn
     expect(done).toHaveBeenCalledOnce();
   } finally { vi.useRealTimers(); }
 });
+
+describe('SSH foreground shell verification', () => {
+  const {detectChildShell} = require('./sshShellStartup.cjs');
+  const {execFileSync} = require('node:child_process');
+  const login = '42 1 Ss bash\n';
+  function inspect(rows) {
+    const {conn,channel} = connection(null);
+    const result = detectChildShell(conn, 42);
+    const command = conn.exec.mock.calls[0][0];
+    // Exercise the actual remote awk program against deterministic ps rows.
+    const reply = execFileSync('/bin/sh', ['-c', 'ps() { cat; }; ' + command], {
+      input:login+rows+'\n', encoding:'utf8',
+    });
+    channel.emit('data', reply);
+    channel.emit('close', 0);
+    return result;
+  }
+
+  it.each([
+    ['43 42 S+ sudo\n44 43 S+ su\n45 44 S+ bash','bash'],
+    ['43 42 S+ sudo\n44 43 Ss sudo\n45 44 S su\n46 45 S+ -zsh','zsh'],
+    ['43 42 S su\n44 43 S+ /bin/bash','bash'],
+    ['43 42 S+ sudo',undefined],
+    ['43 42 S+ sudo\n44 43 S bash\n45 44 S+ vim',undefined],
+    ['43 42 S+ sudo\n44 43 S+ fish',undefined],
+    ['43 1 S+ su\n44 43 S+ bash',undefined],
+    ['43 42 S+ bash',undefined],
+    ['43 42 S+ su\n44 43 S+ bash\n45 43 S+ zsh',undefined],
+  ])('checks only the foreground child of the bound login shell (%#)',async (rows,shell) => {
+    expect(await inspect(rows)).toBe(shell);
+  });
+
+  it('rejects a non-numeric parent identifier and closes a late probe',async () => {
+    const {conn,channel} = connection(null);
+    expect(await detectChildShell(conn, '42; echo')).toBeUndefined();
+    expect(conn.exec).not.toHaveBeenCalled();
+    vi.useFakeTimers();
+    try {
+      const result = detectChildShell(conn, 42);
+      await vi.advanceTimersByTimeAsync(3200);
+      expect(channel.close).toHaveBeenCalledOnce();
+      expect(await result).toBeUndefined();
+    } finally { vi.useRealTimers(); }
+  });
+});
+
+it('keeps Bash prompt array hooks without mistaking login for the first user command', () => {
+  const { spawnSync } = require('node:child_process');
+  const bash = ['/opt/homebrew/bin/bash', '/usr/local/bin/bash', '/bin/bash'].find(bin =>
+    spawnSync(bin, ['--noprofile', '--norc', '-c', '(( BASH_VERSINFO[0]*100 + BASH_VERSINFO[1] >= 501 ))']).status === 0);
+  if (!bash) return;
+  // Reproduce login files appending a system prompt hook, without reading
+  // real startup files or changing the machine's shell configuration.
+  const profile = 'PROMPT_COMMAND=("$PROMPT_COMMAND" "echo DF_SYSTEM_HOOK")';
+  const command = startupCommand('bash', 'nonce').replace('exec -a -bash "$BASH" -i',
+    `exec "$BASH" --noprofile --rcfile <(echo '${profile}') -i`);
+  const result = spawnSync(bash, ['--noprofile', '--norc', '-c', command], {
+    input: 'false\ntrue\nexit\n', encoding:'utf8', timeout:4000,
+    env:{PATH:'/bin:/usr/bin',HOME:'/tmp',HISTFILE:'/dev/null',TERM:'dumb'},
+  });
+  expect(result.status).toBe(0);
+  expect(result.stdout.match(/633;E;[^\x07]+/g)).toEqual(['633;E;false','633;E;true','633;E;exit']);
+  expect(result.stdout.match(/633;D;nonce;\d/g)).toEqual(['633;D;nonce;0','633;D;nonce;1','633;D;nonce;0']);
+  expect(result.stdout.match(/DF_SYSTEM_HOOK/g)).toHaveLength(3);
+});

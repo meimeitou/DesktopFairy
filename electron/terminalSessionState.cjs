@@ -53,6 +53,9 @@ function attachHistory(session, source, send) {
   session.takeOver = () => interrupt(session, 'cancelled', true);
   session.commandHistory = createTerminalCommandHistory(source, {
     promptToken: session.promptToken,
+    loginPid: session.control.loginPid,
+    promptKind: session.control.promptKind,
+    childMarker: session.control.childMarker,
     startupIssue: session.control.startupIssue,
     shell: session.shellName?.includes('zsh') ? 'zsh' : session.shellName?.includes('bash') ? 'bash' : undefined,
     activity: session.control.state,
@@ -87,8 +90,8 @@ function attachHistory(session, source, send) {
       session.commandRunning = false;
       session.pendingUserInput = true;
     },
-    start() {
-      session.control.start();
+    start(command) {
+      session.control.start(command);
       const cap = session.capture;
       if (!cap?.id) return;
       cap.offset = 0;
@@ -96,9 +99,9 @@ function attachHistory(session, source, send) {
       cap.truncated = false;
       return cap;
     },
-    end(exitCode, captureId, trusted) {
+    end(exitCode, captureId, trusted, kind) {
       const cap = session.capture;
-      session.control.end(trusted);
+      session.control.end(trusted, kind);
       if (!captureId || cap?.id !== captureId) return;
       cap.done = true;
       cleanupCapture(session);
