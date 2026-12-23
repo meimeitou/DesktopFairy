@@ -1172,3 +1172,52 @@
 .agent-pending-input-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; font-size: 12px; opacity: .75; }
 .agent-pending-input p { margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .agent-pending-input small { overflow-wrap: anywhere; }
+
+.agent-terminal-row {
+  padding: 3px 4px 3px 10px;
+  gap: 3px;
+  color: var(--bone-300);
+}
+.agent-terminal-row > svg { flex: none; }
+.agent-terminal-command, .agent-terminal-toggle {
+  background: transparent;
+  color: inherit;
+  border: 0;
+  cursor: pointer;
+}
+.agent-terminal-command {
+  min-width: 0;
+  flex: 1;
+  text-align: left;
+  font: 12px/1.6 ui-monospace, monospace;
+  color: var(--bone-100);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.agent-terminal-result {
+  font-size: 12px;
+  max-width: 48%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.agent-terminal-command:hover, .agent-terminal-toggle:hover { color: var(--persimmon-bright); }
+.agent-terminal-toggle, .agent-terminal-locate { flex: none; }
+.agent-terminal-toggle { display: grid; place-items: center; width: 26px; height: 28px; }
+.agent-terminal-locate {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  margin-right: 5px;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+  background: transparent;
+  color: var(--bone-300);
+}
+.agent-terminal-locate:hover, .agent-terminal-locate:focus-visible {
+  color: var(--persimmon-bright);
+  background: var(--persimmon-soft);
+}

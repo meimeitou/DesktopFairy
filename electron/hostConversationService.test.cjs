@@ -489,6 +489,9 @@ describe('saved host discovery before operating', () => {
     const remotePrompt = buildAgentSystemPrompt({ enabledSkillIds: [] }, 'terminal', { kind: 'remote', remoteHost: 'root@example' }, ['ssh_hosts', 'Terminal', 'AskUserQuestion', 'read'], []);
     expect(remotePrompt).toContain('用户说的「本机」默认指当前绑定主机（root@example）');
     expect(remotePrompt).toContain('不要用这些本地文件工具去操作绑定主机上的文件');
+    expect(remotePrompt).not.toContain('当前没有绑定主机');
+    expect(prompt).toContain('本轮未开放 Terminal');
+    expect(remotePrompt).toContain('ssh_exec 仅可用于本轮明确确认的另一台已保存主机');
     const localPrompt = buildAgentSystemPrompt({ enabledSkillIds: [] }, 'local', null, ['bash', 'read'], []);
     expect(localPrompt).toContain('当前没有绑定主机。用户说的「本机」默认指安装 DesktopFairy 的这台电脑');
     const terminalLocalPrompt = buildAgentSystemPrompt({ enabledSkillIds: [] }, 'terminal-local', null, ['bash', 'read'], []);
@@ -601,5 +604,74 @@ describe('ssh_hosts tool lifecycle', () => {
       snapshot.setSnapshot(previous);
       fs.rmSync(h.tmp, { recursive: true, force: true });
     }
+  });
+});
+
+describe('interactive terminal command routing', () => {
+  const {executeAgentTool} = require('./agentTools.cjs');
+  const {dispatchUserAnswer} = require('./agentToolApproval.cjs');
+  function setup(quick = false) {
+    const h = makeHarness();
+    onTestFinished(() => fs.rmSync(h.tmp, {recursive:true,force:true}));
+    h.settings.sshHosts.push({...h.settings.sshHosts[0],id:'alias',name:'duplicate',user:'bob',proxyJump:'jump'});
+    const session = quick ? {remoteHost:'1.2.3.4',remotePort:22} :
+      {savedHostId:'h1',savedHostFingerprint:hostFingerprint(h.settings.sshHosts[0])};
+    const runtime = () => h.svc.resolveTerminalRuntime(session,'ssh_1',()=>{});
+    const rt = runtime();
+    const execute = vi.fn(async ()=>'ran');
+    const questions = [];
+    const call = (args,hostRuntime=rt) => executeAgentTool({id:'tool',function:{name:'ssh_exec',arguments:JSON.stringify({command:'pwd',...args})}},{
+      context:'terminal', terminalSessionId:'ssh_1', hostRuntime, requestId:'turn', agentConfig:{chatMode:'full-auto'},
+      nativeTool:{execute},safeSend:(_,event)=>{
+        if (event.status !== 'awaiting_input') return;
+        questions.push(event);
+        queueMicrotask(()=>dispatchUserAnswer(event.approvalId,{choice:'h2'}));
+      },
+    });
+    return {rt,call,execute,questions,runtime,session,hosts:h.settings.sshHosts};
+  }
+  it.each([false,true])('blocks default and alias before approval, quick=%s',async quick=>{
+    const {call,execute,questions,rt}=setup(quick);
+    rt.ensureGrant(rt.topicId,'alias');
+    for (const args of [{},{hostId:'h1'},{host:'alpha'},{hostId:'alias',sudo:true}]) {
+      expect((await call(args)).resultText).toContain('Terminal');
+    }
+    expect(execute).not.toHaveBeenCalled();
+    expect(questions).toHaveLength(0);
+  });
+  it('rejects direct independent execution before credential lookup and after target drift', async () => {
+    const {rt,hosts}=setup();
+    const { executeBuiltinTool } = require('./agentBuiltinExecutors.cjs');
+    const deps = {hostRuntime:rt, terminalSessionId:'ssh_1'};
+    const run = args => executeBuiltinTool('ssh_exec', {command:'pwd', ...args}, deps);
+    for (const args of [{},{host:'duplicate'},{hostId:'alias'}]) {
+      expect(await run(args)).toContain('Terminal');
+    }
+    rt.ensureGrant(rt.topicId,'h2');
+    expect(await run({hostId:'h2'})).toContain('本轮尚未确认');
+    rt.commands.confirm('h2');
+    hosts[1].port++;
+    expect(await run({hostId:'h2'})).toContain('配置已变化');
+  });
+  it('blocks subsequent command calls after manual activity until a new user request', async () => {
+    const {rt,call,execute,session,questions,runtime}=setup();
+    const check = rt.commands.pinInput();
+    session.manualEpoch = 1;
+    expect(check).toThrow('用户已操作');
+    expect((await call({hostId:'h2'})).resultText).toContain('本轮终端操作已停止');
+    expect(questions).toHaveLength(0);
+    expect(execute).not.toHaveBeenCalled();
+    await call({hostId:'h2'},runtime());
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+  it('requires an explicit independent target per request even with a cached host grant',async()=>{
+    const {rt,call,execute,questions,runtime}=setup();
+    rt.ensureGrant(rt.topicId,'h2');
+    await call({hostId:'h2'});
+    await call({hostId:'h2'});
+    expect(questions).toHaveLength(1);
+    await call({hostId:'h2'},runtime());
+    expect(questions).toHaveLength(2);
+    expect(execute).toHaveBeenCalledTimes(3);
   });
 });

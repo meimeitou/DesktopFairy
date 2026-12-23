@@ -10,6 +10,9 @@ import type { WebCitation } from "./webCitation";
 export type ChatRole = "user" | "assistant";
 
 export interface ChatMsg {
+  diagnosisTurn?: import("./terminalDiagnosis").DiagnosisTurn;
+  terminalFact?: import("./terminalDiagnosis").CommandSummary;
+  diagnosisTarget?: { requestId: string; sessionId: string };
   contextCheckpoint?: import('./contextCheckpoint').ContextCheckpoint;
   id: string;
   role: ChatRole;
@@ -33,6 +36,7 @@ export interface ChatMsg {
   timestamp?: number;
   toolName?: string;
   toolCallId?: string;
+  toolRequestId?: string;
   toolArgs?: string;
   toolApprovalId?: string;
   toolStatus?:
@@ -208,7 +212,9 @@ export function applyStreamTextPart(
 }
 
 export type AgentToolUpsertFields = {
+  terminalFact?: ChatMsg["terminalFact"];
   toolCallId?: string;
+  toolRequestId?: string;
   toolName?: string;
   toolArgs?: string;
   toolApprovalId?: string;
@@ -227,15 +233,17 @@ export function upsertAgentToolMessage(
   messages: ChatMsg[],
   fields: AgentToolUpsertFields,
 ): ChatMsg[] {
-  const { toolCallId, toolName } = fields;
+  const { toolCallId, toolName, toolRequestId } = fields;
+  const sameRequest = (m: ChatMsg) => m.toolRequestId === toolRequestId ||
+    (!m.toolRequestId && m.toolName !== "Terminal" && toolName !== "Terminal");
   const existingIdx = toolCallId
     ? messages.findIndex(
-        (m) => m.type === "tool" && m.toolCallId === toolCallId,
+        (m) => m.type === "tool" && m.toolCallId === toolCallId && sameRequest(m),
       )
     : messages.findIndex(
         (m) =>
           m.type === "tool" &&
-          m.toolName === toolName &&
+          sameRequest(m) && m.toolName === toolName &&
           (m.toolStatus === "running" ||
             m.toolStatus === "streaming" ||
             m.toolStatus === "awaiting_input"),
@@ -256,6 +264,8 @@ export function upsertAgentToolMessage(
     type: "tool",
     content: "",
     toolCallId: toolCallId || prevTool?.toolCallId,
+    toolRequestId: toolRequestId ?? prevTool?.toolRequestId,
+    terminalFact: fields.terminalFact ?? prevTool?.terminalFact,
     toolName: prevWins ? (prevTool.toolName ?? toolName) : (toolName ?? prevTool?.toolName),
     toolArgs: prevWins ? (prevTool.toolArgs ?? fields.toolArgs) : (fields.toolArgs ?? prevTool?.toolArgs),
     toolApprovalId: prevWins ? (prevTool.toolApprovalId ?? fields.toolApprovalId) : (fields.toolApprovalId ?? prevTool?.toolApprovalId),
@@ -513,11 +523,14 @@ export function reconcileToolMessages(
   messages: ChatMsg[],
   tools: ToolTerminalState[] | undefined,
   aborted: boolean,
+  requestId?: string,
 ): ChatMsg[] {
   const snapshot = new Map((tools || []).map((t) => [t.toolCallId, t]));
   return messages.map((m) => {
     if (m.type !== "tool") return m;
+    if (requestId && (m.toolRequestId || m.toolName === "Terminal") && m.toolRequestId !== requestId) return m;
     const snap = m.toolCallId ? snapshot.get(m.toolCallId) : undefined;
+    if (snap?.terminalFact) m = { ...m, terminalFact: snap.terminalFact };
     if (snap) {
       if (snap.status === "done") {
         return {

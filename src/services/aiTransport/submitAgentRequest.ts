@@ -76,6 +76,14 @@ export async function submitAgentRequest<State extends ComposerState>(
       keepInput: true,
     });
   const userMessage = message && next.messages.length === transcript.length + 2 ? next.messages.at(-2) : undefined;
+  if (userMessage && request.terminalSessionId && (request.diagnosis || request.diagnosisFollowUp)) {
+    userMessage.diagnosisTarget = request.diagnosisFollowUp ?? { requestId, sessionId: request.terminalSessionId };
+    userMessage.diagnosisTurn = {
+      rootRequestId: userMessage.diagnosisTarget.requestId, requestId, topicId: request.topicId,
+      sessionId: request.terminalSessionId, refs: request.diagnosis?.refs, verificationId: request.verificationId,
+      phase: request.diagnosis ? "analyze" : request.verificationId ? "verify" : "investigate",
+    };
+  }
   const release = register(options.key ?? request.topicId, requestId, compact);
   patch(() => ({ ...previous, ...next }));
   options.onStart?.();
@@ -111,7 +119,7 @@ export async function submitAgentRequest<State extends ComposerState>(
 
   // A short request may already have emitted done before IPC resolves.
   if (!live || (live.requestId !== null && live.requestId !== requestId)) return { status: "stale" } as const;
-  if (input.kind === "message") {
+  if (input.kind === "message" && !request.diagnosis && !request.diagnosisFollowUp) {
     const accepted = acceptSendDraft(live, input.resend || live.attachments !== submitted.attachments, submitted);
     if (accepted !== live) {
       patch(() => live.attachments ? { ...accepted, attachments: [] } : accepted);

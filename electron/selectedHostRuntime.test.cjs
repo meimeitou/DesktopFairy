@@ -45,20 +45,23 @@ it('validates all target identities, uses authoritative names and excludes secre
   }
   expect(validateSelectedHosts(null, settings.sshHosts).errors.selection).toBeTruthy();
 });
-it('selecting B ignores the visible terminal A, even when A is disconnected', async () => {
+it('rejects mixed terminal bindings while preserving independent host selection', async () => {
   const getSessionService = () => { throw new Error('must not inspect A'); };
-  for (const terminalSessionId of ['ssh_a', undefined]) {
-    const env = resolveAgentEnvironment({ topicId: 'terminal:tab', terminalSessionId, selectedHosts: [pick('b')], hostConversationService: svc, getSessionService });
-    expect(env.context).toBe('host');
-    expect(env.hostRuntime.defaultHostId).toBe('b');
-    const names = getEnabledOpenAiToolDefinitions({ toolOverrides: { Terminal: true, bash: true } }, env.context).map((t) => t.function.name);
-    expect(names).not.toContain('Terminal');
-    expect(names).not.toContain('bash');
-    env.hostRuntime.setCwd(env.hostRuntime.topicId, 'b', '/b-only');
-    const result = await tool(env.hostRuntime, {});
-    expect(result.data).toMatchObject({ ok: true, cwd: '/b-only' });
-    expect(result.events.some((e) => e.status === 'awaiting_input')).toBe(false);
-  }
+  const args = { topicId: 'terminal:tab', selectedHosts: [pick('b')], hostConversationService: svc, getSessionService };
+  expect(() => resolveAgentEnvironment({ ...args, terminalSessionId: 'ssh_a' })).toThrow('已绑定终端');
+  expect(() => resolveAgentEnvironment({ ...args, hostConversationService: {
+    ...svc, getTopic: () => ({ terminalTabId: 'tab' }),
+  } })).toThrow('已绑定终端');
+  const env = resolveAgentEnvironment(args);
+  expect(env.context).toBe('host');
+  expect(env.hostRuntime.defaultHostId).toBe('b');
+  const names = getEnabledOpenAiToolDefinitions({ toolOverrides: { Terminal: true, bash: true } }, env.context).map((t) => t.function.name);
+  expect(names).not.toContain('Terminal');
+  expect(names).not.toContain('bash');
+  env.hostRuntime.setCwd(env.hostRuntime.topicId, 'b', '/b-only');
+  const result = await tool(env.hostRuntime, {});
+  expect(result.data).toMatchObject({ ok: true, cwd: '/b-only' });
+  expect(result.events.some((e) => e.status === 'awaiting_input')).toBe(false);
 });
 it('requires explicit hostId for multi-host operations and does not choose the first host', async () => {
   const rt = svc.resolveSelectedHostsRuntime('terminal:tab', [pick('a'), pick('b')]);

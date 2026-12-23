@@ -585,10 +585,22 @@ async function toolSshFile(name, args, deps) {
         return ok({ file_path: remotePath, content });
       }
 
+      const guardWrite = async () => {
+        const editor = require('./sftpEditorService.cjs');
+        if (!editor.hasOpenFiles()) return;
+        const target = { ...connectParams, hostId };
+        editor.assertWritable(target, remotePath);
+        try {
+          editor.assertWritable(target, await sftpCall(sftp, 'realpath', remotePath));
+        } catch (error) {
+          if (error.code !== 2) throw error;
+        }
+      };
+      await guardWrite();
       if (name === 'ssh_write') {
         const write = sdk.createWriteTool('/', { operations: {
           mkdir: () => sftpMkdirp(sftp, path.posix.dirname(remotePath)),
-          writeFile: (_file, content) => writeRemoteFile(sftp, remotePath, content, signal),
+          writeFile: async (_file, content) => { await guardWrite(); return writeRemoteFile(sftp, remotePath, content, signal); },
         } });
         const result = await run(write, { content: args.content });
         return ok({ file_path: remotePath, message: text(result).replaceAll(virtualPath, remotePath) });
@@ -596,7 +608,7 @@ async function toolSshFile(name, args, deps) {
 
       const edit = sdk.createEditTool('/', { operations: {
         access, readFile,
-        writeFile: (_file, content) => sftpWriteFile(sftp, remotePath, Buffer.from(content, 'utf8')),
+        writeFile: async (_file, content) => { await guardWrite(); return sftpWriteFile(sftp, remotePath, Buffer.from(content, 'utf8')); },
       } });
       const result = await run(edit, { edits: args.edits });
       return ok({
@@ -810,6 +822,7 @@ async function toolSshExec(args, deps = {}) {
   const sshService = require('./sshService.cjs');
   let hostOperation = deps.hostOperation || null;
   let target;
+  if (deps.terminalSessionId && !deps.hostRuntime?.commands) return fail('终端目标不可用，未执行命令');
   try {
     if (deps.hostRuntime) {
       deps.hostRuntime.assertValid?.();
@@ -818,12 +831,16 @@ async function toolSshExec(args, deps = {}) {
       const hostName = String(args?.host || '').trim() || null;
       let hostId = String(args?.hostId || '').trim() || null;
       if (hostName) {
-        const resolved = sshService.resolveSshConnection(settings, { hostName });
-        if (hostId && resolved.hostId !== hostId) {
+        const resolvedId = deps.hostRuntime.commands
+          ? deps.hostRuntime.resolveHostIdByName(hostName)
+          : sshService.resolveSshConnection(settings, { hostName }).hostId;
+        if (!resolvedId) return fail('主机名无法唯一确定，请重新选择');
+        if (hostId && resolvedId !== hostId) {
           return fail(`host（${hostName}）与 hostId（${hostId}）指向不同主机，请只提供其一`);
         }
-        hostId = resolved.hostId;
+        hostId = resolvedId;
       }
+      if (deps.hostRuntime.commands) deps.hostRuntime.commands.assertConfirmed(hostId);
       if (!hostId) hostId = deps.hostRuntime.hostId;
       if (!hostId) return fail('请明确指定已保存主机');
       if (hostOperation) {
@@ -883,6 +900,8 @@ async function toolSshExec(args, deps = {}) {
     const sdk = await import('@earendil-works/pi-coding-agent');
     const remoteBash = sdk.createBashTool('/', { operations: {
       async exec(commandToRun, _cwd, { onData, signal, timeout }) {
+        deps.hostRuntime?.commands?.assertConfirmed(target.hostId);
+        if (hostOperation) deps.hostRuntime.assertOperation(hostOperation);
         const { stdout, stderr, exitCode, truncated } = await sshService.execOnSavedHost(
           target.connectParams,
           commandToRun,
@@ -897,6 +916,7 @@ async function toolSshExec(args, deps = {}) {
               const password = attempt === 0 && typeof login === 'string' && login && !/[\r\n\0]/.test(login)
                 ? login
                 : await askSudoPassword({ deps, hostName: target.hostName, attempt, signal: passwordSignal });
+              deps.hostRuntime?.commands?.assertConfirmed(target.hostId);
               if (hostOperation) deps.hostRuntime.assertOperation(hostOperation);
               return password;
             },

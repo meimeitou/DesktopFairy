@@ -1,5 +1,5 @@
 import { readTerminalAgentRecovery, forgetTerminalAgent, hydrateTerminalAgent } from "../shared/terminalAgentRecovery";
-import { Button } from "@cherrystudio/ui";
+import { Button, warning } from "@cherrystudio/ui";
 
 import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { Terminal } from "@xterm/xterm";
@@ -24,6 +24,12 @@ import {
   splitLayoutKey,
   type WorkspaceSplitPaneKind,
 } from "../shared/workspaceSplitRatio";
+import { remoteDrafts } from "../shared/sftp";
+import { RemoteFileEditor } from "../components/terminal/RemoteFileEditor";
+import { discardDiagnosisText, hasReportDraft } from '../shared/terminalDiagnosis';
+import { SshReconnect, archiveScreen, type SshState, type SshArchive } from "../components/terminal/sshReconnect";
+import { TerminalBlocks } from "../components/terminal/terminalBlocks";
+import TerminalCommandBar from "../components/terminal/TerminalCommandBar";
 import TerminalSelectionTooltip from "../components/terminal/TerminalSelectionTooltip";
 import TerminalContextMenu from "../components/terminal/TerminalContextMenu";
 import TerminalSearchBar from "../components/terminal/TerminalSearchBar";
@@ -92,10 +98,10 @@ function fitOpenedTerminal(xterm: TerminalType | null, fitAddon: FitAddon | null
   }
 }
 
-function refreshOpenedTerminal(xterm: TerminalType | null, focus = false) {
+function refreshOpenedTerminal(xterm: TerminalType | null, follow: boolean, focus = false) {
   if (!xterm || xterm.rows < 1) return;
   try {
-    xterm.scrollToBottom();
+    if (follow) xterm.scrollToBottom();
     xterm.refresh(0, xterm.rows - 1);
     if (focus) xterm.focus();
   } catch {
@@ -123,12 +129,14 @@ function TerminalInstance({
   requestPasteConfirm,
   fitKey,
   paneOrder,
+  children,
   onMouseDown,
 }: {
   isActive: boolean;
   visible?: boolean;
   tabId: string;
   paneOrder?: number;
+  children?: React.ReactNode;
   onMouseDown?: () => void;
   cwd?: string;
   launchCommand?: string;
@@ -136,21 +144,33 @@ function TerminalInstance({
   savedHostId?: string;
   terminalSettings: TerminalSettings;
   onSessionReady?: (tabId: string, sessionId: string, kind: "terminal" | "ssh") => void;
-  onSessionEnd?: (tabId: string) => void;
+  onSessionEnd?: (tabId: string, sessionId: string) => void;
   onSessionExit?: (tabId: string) => void;
   onSelectionChange?: (tabId: string, text: string, x: number, y: number) => void;
   onTitleChange?: (tabId: string, title: string) => void;
   onSearchAddonReady?: (tabId: string, xterm: TerminalType, searchAddon: SearchAddon) => void;
   onSearchAddonDispose?: (tabId: string) => void;
   onContextMenu?: (tabId: string, x: number, y: number) => void;
-  requestPasteConfirm: (normalized: string) => Promise<boolean>;
+  requestPasteConfirm: (signal: AbortSignal) => Promise<boolean>;
   fitKey?: string;
 }) {
   const terminalRef = useRef<HTMLDivElement>(null);
   const shellRef = useRef<HTMLDivElement>(null);
   const xtermRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
+  const gutterRef = useRef<HTMLDivElement>(null);
+  const blocksRef = useRef<TerminalBlocks | null>(null);
+  const [blocks, setBlocks] = useState<TerminalBlocks | null>(null);
   const sessionIdRef = useRef<string>("");
+  const reconnect = useRef<SshReconnect | null>(null);
+  const [connection, setConnection] = useState<SshState>();
+  const [archive, setArchive] = useState<SshArchive>();
+  const [reading, setReading] = useState(false);
+  const readingRef = useRef(false);
+  const showHistory = (open: boolean) => {
+    readingRef.current = open;
+    setReading(open);
+  };
   const resizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isActiveRef = useRef(isActive);
   isActiveRef.current = isActive;
@@ -164,283 +184,368 @@ function TerminalInstance({
     if (!terminalRef.current) return;
 
     const isSsh = Boolean(savedHostId || sshHost);
-    const ts = settingsRef.current;
-
-    const css = getComputedStyle(document.documentElement);
-    const token = (name: string) => css.getPropertyValue(name).trim();
-    const xterm = new Terminal({
-      cursorBlink: true,
-      fontSize: ts.fontSize,
-      fontFamily: ts.fontFamily,
-      scrollback: ts.scrollback,
-      cursorStyle: toXtermCursorStyle(ts.cursorStyle),
-      allowProposedApi: true, // SearchAddon decorations + unicode.activeVersion
-      // Ambiguous-width glyphs (roman numerals, some CJK punctuation) need
-      // horizontal rescale for GB18030-style column alignment.
-      rescaleOverlappingGlyphs: true,
-      theme: {
-        background: token("--code-bg") || "#323232",
-        foreground: token("--code-fg") || "#ededed",
-        cursor: token("--code-cursor") || "#3ecf8e",
-        selectionBackground: "rgba(62, 207, 142, 0.45)",
-      },
-    });
-
-    const fitAddon = new FitAddon();
-    xterm.loadAddon(fitAddon);
-    // Unicode 11 East-Asian Width: CJK, emoji, and newer wide chars occupy
-    // 2 cells. Default Unicode 6 under-counts them and overlaps columns.
-    const unicode11 = new Unicode11Addon();
-    xterm.loadAddon(unicode11);
-    xterm.unicode.activeVersion = "11";
-    // WebLinksAddon: http/https URLs become clickable, opened via shell.openExternal.
-    // Reuses the existing `selection:open_url` IPC channel rather than adding a
-    // new `shell:openExternal` channel — same underlying handler, less surface.
-    xterm.loadAddon(new WebLinksAddon((_event, uri) => {
-      void api.invoke("selection:open_url", uri);
-    }));
-    // SearchAddon: Cmd+F 搜索终端缓冲区（含 scrollback）。装饰高亮所有匹配，
-    // 柿色标当前匹配。registry 由父组件持有，搜索弹框通过它访问活跃 tab 的 addon。
-    const searchAddon = new SearchAddon();
-    xterm.loadAddon(searchAddon);
-    onSearchAddonReady?.(tabId, xterm, searchAddon);
-    xterm.open(terminalRef.current);
-    fitOpenedTerminal(xterm, fitAddon);
-
-    xtermRef.current = xterm;
-    fitAddonRef.current = fitAddon;
-
-    // Visual bell — CSS shake animation on the terminal element.
-    xterm.onBell(() => {
-      const bellEl = shellRef.current;
-      if (!bellEl) return;
-      bellEl.classList.remove("terminal-bell-shake");
-      void bellEl.offsetWidth; // force reflow to restart animation
-      bellEl.classList.add("terminal-bell-shake");
-    });
-
-    // Tab title from OSC 0/2 escape sequences (shell sets terminal title).
-    xterm.onTitleChange((title) => {
-      const trimmed = title?.trim();
-      if (trimmed) {
-        onTitleChange?.(tabId, trimmed.slice(0, 30));
-      }
-    });
-
-    // OSC 52 remote clipboard sync (write-only, refuse read for safety).
-    xterm.parser.registerOscHandler(52, (data) => {
-      if (data.startsWith("?")) return false; // reject read requests
-      const b64 = data.includes(";") ? data.split(";").pop() ?? "" : data;
-      if (!b64) return false;
-      try {
-        navigator.clipboard.writeText(atob(b64));
-      } catch { /* ignore malformed base64 */ }
-      return false;
-    });
-
-    const { cols, rows } = xterm;
-    let isMounted = true;
-
-    const createChannel = isSsh ? "ssh:create" : "pty:create";
     const inputChannel = isSsh ? "ssh:input" : "pty:input";
     const resizeChannel = isSsh ? "ssh:resize" : "pty:resize";
-    const killChannel = isSsh ? "ssh:kill" : "pty:kill";
-    const onOutput = isSsh ? api.onSshOutput : api.onPtyOutput;
-    const onExit = isSsh ? api.onSshExit : api.onPtyExit;
-    const kind: "terminal" | "ssh" = isSsh ? "ssh" : "terminal";
+    let isMounted = true;
+    const mountView = () => {
+      let viewActive = true;
+      const ts = settingsRef.current;
 
-    const createSession = async () => {
-      if (isSsh) {
-        if (savedHostId) await flushSettingsSave();
-        if (!isMounted) return {};
-        const settings = getSettingsSnapshot();
-        const host = savedHostId ? settings.sshHosts.find((entry) => entry.id === savedHostId) : sshHost;
-        if (!host) throw new Error("已保存的 SSH 主机不存在");
-        return api.invoke(createChannel, {
-          ...buildSshConnectionParams(host, settings.sshCredentials),
-          savedHostId, cols, rows,
-        });
-      }
-      return api.invoke(createChannel, {
-        cols, rows, cwd: cwd || undefined,
-        initialCommand: launchCommand ? `${launchCommand}\r` : undefined,
-      });
-    };
-    void createSession()
-      .then((result) => {
-        if (!isMounted) {
-          const { sessionId } = result as { sessionId: string };
-          if (sessionId) void api.invoke(killChannel, { sessionId });
-          return;
-        }
-        const { sessionId, error } = result as { sessionId?: string; error?: string };
-        if (error) {
-          xterm.write(`\r\n[${isSsh ? "SSH 连接失败" : "创建进程失败"}: ${error}]\r\n`);
-          return;
-        }
-        if (!sessionId) return;
-        sessionIdRef.current = sessionId;
-        onSessionReady?.(tabId, sessionId, kind);
-      })
-      .catch((err) => {
-        if (isMounted) {
-          xterm.write(`\r\n[${isSsh ? "SSH 连接失败" : "创建进程失败"}: ${err.message || String(err)}]\r\n`);
-        }
+      const background = getComputedStyle(terminalRef.current).getPropertyValue("--terminal-bg").trim();
+      const xterm = new Terminal({
+        cursorBlink: true,
+        fontSize: ts.fontSize,
+        fontFamily: ts.fontFamily,
+        scrollback: ts.scrollback,
+        cursorStyle: toXtermCursorStyle(ts.cursorStyle),
+        allowProposedApi: true, // SearchAddon decorations + unicode.activeVersion
+        // Ambiguous-width glyphs (roman numerals, some CJK punctuation) need
+        // horizontal rescale for GB18030-style column alignment.
+        rescaleOverlappingGlyphs: true,
+        theme: {
+          background,
+          foreground: "#e6e9ef",
+          cursor: "#d7dae0",
+          cursorAccent: background,
+          selectionBackground: "rgba(171, 190, 222, 0.28)",
+          selectionInactiveBackground: "rgba(171, 190, 222, 0.16)",
+          black: "#1e2127", red: "#e06c75", green: "#98c379", yellow: "#e5c07b",
+          blue: "#61afef", magenta: "#c678dd", cyan: "#56b6c2", white: "#abb2bf",
+          brightBlack: "#828997", brightRed: "#ff858f", brightGreen: "#b0db8f", brightYellow: "#f6d597",
+          brightBlue: "#85c8ff", brightMagenta: "#dc98f1", brightCyan: "#7bd6df", brightWhite: "#ffffff",
+        },
       });
 
-    const inputData = xterm.onData((data) => {
-      if (sessionIdRef.current) {
-        api.invoke(inputChannel, { sessionId: sessionIdRef.current, data });
-      }
-    });
+      const fitAddon = new FitAddon();
+      xterm.loadAddon(fitAddon);
+      // Unicode 11 East-Asian Width: CJK, emoji, and newer wide chars occupy
+      // 2 cells. Default Unicode 6 under-counts them and overlaps columns.
+      const unicode11 = new Unicode11Addon();
+      xterm.loadAddon(unicode11);
+      xterm.unicode.activeVersion = "11";
+      // WebLinksAddon: http/https URLs become clickable, opened via shell.openExternal.
+      // Reuses the existing `selection:open_url` IPC channel rather than adding a
+      // new `shell:openExternal` channel — same underlying handler, less surface.
+      xterm.loadAddon(new WebLinksAddon((_event, uri) => {
+        void api.invoke("selection:open_url", uri);
+      }));
+      // SearchAddon: Cmd+F 搜索终端缓冲区（含 scrollback）。装饰高亮所有匹配，
+      // 柿色标当前匹配。registry 由父组件持有，搜索弹框通过它访问活跃 tab 的 addon。
+      const searchAddon = new SearchAddon();
+      xterm.loadAddon(searchAddon);
+      onSearchAddonReady?.(tabId, xterm, searchAddon);
+      xterm.open(terminalRef.current);
+      fitOpenedTerminal(xterm, fitAddon);
 
-    const offOutput = onOutput?.(({ sessionId, data }) => {
-      if (sessionId !== sessionIdRef.current) return;
-      xterm.write(data);
-    });
+      xtermRef.current = xterm;
+      fitAddonRef.current = fitAddon;
 
-    const offExit = onExit?.(({ sessionId }) => {
-      if (sessionId !== sessionIdRef.current) return;
-      const autoClose = isSsh || Boolean(launchCommand);
-      if (!autoClose) {
-        xterm.write("\r\n[进程已退出]\r\n");
-      } else if (isSsh) {
-        xterm.write("\r\n[SSH 连接已断开]\r\n");
-      }
-      sessionIdRef.current = "";
-      onSessionEnd?.(tabId);
-      if (autoClose) onSessionExit?.(tabId);
-    });
+      // Visual bell — CSS shake animation on the terminal element.
+      xterm.onBell(() => {
+        const bellEl = shellRef.current;
+        if (!bellEl) return;
+        bellEl.classList.remove("terminal-bell-shake");
+        void bellEl.offsetWidth; // force reflow to restart animation
+        bellEl.classList.add("terminal-bell-shake");
+      });
 
-    const pasteFromClipboard = async () => {
-      const text = await navigator.clipboard.readText();
-      if (sessionIdRef.current) {
-        const pasted = await pasteTerminalText(xterm, text, requestPasteConfirm);
-        if (pasted && isMounted && isActiveRef.current) xterm.focus();
-      }
-    };
+      // Tab title from OSC 0/2 escape sequences (shell sets terminal title).
+      xterm.onTitleChange((title) => {
+        const trimmed = title?.trim();
+        if (trimmed) {
+          onTitleChange?.(tabId, trimmed.slice(0, 30));
+        }
+      });
 
-    xterm.attachCustomKeyEventHandler((event) => {
-      if (event.metaKey && event.type === "keydown") {
-        if (event.key === "c") {
-          const selection = xterm.getSelection();
-          if (selection) {
-            navigator.clipboard.writeText(selection);
+      // OSC 52 remote clipboard sync (write-only, refuse read for safety).
+      xterm.parser.registerOscHandler(52, (data) => {
+        if (!viewActive || !sessionIdRef.current || data.startsWith("?")) return false; // reject read requests
+        const b64 = data.includes(";") ? data.split(";").pop() ?? "" : data;
+        if (!b64) return false;
+        try {
+          navigator.clipboard.writeText(atob(b64));
+        } catch { /* ignore malformed base64 */ }
+        return false;
+      });
+
+      const inputData = xterm.onData((data) => {
+        if (viewActive && sessionIdRef.current && !readingRef.current) {
+          api.invoke(inputChannel, { sessionId: sessionIdRef.current, data });
+        }
+      });
+
+      const pasteFromClipboard = async () => {
+        const original = sessionIdRef.current;
+        if (!original || readingRef.current) return;
+        const text = await navigator.clipboard.readText();
+        if (!viewActive || sessionIdRef.current !== original) return;
+        if (viewActive && sessionIdRef.current && !readingRef.current) {
+          const pasted = await pasteTerminalText(xterm, text, async () =>
+            await requestPasteConfirm(paste.signal) && viewActive && sessionIdRef.current === original && !readingRef.current);
+          if (pasted && viewActive && sessionIdRef.current === original && isActiveRef.current) xterm.focus();
+        }
+      };
+
+      xterm.attachCustomKeyEventHandler((event) => {
+        if (event.metaKey && event.type === "keydown") {
+          if (event.code === "KeyH" && event.shiftKey && !event.altKey && !event.ctrlKey && !event.isComposing) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!event.repeat) shellRef.current?.querySelector<HTMLButtonElement>(".tc-history-toggle")?.click();
+            return false;
+          }
+          if (event.key.toLowerCase() === "i" && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.isComposing) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!event.repeat) shellRef.current?.querySelector<HTMLButtonElement>(".tc-compose-toggle")?.click();
+            return false;
+          }
+          if (event.key === "c") {
+            const selection = xterm.getSelection();
+            if (selection) {
+              navigator.clipboard.writeText(selection);
+              return false;
+            }
+          }
+          if (event.key === "v") {
+            // 必须显式 preventDefault：attachCustomKeyEventHandler 返回 false
+            // 只阻止 xterm 自身的键盘处理，不会阻止浏览器原生 paste 事件。
+            // 否则浏览器仍会触发 paste → xterm onData → 再次写入 PTY，导致粘贴双份。
+            event.preventDefault();
+            void pasteFromClipboard();
+            return false;
+          }
+          if (event.key === "k") {
+            event.preventDefault();
+            event.stopPropagation(); // Do not also open the workspace palette.
+            if (!sessionIdRef.current) return false;
+            blocksRef.current?.clear();
+            xterm.clear();
             return false;
           }
         }
-        if (event.key === "v") {
-          // 必须显式 preventDefault：attachCustomKeyEventHandler 返回 false
-          // 只阻止 xterm 自身的键盘处理，不会阻止浏览器原生 paste 事件。
-          // 否则浏览器仍会触发 paste → xterm onData → 再次写入 PTY，导致粘贴双份。
-          event.preventDefault();
+        return true;
+      });
+
+      const el = shellRef.current;
+      const handleMouseUp = (e: MouseEvent) => {
+        if (!(e.target instanceof Element) || !e.target.closest(".xterm")) return;
+        const selection = xterm.getSelection();
+        if (selection?.trim() && el) {
+          // copyOnSelect — write to clipboard immediately on selection.
+          navigator.clipboard.writeText(selection);
+          const viewport = terminalRef.current?.parentElement;
+          if (!viewport) return;
+          const rect = viewport.getBoundingClientRect();
+          if (sessionIdRef.current) onSelectionChange?.(tabId, selection, e.clientX - rect.left, e.clientY - rect.top);
+        }
+      };
+      const handleMouseDown = (e: MouseEvent) => {
+        if (e.target instanceof Element && e.target.closest(".terminal-selection-tooltip")) return;
+        onSelectionChange?.(tabId, "", 0, 0);
+      };
+      // Middle-click paste.
+      const handleAuxClick = (e: MouseEvent) => {
+        if (e.button === 1 && e.target instanceof Element && e.target.closest(".xterm")) {
+          e.preventDefault();
           void pasteFromClipboard();
-          return false;
         }
-        if (event.key === "k") {
-          xterm.clear();
-          return false;
-        }
-      }
-      return true;
-    });
-
-    const el = shellRef.current;
-    const handleMouseUp = (e: MouseEvent) => {
-      const selection = xterm.getSelection();
-      if (selection?.trim() && el) {
-        // copyOnSelect — write to clipboard immediately on selection.
-        navigator.clipboard.writeText(selection);
-        const rect = el.getBoundingClientRect();
-        onSelectionChange?.(tabId, selection, e.clientX - rect.left, e.clientY - rect.top);
-      }
-    };
-    const handleMouseDown = () => {
-      onSelectionChange?.(tabId, "", 0, 0);
-    };
-    // Middle-click paste.
-    const handleAuxClick = (e: MouseEvent) => {
-      if (e.button === 1) {
+      };
+      // Only local terminals accept literal paths. SSH drops open a transfer draft.
+      const handleDrop = (e: DragEvent) => {
+        clearDrag();
+        if (e.target instanceof Element && e.target.closest(".sf-panel, .remote-editor")) return;
         e.preventDefault();
-        void pasteFromClipboard();
-      }
-    };
-    // File drop — inject quoted absolute paths into the PTY.
-    const handleDrop = (e: DragEvent) => {
-      e.preventDefault();
-      const files = e.dataTransfer?.files;
-      if (!files?.length) return;
-      const paths: string[] = [];
-      for (const f of Array.from(files)) {
-        const fp =
-          api.getPathForFile?.(f) || (f as File & { path?: string }).path;
-        if (fp) paths.push(fp);
-      }
-      if (!paths.length || !sessionIdRef.current) return;
-      const quoted = paths.map(quoteForUnix).join(" ");
-      api.invoke(inputChannel, { sessionId: sessionIdRef.current, data: quoted });
-    };
-    const handleDragOver = (e: DragEvent) => { e.preventDefault(); };
-    // 右键上下文菜单 — 拦截浏览器默认行为，把坐标交给父组件渲染菜单。
-    const handleContextMenu = (e: MouseEvent) => {
-      e.preventDefault();
-      onContextMenu?.(tabId, e.clientX, e.clientY);
-    };
-    el?.addEventListener("mouseup", handleMouseUp);
-    el?.addEventListener("mousedown", handleMouseDown);
-    el?.addEventListener("auxclick", handleAuxClick);
-    el?.addEventListener("drop", handleDrop);
-    el?.addEventListener("dragover", handleDragOver);
-    el?.addEventListener("contextmenu", handleContextMenu);
+        const files = e.dataTransfer?.files;
+        if (!files?.length) return;
+        if (isSsh) {
+          if (!sessionIdRef.current || readingRef.current) {
+            warning("请先连接 SSH 并返回当前终端");
+            return;
+          }
+          window.dispatchEvent(new CustomEvent("sftp:drop", {
+            detail: { sessionId: sessionIdRef.current, files: Array.from(files) },
+          }));
+          return;
+        }
+        const paths: string[] = [];
+        for (const f of Array.from(files)) {
+          const fp =
+            api.getPathForFile?.(f) || (f as File & { path?: string }).path;
+          if (fp) paths.push(fp);
+        }
+        if (readingRef.current || !paths.length || !sessionIdRef.current) return;
+        const quoted = paths.map(quoteForUnix).join(" ");
+        api.invoke(inputChannel, { sessionId: sessionIdRef.current, data: quoted });
+      };
+      const clearDrag = () => el?.classList.remove("sf-drag");
+      const handleDragOver = (e: DragEvent) => {
+        e.preventDefault();
+        if (e.target instanceof Element && e.target.closest(".sf-panel, .remote-editor")) return clearDrag();
+        if (isSsh && e.dataTransfer?.types.includes("Files")) el?.classList.add("sf-drag");
+      };
+      // 右键上下文菜单 — 拦截浏览器默认行为，把坐标交给父组件渲染菜单。
+      const handleContextMenu = (e: MouseEvent) => {
+        if (e.target instanceof Element && e.target.closest(".terminal-command-bar, .tc-gutter, .sf-panel, .remote-editor, .terminal-search-bar, .terminal-selection-tooltip")) return;
+        e.preventDefault();
+        if (!sessionIdRef.current || readingRef.current) return;
+        onContextMenu?.(tabId, e.clientX, e.clientY);
+      };
+      el?.addEventListener("mouseup", handleMouseUp);
+      el?.addEventListener("mousedown", handleMouseDown);
+      el?.addEventListener("auxclick", handleAuxClick);
+      el?.addEventListener("dragleave", clearDrag);
+      el?.addEventListener("drop", handleDrop);
+      el?.addEventListener("dragover", handleDragOver);
+      el?.addEventListener("contextmenu", handleContextMenu);
 
-    const handleResize = () => {
-      if (resizeTimerRef.current) clearTimeout(resizeTimerRef.current);
-      resizeTimerRef.current = setTimeout(() => {
-        requestAnimationFrame(() => {
-          fitOpenedTerminal(xtermRef.current, fitAddonRef.current);
+      const handleResize = () => {
+        if (resizeTimerRef.current) clearTimeout(resizeTimerRef.current);
+        resizeTimerRef.current = setTimeout(() => {
+          requestAnimationFrame(() => {
+            fitOpenedTerminal(xtermRef.current, fitAddonRef.current);
+          });
+        }, 100);
+      };
+
+      const resizeObserver = new ResizeObserver(handleResize);
+      resizeObserver.observe(terminalRef.current);
+
+      xterm.onResize(({ cols, rows }) => {
+        if (viewActive && sessionIdRef.current) {
+          api.invoke(resizeChannel, {
+            sessionId: sessionIdRef.current,
+            cols,
+            rows,
+          });
+        }
+      });
+
+      return () => {
+        viewActive = false;
+        blocksRef.current?.dispose();
+        blocksRef.current = null;
+        inputData.dispose();
+        el?.removeEventListener("mouseup", handleMouseUp);
+        el?.removeEventListener("mousedown", handleMouseDown);
+        el?.removeEventListener("auxclick", handleAuxClick);
+        el?.removeEventListener("dragleave", clearDrag);
+        el?.removeEventListener("drop", handleDrop);
+        el?.removeEventListener("dragover", handleDragOver);
+        el?.removeEventListener("contextmenu", handleContextMenu);
+        resizeObserver.disconnect();
+        if (resizeTimerRef.current) clearTimeout(resizeTimerRef.current);
+        // 先从父组件 registry 注销，再 dispose xterm。父组件若正持有该 tab 的
+        // searchAddon 引用（例如搜索弹框打开中），需要在此之前清掉，避免 dispose
+        // 后调用已失效的 addon。
+        onSearchAddonDispose?.(tabId);
+        xterm.dispose();
+        xtermRef.current = null;
+        fitAddonRef.current = null;
+        sessionIdRef.current = "";
+      };
+    };
+    let hostLabel: string | undefined;
+    let paste = new AbortController();
+    let releaseView = mountView();
+    let archiveReady = Promise.resolve();
+    const attach = (sessionId: string, reconnected = false) => {
+      if (reconnected) {
+        const focused = terminalRef.current?.contains(document.activeElement);
+        paste = new AbortController();
+        releaseView();
+        releaseView = mountView();
+        if (focused && isActiveRef.current && !readingRef.current) xtermRef.current?.focus();
+        const now = new Date().toLocaleTimeString();
+        xtermRef.current!.writeln(`── ${now} 已重新连接 · 新 Shell ──`);
+      }
+      const controller = new TerminalBlocks(xtermRef.current!, gutterRef.current!, tabId, sessionId);
+      blocksRef.current = controller;
+      setBlocks(controller);
+      sessionIdRef.current = sessionId;
+      onSessionReady?.(tabId, sessionId, isSsh ? "ssh" : "terminal");
+    };
+    const end = (id: string, exited: boolean) => {
+      const term = xtermRef.current;
+      const controller = blocksRef.current;
+      sessionIdRef.current = "";
+      paste.abort();
+      if (term && controller && isSsh && !exited) {
+        term.options.disableStdin = true;
+        const buffer = term.buffer.normal;
+        const wasReading = buffer.viewportY < buffer.baseY;
+        const current = controller.state?.current;
+        const history = current ? [current,...controller.history] : controller.history;
+        const commands = history.map(row => ({ row, line:controller.get(row.commandId)?.start.line ?? -1 }));
+        archiveReady = new Promise<void>(resolve => term.write("", resolve)).then(() => {
+          if (!isMounted || xtermRef.current !== term) return;
+          const snapshot = archiveScreen(term,id,commands);
+          if (snapshot.lines.some(line => line.trim())) setArchive({...snapshot,host:hostLabel});
+          if (wasReading) showHistory(true);
         });
-      }, 100);
-    };
-
-    const resizeObserver = new ResizeObserver(handleResize);
-    resizeObserver.observe(terminalRef.current);
-
-    xterm.onResize(({ cols, rows }) => {
-      if (sessionIdRef.current) {
-        api.invoke(resizeChannel, {
-          sessionId: sessionIdRef.current,
-          cols,
-          rows,
-        });
       }
-    });
-
+      controller?.dispose();
+      blocksRef.current = null;
+      setBlocks(null);
+      onSessionEnd?.(tabId,id);
+      if (exited) onSessionExit?.(tabId);
+    };
+    const output = (frame: import("../shared/terminalDiagnosis").TerminalOutput) => {
+      if (frame.sessionId === sessionIdRef.current) blocksRef.current?.write(frame);
+    };
+    let offOutput: (() => void) | undefined;
+    let offExit: (() => void) | undefined;
+    if (isSsh) {
+      const driver = new SshReconnect({
+        async connect(dial) {
+          await archiveReady;
+          if (savedHostId) await flushSettingsSave();
+          if (!isMounted || !driver.owns(dial.attemptId)) return {};
+          const settings = getSettingsSnapshot();
+          const host = savedHostId ? settings.sshHosts.find(entry => entry.id === savedHostId) : sshHost;
+          if (!host) throw new Error("已保存的 SSH 主机不存在");
+          hostLabel = host.user+"@"+host.host;
+          const {cols,rows} = xtermRef.current!;
+          return api.invoke("ssh:create", {
+            ...(!savedHostId && buildSshConnectionParams(host,settings.sshCredentials)),
+            ...dial,savedHostId,cols,rows,tabId,
+          });
+        },
+        kill: args => { void api.invoke("ssh:kill",{...args,tabId}).catch(() => {}); },
+        ready:attach, output, end, change:setConnection,
+      });
+      reconnect.current = driver;
+      offOutput = api.onSshOutput?.(frame => driver.output(frame), tabId);
+      offExit = api.onSshExit?.(event => driver.exit(event), tabId);
+      queueMicrotask(() => void driver.start());
+    } else {
+      offOutput = api.onPtyOutput?.(output, tabId);
+      offExit = api.onPtyExit?.(({sessionId}) => {
+        if (sessionId !== sessionIdRef.current) return;
+        if (!launchCommand) xtermRef.current?.write("\r\n[进程已退出]\r\n");
+        end(sessionId,!!launchCommand);
+      }, tabId);
+      const {cols,rows} = xtermRef.current!;
+      void api.invoke("pty:create",{tabId,cols,rows,cwd:cwd || undefined,
+        initialCommand:launchCommand ? launchCommand+"\r" : undefined}).then(result => {
+        const {sessionId,error} = result as {sessionId?:string;error?:string};
+        if (!isMounted) {
+          if (sessionId) void api.invoke("pty:kill",{sessionId});
+        } else if (error) xtermRef.current?.writeln("[创建进程失败: " + error + "]");
+        else if (sessionId) attach(sessionId);
+      }).catch(err => { if (isMounted) xtermRef.current?.writeln("[创建进程失败: " + err.message + "]"); });
+    }
     return () => {
       isMounted = false;
-      inputData.dispose();
       offOutput?.();
       offExit?.();
-      el?.removeEventListener("mouseup", handleMouseUp);
-      el?.removeEventListener("mousedown", handleMouseDown);
-      el?.removeEventListener("auxclick", handleAuxClick);
-      el?.removeEventListener("drop", handleDrop);
-      el?.removeEventListener("dragover", handleDragOver);
-      el?.removeEventListener("contextmenu", handleContextMenu);
-      resizeObserver.disconnect();
-      if (resizeTimerRef.current) clearTimeout(resizeTimerRef.current);
-      const endedSessionId = sessionIdRef.current;
-      if (endedSessionId) {
-        api.invoke(killChannel, { sessionId: endedSessionId });
-      }
-      onSessionEnd?.(tabId);
-      // 先从父组件 registry 注销，再 dispose xterm。父组件若正持有该 tab 的
-      // searchAddon 引用（例如搜索弹框打开中），需要在此之前清掉，避免 dispose
-      // 后调用已失效的 addon。
-      onSearchAddonDispose?.(tabId);
-      xterm.dispose();
-      xtermRef.current = null;
-      fitAddonRef.current = null;
-      sessionIdRef.current = "";
+      const id = sessionIdRef.current;
+      paste.abort();
+      reconnect.current?.dispose();
+      reconnect.current = null;
+      if (id && !isSsh) void api.invoke("pty:kill",{sessionId:id});
+      if (id) onSessionEnd?.(tabId,id);
+      releaseView();
     };
   }, [cwd, launchCommand, savedHostId, sshHost, onSessionEnd, onSessionExit, onSessionReady, onSelectionChange, onTitleChange, tabId, onSearchAddonReady, onSearchAddonDispose, onContextMenu, requestPasteConfirm]);
 
@@ -467,10 +572,10 @@ function TerminalInstance({
       // fit() triggers an internal reflow that preserves the viewport's top
       // edge rather than its bottom — call scrollToBottom immediately to
       // correct the apparent "jump to middle" when switching tabs.
-      refreshOpenedTerminal(xterm);
+      refreshOpenedTerminal(xterm, !!sessionIdRef.current && !blocksRef.current?.selected);
       requestAnimationFrame(() => {
         // Second pass after reflow settles, then refresh. Focus only when this pane is focused.
-        refreshOpenedTerminal(xterm, isActiveRef.current);
+        if (xtermRef.current === xterm) refreshOpenedTerminal(xterm, !!sessionIdRef.current && !blocksRef.current?.selected, isActiveRef.current && !readingRef.current);
       });
     };
 
@@ -497,13 +602,13 @@ function TerminalInstance({
     const timer = window.setTimeout(() => {
       const xterm = xtermRef.current;
       if (!fitOpenedTerminal(xterm, fitAddonRef.current) || !xterm) return;
-      refreshOpenedTerminal(xterm);
+      refreshOpenedTerminal(xterm, !!sessionIdRef.current && !blocksRef.current?.selected);
     }, 240);
     return () => window.clearTimeout(timer);
   }, [fitKey, visible]);
 
   useEffect(() => {
-    if (!isActive) return;
+    if (!isActive || readingRef.current) return;
     xtermRef.current?.focus();
   }, [isActive]);
 
@@ -517,9 +622,64 @@ function TerminalInstance({
     >
       {/* xterm 必须挂在无 padding 的内容盒上。FitAddon 读的是父元素 border-box，
           padding 留在外层时画面会按外框尺寸布局，再被内边距挤偏。 */}
-      <div ref={terminalRef} className="terminal-xterm-host" />
+      {(savedHostId || sshHost) && <RemoteFileEditor tabId={tabId} sessionId={blocks?.sessionId} active={isActive} />}
+      <div className="terminal-viewport">
+        <div ref={gutterRef} className="tc-gutter" role="group" aria-label="命令标记" />
+        <div ref={terminalRef} className="terminal-xterm-host" />
+        {children}
+      </div>
+      {connection && connection.phase !== "connected" && <div className="terminal-command-bar ssh-status" role="status">
+        <span title={connection.message}>{connection.message}</span>
+        {connection.phase !== "offline"
+          ? <button onClick={() => reconnect.current?.cancel()}>取消</button>
+          : !connection.blocked && <button className="tc-cta" onClick={() => reconnect.current?.start("manual")}>重新连接</button>}
+      </div>}
+      {blocks && reading && archive && <PreviousShell archive={archive} close={() => {
+        showHistory(false);
+        xtermRef.current?.focus();
+      }}/>}
+      {blocks && <TerminalCommandBar previous={archive ? () => { xtermRef.current?.blur(); showHistory(true); } : undefined} key={blocks.sessionId} blocks={blocks} visible={visible}
+        focusTerminal={() => {
+          if (sessionIdRef.current === blocks.sessionId && shellRef.current?.getClientRects().length) xtermRef.current?.focus();
+        }}
+        screen={() => xtermRef.current ? captureTerminalSnapshot(xtermRef.current, "screen") : undefined} />}
     </div>
   );
+}
+
+function PreviousShell({archive,close}: {archive:SshArchive;close:()=>void}) {
+  const view = useRef<HTMLPreElement>(null);
+  const [query, setQuery] = useState("");
+  const [found, setFound] = useState(-1);
+  function reveal(index: number) {
+    const element = view.current;
+    if (element) element.scrollTop = index * parseFloat(getComputedStyle(element).lineHeight);
+  }
+  useEffect(() => reveal(archive.anchor),[archive]);
+  const matches = query ? archive.lines.flatMap((line,i) => line.toLowerCase().includes(query.toLowerCase()) ? [i] : []) : [];
+  function next() {
+    const line = matches.find(i => i>found) ?? matches[0];
+    if (line != null) {setFound(line); reveal(line);}
+  }
+  return <section className="ssh-archive" aria-label="上次连接" onKeyDown={e => {
+    if (e.key === "Escape") { e.stopPropagation(); close(); }
+  }}>
+    <header><strong>上次连接 · {archive.host && archive.host+" · "}{new Date(archive.time).toLocaleTimeString()}</strong>
+      <span>只读{archive.truncated && " · 已截断"}</span>
+      <button onClick={close}>返回当前终端</button></header>
+    <div>
+      <select aria-label="上次命令" value="" onChange={e => reveal(Number(e.target.value))}>
+        <option value="">定位命令</option>
+        {archive.commands.map(({row,line}) => <option key={row.commandId} value={line} disabled={line<0 || line>=archive.lines.length}>
+          {new Date(row.startedAt).toLocaleTimeString()} · {row.source === "agent" ? "Pi " : ""}{row.label ?? "命令"} · {row.exitCode ?? "结果未知"}
+        </option>)}
+      </select>
+      <input autoFocus aria-label="搜索上次输出" placeholder="搜索上次输出" value={query}
+        onChange={e => {setQuery(e.target.value);setFound(-1);}} onKeyDown={e => { if (e.key==="Enter") next(); }}/>
+      <button disabled={!matches.length} onClick={next}>{query ? matches.length+" 处 · 下一个" : "查找"}</button>
+    </div>
+    <pre ref={view}>{archive.lines.map((text,i) => <span key={i} className={found===i ? "selected" : ""}>{text}{"\n"}</span>)}</pre>
+  </section>;
 }
 
 export default function TerminalPage({
@@ -620,6 +780,7 @@ export default function TerminalPage({
     tabId: string;
   } | null>(null);
   const [contextMenu, setContextMenu] = useState<{
+    sessionId?: string;
     x: number;
     y: number;
     tabId: string;
@@ -642,9 +803,11 @@ export default function TerminalPage({
     commitAppSettings((prev) => ({ ...prev, ...patch }));
   }, []);
 
-  const pasteCommandToTab = useCallback((tabId: string, command: string) => {
+  const pasteCommandToTab = useCallback((tabId: string, command: string, expectedId?: string) => {
     const session = sessionMapRef.current.get(tabId);
+    if (expectedId && expectedId !== session?.sessionId) return false;
     if (!session) {
+      if (tabsRef.current.find(t => t.id === tabId)?.kind !== "terminal") return false;
       const queue = pendingCommandMapRef.current.get(tabId) ?? [];
       queue.push(command);
       pendingCommandMapRef.current.set(tabId, queue);
@@ -674,18 +837,22 @@ export default function TerminalPage({
     (tabId: string, sessionId: string, kind: "terminal" | "ssh") => {
       sessionMapRef.current.set(tabId, { sessionId, kind });
       setTerminalSession(tabId, sessionId);
-      flushPendingCommands(tabId);
+      if (kind === "terminal") flushPendingCommands(tabId);
+      else pendingCommandMapRef.current.delete(tabId);
     },
     [flushPendingCommands],
   );
 
-  const handleSessionEnd = useCallback((tabId: string) => {
+  const handleSessionEnd = useCallback((tabId: string, id: string) => {
+    if (sessionMapRef.current.get(tabId)?.sessionId !== id) return;
+    setContextMenu(menu => menu?.tabId === tabId ? null : menu);
+    setSelectionTip(tip => tip?.tabId === tabId ? null : tip);
     sessionMapRef.current.delete(tabId);
     pendingCommandMapRef.current.delete(tabId);
-    setTerminalSession(tabId, null);
+    setTerminalSession(tabId, null, id);
   }, []);
 
-  // SSH 会话退出时自动关闭对应 tab。用 ref 持有 activeTabId 保持稳定 identity，
+  // 仅正常退出时自动关闭 SSH 标签。用 ref 持有 activeTabId 保持稳定 identity，
   // 否则 activeTabId 变化会让 TerminalInstance 的 useEffect 重建终端。
   const activeTabIdRef = useRef(activeTabId);
   activeTabIdRef.current = activeTabId;
@@ -710,6 +877,7 @@ export default function TerminalPage({
     if (idx < 0) return;
     const nextTabs = prev.filter((t) => t.id !== id);
     const closed = prev[idx];
+    discardDiagnosisText(id);
     forgetTerminalAgent(id);
     recoveredTabIds.current.delete(id);
     setAwaitingReconnect((prev) => { const next = new Set(prev); next.delete(id); return next; });
@@ -763,7 +931,8 @@ export default function TerminalPage({
   const handleSessionExit = useCallback((tabId: string) => {
     const tab = tabsRef.current.find((t) => t.id === tabId);
     if (!tab) return;
-    if (recoveredTabIds.current.has(tabId)) {
+    if (remoteDrafts.has(tabId)) return;
+    if (hasReportDraft(tabId) || recoveredTabIds.current.has(tabId)) {
       setAwaitingReconnect((prev) => new Set([...prev, tabId]));
       return;
     }
@@ -988,7 +1157,7 @@ export default function TerminalPage({
       return false;
     });
     // 走统一关闭入口：它负责 topicStatus / activityAt / 抽屉与浮层的复位。
-    for (const tab of doomed) closeTabById(tab.id);
+    for (const tab of doomed) if (!remoteDrafts.has(tab.id)) closeTabById(tab.id);
   }, [topics, settings.sshHosts, closeTabById]);
 
   // 兜底：activeTabId 失效（标签被裁剪/关闭）时落到最后一个标签。
@@ -1041,7 +1210,7 @@ export default function TerminalPage({
   const handleContextMenu = useCallback(
     (tabId: string, cx: number, cy: number) => {
       setSelectionTip(null);
-      setContextMenu({ x: cx, y: cy, tabId });
+      setContextMenu({ x: cx, y: cy, tabId, sessionId:sessionMapRef.current.get(tabId)?.sessionId });
     },
     [],
   );
@@ -1059,7 +1228,7 @@ export default function TerminalPage({
   const handleContextFillPassword = useCallback(
     (cred: SshCredential) => {
       if (!contextMenu) return;
-      pasteCommandToTab(contextMenu.tabId, cred.password || "");
+      if (!contextMenu.sessionId || !pasteCommandToTab(contextMenu.tabId, cred.password || "",contextMenu.sessionId)) return;
       requestAnimationFrame(() => {
         searchRegistryRef.current.get(contextMenu.tabId)?.xterm.focus();
       });
@@ -1126,23 +1295,28 @@ export default function TerminalPage({
       return;
     }
     const session = sessionMapRef.current.get(id);
+    let detail = "";
     if (session) {
       const channel = session.kind === "ssh" ? "ssh:busy" : "pty:busy";
       try {
         const result = (await api.invoke(channel, { sessionId: session.sessionId })) as {
+          forwarding?: number;
+          transferring?: boolean;
           busy?: boolean;
           comm?: string;
         };
         if (result?.busy) {
-          const detail = result.comm
-            ? `「${result.comm}」正在运行，`
-            : "有命令正在执行，";
-          if (!(await confirm({ title: "关闭终端", content: `${detail}确定关闭此终端标签页吗？` }))) return;
+          detail = result.comm ? `「${result.comm}」正在运行。` : "有命令正在执行。";
         }
+        if (result?.forwarding) detail += `关闭将停止 ${result.forwarding} 条端口转发。`;
+        if (result?.transferring) detail += "关闭将取消正在进行的文件传输。";
       } catch {
-        if (!(await confirm({ title: "关闭终端", content: "无法确认终端状态，确定关闭此标签页吗？" }))) return;
+        detail = "无法确认终端状态。";
       }
     }
+    if (remoteDrafts.has(id)) detail += "关闭后会丢失未保存的远程文件草稿。";
+    if (hasReportDraft(id)) detail += "关闭后会丢失未保存的排障报告。";
+    if (detail && !(await confirm({title:"关闭终端",content:detail+"确定关闭此标签页吗？"}))) return;
     closeTabById(id);
   }, [closeTabById, confirm]);
 
@@ -1204,8 +1378,9 @@ export default function TerminalPage({
     [topics, handleDeleteConversation, requestCloseTab],
   );
 
-  const requestPasteConfirm = useCallback(async () => {
+  const requestPasteConfirm = useCallback(async (signal: AbortSignal) => {
     return confirm({
+      signal,
       title: "粘贴多行内容",
       okText: "粘贴",
       focusConfirm: true,
@@ -1301,7 +1476,7 @@ export default function TerminalPage({
 
   const effectiveSidebarCollapsed = hideSidebar || sidebarCollapsed;
   const paneVisible = (tabId: string) => (
-    visibleTabIds?.length ? visibleTabIds.includes(tabId) : tabId === activeTabId || tabId === companionTabId
+    visibleTabIds ? visibleTabIds.includes(tabId) : tabId === activeTabId || tabId === companionTabId
   );
   const splitPanes = (visibleTabIds?.length ?? 0) > 1 || Boolean(companionTabId);
   const splitPaneIds = visibleTabIds?.length ? visibleTabIds : [activeTabId, companionTabId].filter((id): id is string => Boolean(id));
@@ -1520,7 +1695,7 @@ export default function TerminalPage({
             if (awaitingReconnect.has(tab.id)) {
               return <div key={tab.id} className={`terminal-instance${paneVisible(tab.id) ? " active" : ""}${paneFocused(tab.id) ? " focused" : ""}`} data-split-side={paneOrder(tab.id) == null ? undefined : paneOrder(tab.id) === 0 ? "left" : "right"} style={paneOrder(tab.id) == null ? undefined : { order: paneOrder(tab.id) }} onMouseDown={() => focusPaneTab(tab.id)}>
                 <div className="terminal-agent-recovery">
-                  <p>已恢复待处理补充。请重新连接终端后手动继续，原终端运行状态不会恢复。</p>
+                  <p>{hasReportDraft(tab.id) ? "终端已退出，未保存的报告可从排障记录中恢复。" : "已恢复待处理补充。请重新连接终端后手动继续，原终端运行状态不会恢复。"}</p>
                   <Button onClick={() => setAwaitingReconnect((prev) => {
                     const next = new Set(prev);
                     next.delete(tab.id);
@@ -1552,37 +1727,44 @@ export default function TerminalPage({
                 onContextMenu={handleContextMenu}
                 requestPasteConfirm={requestPasteConfirm}
                 fitKey={`plain:side:${effectiveSidebarCollapsed ? "folded" : "open"}:${paneVisible(tab.id) ? "on" : "off"}:${splitPanes ? "split" : "single"}`}
-              />
+              >
+                {tab.id === activeTabId && searchEntry && (
+                  <TerminalSearchBar
+                    xterm={searchEntry.xterm}
+                    searchAddon={searchEntry.searchAddon}
+                    onClose={() => setSearchEntry(null)}
+                  />
+                )}
+                {tab.id === activeTabId && selectionTip?.tabId === tab.id && (
+                  <TerminalSelectionTooltip
+                    text={selectionTip.text}
+                    x={selectionTip.x}
+                    y={selectionTip.y}
+                    onDiagnose={() => {
+                      window.dispatchEvent(new CustomEvent("terminal:diagnose", { detail: { tabId: selectionTip.tabId, selection: selectionTip.text } }));
+                      setSelectionTip(null);
+                    }}
+                    onAddToChat={() => {
+                      const text = selectionTip.text;
+                      const tabId = selectionTip.tabId;
+                      setSelectionTip(null);
+                      void openBoundHostSession(tabId, "left").then(() => {
+                        window.dispatchEvent(new CustomEvent("chat:insert-input", { detail: text }));
+                      });
+                    }}
+                    onClose={() => setSelectionTip(null)}
+                  />
+                )}
+              </TerminalInstance>
             );
           })}
-          {searchEntry && (
-            <TerminalSearchBar
-              xterm={searchEntry.xterm}
-              searchAddon={searchEntry.searchAddon}
-              onClose={() => setSearchEntry(null)}
-            />
-          )}
-          {selectionTip && selectionTip.tabId === activeTabId && (
-            <TerminalSelectionTooltip
-              text={selectionTip.text}
-              x={selectionTip.x}
-              y={selectionTip.y}
-              onAddToChat={() => {
-                const text = selectionTip.text;
-                const tabId = selectionTip.tabId;
-                setSelectionTip(null);
-                void openBoundHostSession(tabId, "left").then(() => {
-                  window.dispatchEvent(new CustomEvent("chat:insert-input", { detail: text }));
-                });
-              }}
-              onClose={() => setSelectionTip(null)}
-            />
-          )}
           {contextMenu && contextMenu.tabId === activeTabId && (
             <TerminalContextMenu
               x={contextMenu.x}
               y={contextMenu.y}
               credentials={settings.sshCredentials}
+              onDiagnose={() => window.dispatchEvent(new CustomEvent("terminal:diagnose", { detail: { tabId: contextMenu.tabId } }))}
+              focusTerminal={() => searchRegistryRef.current.get(contextMenu.tabId)?.xterm.focus()}
               onSearch={handleContextSearch}
               onFillPassword={handleContextFillPassword}
               onClose={() => setContextMenu(null)}

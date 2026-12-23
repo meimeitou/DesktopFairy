@@ -5,7 +5,8 @@ function emit() {
   for (const listener of listeners) listener();
 }
 
-export function setTerminalSession(tabId: string, sessionId: string | null) {
+export function setTerminalSession(tabId: string, sessionId: string | null, expectedSessionId?: string) {
+  if (expectedSessionId && sessions.get(tabId) !== expectedSessionId) return;
   if (!tabId) return;
   if (!sessionId) {
     if (!sessions.has(tabId)) return;

@@ -30,7 +30,8 @@ function buildTerminalEnvSection(terminalState) {
   let envLine = '你仍是当前默认助手。当前对话绑定了旁边这个终端标签。用户说的「本机」默认指' + boundHost +
     '。询问应用、进程、配置或路径时，就在这个终端里查，不要再问要在哪台机器上执行。';
   if (remote) {
-    envLine += '路径、操作系统和已安装工具以这台绑定主机为准。本地文件工具 read/write/edit/find/ls/grep 始终读写安装 DesktopFairy 的这台电脑；用户说的「本机」此时指绑定主机，不要用这些本地文件工具去操作绑定主机上的文件，改用 Terminal 或 ssh_*。';
+    if (terminalState.reconnected) envLine += 'SSH 已重新连接，当前是新 Shell。上一次连接的目录和结果仅供参考。先核实当前状态，不得自动重放旧命令。';
+    envLine += '路径、操作系统和已安装工具以这台绑定主机为准。本地文件工具 read/write/edit/find/ls/grep 始终读写安装 DesktopFairy 的这台电脑；用户说的「本机」此时指绑定主机，不要用这些本地文件工具去操作绑定主机上的文件，当前会话的命令只用 Terminal，远程文件使用相应的 SSH 文件工具。';
   } else {
     envLine += '本地文件工具读写的就是这台绑定主机。';
   }
@@ -77,17 +78,22 @@ function formatSavedHostLines(sshHosts) {
 function buildSavedHostSection(sshHosts, hostInfo, context) {
   let section =
     '## 已保存主机（ssh_*）\n\n' +
-    'ssh_* 由本软件直接连接已保存主机，与当前是主机对话还是终端对话无关。\n' +
+    'ssh_* 独立连接已保存主机，不共享交互终端的 Shell 环境。\n' +
     formatSavedHostLines(sshHosts) +
     '\n\n' +
-    '用户指定机器并要求连接或操作时，必须先调用 ssh_hosts(action="list") 获取当前已保存列表，核对名称、地址、端口和登录账号；上面的启动快照不能替代列表查询。本轮已获取且未变更的列表可以复用，主机配置变更后必须重新获取。\n' +
+    '使用 ssh_* 操作用户点名的已保存主机前，必须先调用 ssh_hosts(action="list") 获取当前已保存列表，核对名称、地址、端口和登录账号；上面的启动快照不能替代列表查询。本轮已获取且未变更的列表可以复用，主机配置变更后必须重新获取。\n' +
     '用户口中的“机器 id”只是目标线索，可能是简称、别名、部分 IP、分组或用途描述，不一定是工具的 hostId。你必须结合完整列表中的名称、地址、账号、分组与对话上下文，理解用户意图并筛选最可能的候选；不要机械地将原话作为 hostId，也不要只因字面不匹配就认定机器不存在。\n' +
     '对于推断得到的候选，即使只有一台，也先通过 AskUserQuestion 澄清目标：保留用户原始描述，展示候选的名称、账号@地址:端口及简短推荐理由，允许用户选择其他目标。无法筛选时先询问缺失线索，不要随意展示列表前几台作为推荐。确认后只使用列表返回的真实 hostId；需要 host 参数时使用已保存的完整名称。示例：用户说“生产的 8.21”，先从列表筛选对应环境与地址的机器，确认具体主机后再传它的真实 hostId，不要直接传“生产的 8.21”。\n' +
     '目标缺失、重名、仅模糊匹配、用户描述不完整或名称与地址/账号不一致时，先通过 AskUserQuestion 澄清目标，确认前不得执行。不得猜测地址、登录账号或凭据，也不得将未匹配目标静默替换成当前绑定主机。目标尚未保存时，先询问配置，再经用户批准通过 ssh_hosts 保存后重查列表。\n';
   if (context === 'host') {
     section += '当前是主机对话，没有可见终端，不能使用 Terminal。命令和文件都走 ssh_*。\n';
   }
-  if (hostInfo) {
+  if (isBoundTerminalContext(context)) {
+    section += '当前终端执行命令只用 Terminal。ssh_exec 仅可用于本轮明确确认的另一台已保存主机。';
+    section += hostInfo
+      ? `当前绑定的已保存主机为 ${hostInfo.defaultHostName}。仅操作其远程文件时可省略 hostId，文件工具目录为 ${hostInfo.cwd || '配置账号的 home 目录'}。\n`
+      : '此终端没有默认的已保存 SSH 目标。不要根据终端地址猜测 hostId。\n';
+  } else if (hostInfo) {
     section +=
       `绑定主机：${hostInfo.defaultHostName}，登录账号：${hostInfo.defaultHostUser || '（配置账号）'}。` +
       '用户明确指当前绑定主机时，工具的 `hostId` 可省略，不必重复询问。用户点名其他主机时，先查列表并结合上下文筛选；目标模糊时先确认，目标明确后再使用列表中的真实 hostId。工具已经询问的内容不要再重复询问。\n' +
@@ -170,10 +176,10 @@ function buildAgentSystemPrompt(agentConfig, context = 'local', terminalState = 
   }
   if (isBoundTerminalContext(context)) {
     parts.push(
-      '## 终端操作\n\n你可以使用 Terminal 工具将 shell 命令发送到用户当前可见的终端执行，命令输出会实时显示在用户终端中，同时返回给你用于判断下一步操作。在当前终端会话中，所有 shell 命令都必须通过 Terminal 工具执行；发送命令前确保意图明确，命令执行结果（包括 exit code）会返回给你。过长的输出会被截断，如需完整输出请缩小命令范围。'
+      enabledToolNames.includes('Terminal') ? '## 终端操作\n\n你可以使用 Terminal 工具将 shell 命令发送到用户当前可见的终端执行，命令输出会实时显示在用户终端中，同时返回给你用于判断下一步操作。在当前终端会话中，所有 shell 命令都必须通过 Terminal 工具执行；发送命令前确保意图明确，命令执行结果（包括 exit code）会返回给你。过长的输出会被截断，如需完整输出请缩小命令范围。' : '## 终端操作\n\n本轮未开放 Terminal，不能执行当前主机命令。'
     );
     parts.push(
-      '当前标签上的 shell 命令只用 Terminal，不要在 Terminal 里再执行 ssh 或 scp。本地文件工具 read/write/edit/find/ls/grep 始终读写安装 DesktopFairy 的这台电脑。已保存主机上的文件和命令只用 ssh_*。从另一台已保存主机读取并写回当前标签时，用 ssh_read 读取，再用 Terminal 写入。Terminal 跟随当前交互会话，包括二次 SSH、sudo、容器；ssh_* 使用已保存主机的配置账号和自己的工作目录，不跟随终端里的 cd 或登录变化。'
+      '当前标签上的 shell 命令只用 Terminal，不要在 Terminal 里再执行 ssh 或 scp。本地文件工具 read/write/edit/find/ls/grep 始终读写安装 DesktopFairy 的这台电脑。当前主机禁止通过 ssh_exec 另开连接。只有用户明确指定其他主机且本轮确认后，才可用 ssh_exec。终端未就绪、用户拒绝、接管或中断时停止操作，说明原因，不得自动重试或切换工具。从另一台已保存主机读取并写回当前标签时，用 ssh_read 读取，再用 Terminal 写入。Terminal 跟随当前交互会话，包括二次 SSH、sudo、容器；ssh_* 使用已保存主机的配置账号和自己的工作目录，不跟随终端里的 cd 或登录变化。'
     );
     parts.push(buildTerminalEnvSection(terminalState));
   }

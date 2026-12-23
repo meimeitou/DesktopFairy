@@ -209,9 +209,48 @@ function createHostConversationService({
       grants: hostId ? { [hostId]: session.savedHostFingerprint } : {},
       cwdByHost: {},
     };
+    // Unlike host grants, independent command targets are confirmed for this
+    // request only. The runtime belongs to one stream, even across tool copies.
+    const confirmed = new Map();
+    let stopped = false;
+    function endpoint(h) {
+      const address = String(h.host || '').trim().toLowerCase().replace(/\.$/, '').replace(/^\[(.*)\]$/, '$1');
+      return JSON.stringify([address, Number(h.port || 22)]);
+    }
+    const bound = session.remoteHost ? {host: session.remoteHost, port: session.remotePort} : host;
+    const commands = {
+      stop() { stopped = true; },
+      pinInput() {
+        const epoch = session.manualEpoch;
+        return () => {
+          commands.assertActive();
+          if (session.manualEpoch !== epoch) {
+            stopped = true;
+            throw new Error('等待期间用户已操作终端，未发送命令。');
+          }
+        };
+      },
+      assertActive() {
+        validate();
+        if (stopped) throw new Error('本轮终端操作已停止，未执行命令。请等待用户重新发起请求。');
+      },
+      checkTarget(targetId) {
+        commands.assertActive();
+        const target = targetId && findHost(targetId);
+        if (!target || targetId === hostId || (bound && endpoint(target) === endpoint(bound))) {
+          throw new Error('未执行。当前主机命令只能使用绑定的 Terminal，独立 SSH 仅用于明确指定的其他主机。');
+        }
+        return operationFingerprintOf(targetId);
+      },
+      confirm(targetId) { confirmed.set(targetId, commands.checkTarget(targetId)); },
+      isConfirmed(targetId) { return commands.checkTarget(targetId) === confirmed.get(targetId); },
+      assertConfirmed(targetId) {
+        if (!commands.isConfirmed(targetId)) throw new Error('本轮尚未确认独立 SSH 目标或其配置已变化，未执行命令。');
+      },
+    };
     const id = `terminal-session:${sessionId}`;
     return {
-      topicId: id, hostId, defaultHostId: hostId,
+      topicId: id, hostId, defaultHostId: hostId, commands,
       hostName: host?.name, hostUser: host?.user,
       assertValid: validate,
       describeHost, fingerprintOf, resolveConnectParams, resolveHostIdByName, searchSavedHosts, listSavedHosts, applyHostSettingsMutation, forceApproval,

@@ -1,0 +1,214 @@
+.terminal-instance[data-sf-docked] {
+  padding-right: var(--sf-width);
+}
+.sf-panel {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: var(--sf-width, 316px);
+  max-width: 100%;
+  z-index: 15;
+  background: var(--content-bg);
+  color: var(--bone-300);
+  border-left: 1px solid var(--hairline);
+  padding: 12px;
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+}
+.sf-panel strong {
+  color: var(--bone-100);
+  font-size: 13px;
+}
+.sf-panel button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.sf-panel button:hover,
+.sf-panel button[aria-pressed="true"],
+.sf-panel .tc-cta,
+.sf-entry[data-selected="true"] {
+  color: var(--persimmon-bright);
+  background: var(--persimmon-soft);
+}
+.sf-panel .tc-cta {
+  justify-content: center;
+}
+.sf-panel button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.sf-panel span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sf-panel input[type="checkbox"] {
+  accent-color: var(--persimmon-bright);
+  cursor: pointer;
+}
+.sf-panel .sf-list {
+  flex: 1;
+  min-height: 36px;
+}
+.sf-panel .sf-progress {
+  max-height: 35%;
+  overflow: auto;
+  flex-shrink: 0;
+}
+.sf-panel .sf-job .sf-row {
+  flex-wrap: wrap;
+}
+.sf-panel .sf-job span {
+  min-width: 62px;
+}
+.sf-panel .sf-resize {
+  display: none;
+}
+[data-sf-docked] .sf-resize {
+  display: block;
+  position: absolute;
+  inset: 0 auto 0 -4px;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.sf-resize:hover {
+  background: var(--persimmon-soft);
+}
+.sf-entry {
+  height: 28px;
+  border-radius: 6px;
+  padding-right: 5px;
+}
+.sf-entry:hover {
+  background: var(--code-bg);
+}
+.workspace-tab-menu.sf-context {
+  min-width: 184px;
+  max-width: 240px;
+  z-index: 120;
+}
+.sf-context-title {
+  padding: 5px 8px 7px;
+  color: var(--bone-400);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sf-context .sf-danger {
+  color: #ff8e82;
+}
+.sf-context .sf-danger:hover {
+  background: #ff69521a;
+}
+.sf-context button:focus-visible {
+  outline: 1px solid var(--persimmon-bright);
+}
+.sf-name svg {
+  flex-shrink: 0;
+}
+.sf-heading {
+  height: 26px;
+}
+.sf-panel .tc-failure {
+  color: var(--persimmon-bright);
+}
+.sf-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sf-row input[type="text"],
+.sf-row input:not([type]) {
+  flex: 1;
+  min-width: 0;
+  background: var(--code-bg);
+  color: inherit;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 6px;
+  padding: 6px;
+}
+.sf-list,
+.sf-picked {
+  overflow: auto;
+  border-block: 1px solid var(--hairline);
+  padding: 6px 0;
+}
+.sf-picked {
+  max-height: 110px;
+  flex-shrink: 0;
+}
+.sf-name {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+.sf-progress {
+  overflow-wrap: anywhere;
+}
+.sf-job progress {
+  width: 18%;
+  accent-color: var(--persimmon-bright);
+}
+.sf-job + .sf-job {
+  border-top: 1px solid var(--hairline);
+}
+.terminal-xterm-host.sf-drag::after {
+  content: "松开以上传到 SSH 主机";
+  position: absolute;
+  inset: 10px;
+  display: grid;
+  place-items: center;
+  background: var(--ink-900);
+  opacity: 0.92;
+  border: 1px dashed var(--persimmon-bright);
+  color: var(--bone-100);
+  border-radius: 12px;
+  z-index: 9;
+  pointer-events: none;
+}
+.sf-path {
+  overflow-wrap: anywhere;
+  max-height: 72px;
+  overflow: auto;
+  user-select: text;
+  flex-shrink: 0;
+}
+.sf-root, .sf-panel button.sf-root {
+  color: var(--amber);
+  font-size: 11px;
+  font-weight: 500;
+}
+.sf-panel .sf-error {
+  color: var(--rust-bright);
+  overflow-wrap: anywhere;
+}
+.sf-password input {
+  flex: 1;
+  min-width: 0;
+  background: var(--settings-card);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  padding: 6px 8px;
+  color: var(--bone-100);
+}
+.sf-password input:focus {
+  outline: 1px solid var(--persimmon-bright);
+  box-shadow: none;
+}

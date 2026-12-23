@@ -1,4 +1,4 @@
-import { Button, ToastProvider, ToastViewport } from "@cherrystudio/ui";
+import { Button, ToastProvider } from "@cherrystudio/ui";
 import { Columns2, X } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
@@ -508,7 +508,7 @@ function ChatWindow() {
                     <TerminalPage
                       hideSidebar
                       splitWithChat={splitActive && chatPaneTopics.length > 0}
-                      visibleTabIds={terminalVisible ? terminalPaneIds : undefined}
+                      visibleTabIds={terminalVisible && !nav.settingsOpen ? terminalPaneIds : []}
                       focusedTabId={terminalFocused ? focusedTab?.refId ?? null : null}
                       isActive={terminalVisible && terminalFocused && !nav.settingsOpen}
                     />
@@ -568,7 +568,6 @@ export default function ChatApp() {
   return (
     <ToastProvider>
       <ChatWindow />
-      <ToastViewport />
     </ToastProvider>
   );
 }

@@ -520,7 +520,7 @@ function surfaceForTab(tab: WorkspaceTab) {
   void window.electronAPI?.invoke("browser:ui", { action: "activate", tabId: tab.refId });
 }
 
-export function activateWorkspaceTab(tabIdValue: string) {
+export function activateWorkspaceTab(tabIdValue: string, options?: { restoreHostSplit?: boolean }) {
   const tab = state.tabs.find((item) => item.id === tabIdValue);
   if (!tab) return;
   releaseWorkspaceTabHold();
@@ -534,7 +534,7 @@ export function activateWorkspaceTab(tabIdValue: string) {
   });
   emit();
   surfaceForTab(tab);
-  requestBoundHostSplit(tab);
+  if (options?.restoreHostSplit !== false) requestBoundHostSplit(tab);
 }
 
 export function focusWorkspaceSplitPane(side: WorkspaceSplitSide) {

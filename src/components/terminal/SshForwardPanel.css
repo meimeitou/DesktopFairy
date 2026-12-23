@@ -1,0 +1,152 @@
+.fw-root {
+  display: flex;
+  flex: none;
+}
+.fw-toggle {
+  anchor-name: --forward;
+}
+.fw-root .fw-toggle b {
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.tc-popover.fw-panel {
+  position-anchor: --forward;
+  --panel-width: 384px;
+  --panel-height: 500px;
+  padding: 0;
+}
+.fw-head,
+.fw-actions,
+.fw-line,
+.fw-route {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.fw-head {
+  position: sticky;
+  top: 0;
+  background: var(--content-bg);
+  padding: 2px 6px 2px 12px;
+  border-bottom: 1px solid var(--hairline);
+}
+.fw-head button { height: 24px; }
+.fw-head strong {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 500;
+  flex: none;
+}
+.fw-head span {
+  font-size: 11px;
+  text-align: right;
+}
+.fw-panel form {
+  padding: 12px;
+}
+.fw-panel > [role="alert"] {
+  margin: 0;
+  padding: 0 12px 10px;
+}
+.fw-head span,
+.fw-line small,
+.fw-panel p {
+  opacity: 0.76;
+}
+.fw-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+.fw-rule {
+  padding: 0 12px 8px;
+}
+.fw-line {
+  margin: 0 -12px;
+  padding: 8px 12px;
+  background: var(--settings-card);
+}
+.fw-line small {
+  font-size: 11px;
+}
+.fw-line i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--bone-500, #929292);
+}
+.fw-rule[data-listening="true"] i {
+  background: #85c89d;
+}
+.fw-rule[data-error="true"] i {
+  background: #ffab89;
+}
+.fw-root [role="alert"],
+.fw-root .fw-toggle[data-error="true"] {
+  color: #ffab89;
+  opacity: 1;
+}
+.fw-line span {
+  color: var(--bone-100);
+  font-weight: 500;
+}
+.fw-route {
+  margin-top: 8px;
+  flex-wrap: wrap;
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+.fw-route code {
+  font-size: 12px;
+  color: var(--bone-100);
+}
+.fw-panel form > label,
+.fw-pair {
+  margin-bottom: 9px;
+}
+.fw-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.fw-panel input:not([type="checkbox"]) {
+  display: block;
+  margin-top: 4px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  background: var(--settings-card);
+  color: var(--bone-100);
+  border: 1px solid var(--hairline);
+  padding: 7px 8px;
+  border-radius: 6px;
+  font: inherit;
+}
+.fw-panel input:focus {
+  outline: 1px solid var(--persimmon-bright);
+  box-shadow: none;
+}
+.fw-panel .fw-actions label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1;
+}
+.fw-actions input {
+  accent-color: var(--persimmon-bright);
+  margin: 0;
+}
+.fw-empty {
+  padding: 14px 12px 20px;
+  text-align: center;
+}
+.fw-empty p {
+  margin-bottom: 14px;
+}
+.fw-panel .fw-note {
+  border-top: 1px solid var(--hairline);
+  margin: 0;
+  padding: 8px 12px;
+  font-size: 11px;
+}

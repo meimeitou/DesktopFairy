@@ -1,5 +1,29 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
+// Filter before crossing contextBridge: a busy terminal should not copy every
+// frame into every mounted tab. Output can precede session creation, so route
+// it by tab; session/attempt validation still belongs to the receiver.
+function terminalEvents(channel, field = 'sessionId') {
+  const groups = new Map();
+  const dispatch = (_, payload) => {
+    const group = groups.get(payload[field]);
+    if (group) for (const callback of [...group]) callback(payload);
+  };
+  return (callback, id) => {
+    if (!id) throw new Error('Missing terminal event target');
+    if (!groups.size) ipcRenderer.on(channel, dispatch);
+    if (!groups.has(id)) groups.set(id, new Set());
+    const group = groups.get(id);
+    const receive = payload => callback(payload);
+    group.add(receive);
+    return () => {
+      if (!group.delete(receive)) return;
+      if (!group.size) groups.delete(id);
+      if (!groups.size) ipcRenderer.removeListener(channel, dispatch);
+    };
+  };
+}
+
 contextBridge.exposeInMainWorld('electronAPI', {
   invoke: (channel, ...args) => {
     // Only allow specific IPC channels (security whitelist)
@@ -64,11 +88,30 @@ contextBridge.exposeInMainWorld('electronAPI', {
       'pty:kill',
       'pty:busy',
       'terminal:context:reply',
+      'terminal:command:state',
+      'terminal:command:takeover',
+      'terminal:diagnosis:prepare',
+      'terminal:diagnosis:stage',
+      'terminal:diagnosis:verification',
+  'terminal:command:incident',
+  'terminal:diagnosis:generate',
+  'terminal:diagnosis:plan',
+  'terminal:diagnosis:report',
+  'terminal:diagnosis:case',
+      'terminal:command:read',
+      'terminal:command:insert',
+      'terminal:command:library',
+      'terminal:command:suggest',
+      'terminal:command:suggest_cancel',
       'ssh:create',
       'ssh:input',
       'ssh:resize',
+      'sftp:editor:open', 'sftp:editor:save', 'sftp:editor:dirty', 'sftp:editor:close', 'sftp:editor:suggest', 'sftp:editor:cancel',
+      'sftp:access', 'sftp:list', 'sftp:delete', 'sftp:upload', 'sftp:download', 'sftp:cancel', 'sftp:retry', 'sftp:resolve', 'sftp:transfers',
       'ssh:kill',
       'ssh:busy',
+      'ssh:forward',
+      'ssh:resources',
       'ssh:test',
       'ssh:import_configs',
       'agent:abort',
@@ -144,6 +187,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   windowSetPosition: (x, y) => ipcRenderer.invoke('window:set_position', { x, y }),
   screenGetCursorPoint: () => ipcRenderer.invoke('screen:get_cursor_point'),
 
+  selectSftpFiles: ({tabId, sessionId, grant}, files) => ipcRenderer.invoke('sftp:select', {
+    tabId, sessionId, grant, paths: files?.map(file => webUtils.getPathForFile(file)),
+  }),
+  onSshForwardChanged: terminalEvents('ssh:forward:changed'),
+  onSftpRevoked: terminalEvents('sftp:revoked'),
+  onSftpProgress: terminalEvents('sftp:progress'),
   getPathForFile: (file) => {
     try {
       return webUtils.getPathForFile(file) || '';
@@ -273,6 +322,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('agent:input:updated', listener);
     return () => ipcRenderer.removeListener('agent:input:updated', listener);
   },
+  onDiagnosisUpdated: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('terminal:diagnosis:updated', listener);
+    return () => ipcRenderer.removeListener('terminal:diagnosis:updated', listener);
+  },
+  onTerminalCommandChanged: terminalEvents('terminal:command:changed'),
   onTerminalContextRequest: (callback) => {
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('terminal:context:request', listener);
@@ -305,28 +360,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
 
   // PTY events from main process
-  onPtyOutput: (callback) => {
-    const listener = (_event, payload) => callback(payload);
-    ipcRenderer.on('pty:output', listener);
-    return () => ipcRenderer.removeListener('pty:output', listener);
-  },
-  onPtyExit: (callback) => {
-    const listener = (_event, payload) => callback(payload);
-    ipcRenderer.on('pty:exit', listener);
-    return () => ipcRenderer.removeListener('pty:exit', listener);
-  },
+  onPtyOutput: terminalEvents('pty:output', 'tabId'),
+  onPtyExit: terminalEvents('pty:exit', 'tabId'),
 
   // SSH events from main process
-  onSshOutput: (callback) => {
-    const listener = (_event, payload) => callback(payload);
-    ipcRenderer.on('ssh:output', listener);
-    return () => ipcRenderer.removeListener('ssh:output', listener);
-  },
-  onSshExit: (callback) => {
-    const listener = (_event, payload) => callback(payload);
-    ipcRenderer.on('ssh:exit', listener);
-    return () => ipcRenderer.removeListener('ssh:exit', listener);
-  },
+  onSshOutput: terminalEvents('ssh:output', 'tabId'),
+  onSshExit: terminalEvents('ssh:exit', 'tabId'),
 
   // MCP runtime events from main process
   onMcpStatusChanged: (callback) => {

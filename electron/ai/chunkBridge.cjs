@@ -169,7 +169,14 @@ function createChunkBridge({ requestId, safeSend, onToolEvent }) {
     toolArgsAcc.set(toolCallId, toolArgs);
     updateLedger(toolCallId, { toolName, toolArgs });
   };
-  return { handleChunk, getToolSnapshot, toolLedger, markDenied, recordApprovalOutcome, setToolArgs };
+  function recordTerminalFact(fact) {
+    if (fact.tool?.requestId !== requestId || !fact.tool.toolCallId) return;
+    const { toolCallId } = fact.tool;
+    updateLedger(toolCallId, { terminalFact: fact });
+    safeSend('agent:stream:tool', { requestId, toolCallId, toolName: 'Terminal',
+      terminalFact: fact, status: toolLedger.get(toolCallId).status || 'running' });
+  }
+  return { recordTerminalFact, handleChunk, getToolSnapshot, toolLedger, markDenied, recordApprovalOutcome, setToolArgs };
 }
 
 module.exports = { createChunkBridge };

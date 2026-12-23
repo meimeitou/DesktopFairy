@@ -10,6 +10,7 @@ import {
   parseToolOutput,
 } from "./toolUtils";
 import TerminalOutput from "./TerminalOutput";
+import TerminalLocateButton from "./TerminalLocateButton";
 import ToolHeader from "./ToolHeader";
 import { ToolCancelContext } from "./ToolCancelContext";
 import { parseAskUserQuestions } from "./askUserQuestionParse";
@@ -98,12 +99,12 @@ function TerminalToolBody({ msg }: { msg: ChatMsg }) {
           <TerminalOutput content={command} commandMode />
         </>
       )}
-      {(outText ||
+      {(outText || msg.toolMessage ||
         msg.toolStatus === "running" ||
         msg.toolStatus === "streaming") && (
         <>
           <div className="agent-tool-section-label">输出</div>
-          <TerminalOutput content={outText || "…"} />
+          <TerminalOutput content={outText || msg.toolMessage || "…"} />
         </>
       )}
       {isDone && exitCode !== undefined && (
@@ -400,6 +401,7 @@ function SshHostsToolBody({ msg }: { msg: ChatMsg }) {
 
 function renderToolBody(msg: ChatMsg) {
   const raw = msg.toolName || "";
+  if (raw === "Terminal") return <TerminalToolBody msg={msg} />;
   const name = LEGACY_TOOL_ID_MAP[raw] || raw;
   if (name === "bash") return <BashToolBody msg={msg} />;
   if (name === "ssh_exec") return <SshExecToolBody msg={msg} />;
@@ -426,7 +428,8 @@ function shortFilePath(filePath: string): string {
 function AgentToolRenderer({ msg }: { msg: ChatMsg }) {
   const cancelTool = useContext(ToolCancelContext);
   const status = msg.toolStatus || "streaming";
-  const label = STATUS_LABEL[status] || status;
+  const cancelled = msg.toolName === "Terminal" && status === "error" && msg.toolMessage === "已取消";
+  const label = cancelled ? "已取消" : STATUS_LABEL[status] || status;
   const [expanded, setExpanded] = useState(false);
   const [storedResult, setStoredResult] = useState<{ ref: string; preview: string }>();
   const toggleExpanded = () => {
@@ -459,7 +462,16 @@ function AgentToolRenderer({ msg }: { msg: ChatMsg }) {
     (typeof input.query === "string" ? input.query : "") ||
     (typeof input.url === "string" ? input.url : "") ||
     (typeof input.pattern === "string" ? input.pattern : "");
-  const summaryLabel = filePath && summary === filePath ? shortFilePath(filePath) : summary;
+  const compact = msg.toolName === "Terminal" && status !== "awaiting_approval" && status !== "awaiting_input";
+  const reason = compact && !msg.terminalFact && errorText.match(
+    /未启用命令识别|未收到 Shell 就绪提示符|Shell 探测超时|尚未确认 Shell 提示符|终端有未提交的输入|等待期间用户已操作终端|终端正在执行命令|终端处于交互程序中|等待用户在终端输入密码或验证码|正在等待 Shell 返回|本轮终端操作已停止|终端已断开|无法确认本地 Shell 空闲/
+  )?.[0];
+  const legacyExit = compact && !msg.terminalFact && status === "done"
+    ? (parseToolOutput(msg.toolResultPreview) as { exitCode?: number } | null)?.exitCode : undefined;
+  const terminalLabel = reason ? "未执行" : status !== "done" ? label
+    : Number.isInteger(legacyExit) ? "退出 " + legacyExit : "工具已返回";
+  const summaryLabel = msg.toolName === "Terminal" && typeof input.command === "string"
+    ? input.command : filePath && summary === filePath ? shortFilePath(filePath) : summary;
 
   return (
     <div
@@ -467,8 +479,9 @@ function AgentToolRenderer({ msg }: { msg: ChatMsg }) {
         !expanded ? " agent-tool-card-collapsed" : ""
       }`}
     >
-      <div className="agent-tool-summary-row">
-        <ToolHeader
+      <div className={"agent-tool-summary-row" + (compact ? " agent-terminal-row" : "")}>
+        {compact ? <TerminalLocateButton msg={msg} command={String(input.command || "")} label={terminalLabel}
+          expanded={expanded} toggle={toggleExpanded}/> : <ToolHeader
           toolName={msg.toolName || "工具"}
           params={
             summary ? (
@@ -489,11 +502,11 @@ function AgentToolRenderer({ msg }: { msg: ChatMsg }) {
               )
             ) : undefined
           }
-          status={<StatusBadge status={status} label={label} />}
+          status={<StatusBadge status={cancelled ? "cancelled" : status} label={label} />}
           collapsible
           expanded={expanded}
           onToggle={toggleExpanded}
-        />
+        />}
         {isRunning && cancelTool && msg.toolCallId && (
           <div className="agent-tool-summary-actions">
             <Button variant="default" size="sm" className="agent-tool-cancel-btn" onClick={() => cancelTool(msg.toolCallId!)}>
@@ -502,7 +515,8 @@ function AgentToolRenderer({ msg }: { msg: ChatMsg }) {
           </div>
         )}
       </div>
-      {errorText && (
+      {compact && reason && !expanded && <p className="agent-tool-error-text agent-tool-error-summary">{reason}</p>}
+      {!compact && errorText && !cancelled && (
         <p className={`agent-tool-error-text${expanded ? "" : " agent-tool-error-summary"}`} title={errorText}>
           {errorText}
         </p>

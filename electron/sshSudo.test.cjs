@@ -208,7 +208,6 @@ describe('sudo password source question', () => {
     const approval = require('./agentToolApproval.cjs');
     const { executeAgentTool } = require('./agentTools.cjs');
     const { createHostConversationService } = require('./hostConversationService.cjs');
-    const { hostFingerprint } = require('./chatSessionService.cjs');
     const events = [];
     const hosts = [{ id: 'h1', name: 'host', host: '127.0.0.1', port, user: 'user', authMethod: 'password', password: 'ssh-password' }];
     snapshot.setSnapshot({ sshHosts: hosts, sshCredentials: [] });
@@ -216,8 +215,11 @@ describe('sudo password source question', () => {
       settingsSnapshot: { getSnapshot: () => snapshot.getSnapshot() },
       onHostSettingsChanged: () => {},
     });
-    const session = { savedHostId: 'h1', savedHostFingerprint: hostFingerprint(hosts[0]) };
+    const session = { remoteHost: 'other.example', remotePort: 22 };
     const rt = svc.resolveTerminalRuntime(session, 'drift-session', () => {});
+    // 已明确确认跨主机目标，仍须检查等待 sudo 口令时的凭据变化。
+    rt.commands.confirm('h1');
+    rt.ensureGrant(rt.topicId, 'h1');
     let approvals = 0;
     const result = await executeAgentTool({ id: 'drift-call', function: { name: 'ssh_exec', arguments: JSON.stringify({ hostId: 'h1', command: 'id', sudo: true }) } }, {
       requestId: 'sudo-drift-test', topicId, hostRuntime: rt,

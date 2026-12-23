@@ -7,6 +7,7 @@ import { getWorkspaceNav, subscribeWorkspaceNav } from "./workspaceNav";
 import {
   bindWorkspaceSplit,
   openWorkspaceTab,
+  getWorkspaceTabs,
 } from "./workspaceTabs";
 
 export type HostConnectTarget =
@@ -80,6 +81,10 @@ async function waitForChatTopic(topicId: string) {
 
 export async function connectHostWorkspace(target: HostConnectTarget) {
   const opened = await requestOpenTerminalSession(target);
+  return createBoundTopic(opened);
+}
+
+async function createBoundTopic(opened: OpenedTerminalSession, forDiagnosis = false) {
   const settings = getSettingsSnapshot();
   const agent = getDefaultAssistant(settings);
   const result = (await window.electronAPI.invoke("chat:topics:create", {
@@ -96,10 +101,28 @@ export async function connectHostWorkspace(target: HostConnectTarget) {
   window.dispatchEvent(new CustomEvent("chat:topics-changed"));
   await waitForTerminalTab(opened.tabId);
   await waitForChatTopic(result.topic.id);
+  if (forDiagnosis && getWorkspaceTabs().activeTabId !== `terminal:${opened.tabId}`) throw new Error("终端已切换");
   openWorkspaceTab("terminal", opened.tabId, false);
   openWorkspaceTab("chat", result.topic.id, false);
   bindWorkspaceSplit(`chat:${result.topic.id}`, `terminal:${opened.tabId}`, "left");
   return { tabId: opened.tabId, topicId: result.topic.id };
+}
+
+export async function ensureBoundTopic(tabId: string) {
+  const store = await window.electronAPI.invoke("chat:topics:list") as { topics: ChatTopic[] };
+  const matches = store.topics.filter((item) => item.terminalTabId === tabId);
+  const active = getWorkspaceNav().chat.activeTopicId;
+  const topic = matches.find((item) => item.id === active) ?? (matches.length === 1 ? matches[0] : undefined);
+  const current = getWorkspaceTabs().activeTabId;
+  if (current && current !== `terminal:${tabId}` && current !== `chat:${topic?.id}`) throw new Error("终端已切换");
+  if (!topic) {
+    if (matches.length) throw new Error("请先打开要使用的绑定对话");
+    return createBoundTopic({ tabId, title: "终端排障" }, true);
+  }
+  openWorkspaceTab("terminal", tabId, false);
+  openWorkspaceTab("chat", topic.id, false);
+  bindWorkspaceSplit(`chat:${topic.id}`, `terminal:${tabId}`, "left");
+  return { tabId, topicId: topic.id };
 }
 
 export async function openBoundHostSession(tabId: string, focus: "left" | "right" = "right") {

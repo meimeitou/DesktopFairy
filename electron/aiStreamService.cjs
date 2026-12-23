@@ -1,3 +1,4 @@
+const diagnosis = require('./ai/terminalDiagnosis.cjs');
 const inputRuntime = require('./ai/agentInputRuntime.cjs');
 const { toPiUserContent } = require('./ai/piMessages.cjs');
 const { normalizeTerminalContext, withTerminalContext, acceptTerminalSnapshot } = require('./ai/terminalContext.cjs');
@@ -12,6 +13,7 @@ const { getConfiguredDecisionModel } = require('./decisionModelRouting.mjs');
 
 function registerAiStreamHandlers(ipcMain, deps) {
   const { getWindows, getParentWindow } = deps;
+  diagnosis.registerDiagnosis(ipcMain, deps.hostConversationService);
   ipcMain.handle('terminal:context:reply', (event, payload) => acceptTerminalSnapshot(event.sender, payload));
 
   function isTerminalTopic(topicId) {
@@ -69,7 +71,8 @@ function registerAiStreamHandlers(ipcMain, deps) {
       const service = terminalContext.sessionId.startsWith('ssh_') ? require('./sshService.cjs') : require('./ptyService.cjs');
       service.getOwnedSession(terminalContext.sessionId, event.sender);
     }
-    inputRuntime.queue.enqueue(topicId, { ...input, terminalContext });
+    if (entry.terminalSessionId?.startsWith('ssh_')) require('./sshService.cjs').getOwnedSession(entry.terminalSessionId, event.sender);
+    inputRuntime.queue.enqueue(topicId, { ...input, terminalContext }, entry.terminalSessionId);
     return { mode: 'queued', ...publishInputs(topicId, event.sender) };
   });
   ipcMain.handle('ai:stream_withdraw', (event, { topicId, messageId } = {}) => {
@@ -102,6 +105,21 @@ function registerAiStreamHandlers(ipcMain, deps) {
       throw new Error('ai:stream_open invalid payload');
     }
 
+    const diagnostic = payload.diagnosis != null;
+    const followUp = payload.diagnosisFollowUp;
+    let heldEvidence, verification, plan;
+    if (payload.planAttempt && (payload.verificationId || !followUp || diagnostic)) throw new Error('请单独提交计划步骤');
+    if (payload.verificationId && (!followUp || diagnostic)) throw new Error('验证需要绑定排障请求');
+    const scoped = diagnostic || followUp != null;
+    const checkTarget = () => diagnosis.boundSession(event.sender, deps.hostConversationService, topicId, terminalSessionId);
+    if (scoped) {
+      checkTarget();
+      if ((diagnostic && followUp) || payload.compact || payload.continue || payload.rewindMessageId ||
+          payload.selectedHosts?.length || payload.selectedSkillIds?.length || payload.terminalContext ||
+          payload.userMessage?.attachments?.length || messages.at(-1)?.role !== 'user') {
+        throw new Error('请单独提交排障请求');
+      }
+    }
     const existing = manager.activeStreams?.get(topicId);
     if (existing?.status === 'streaming') return { mode: 'blocked', requestId: existing.requestId };
 
@@ -116,7 +134,9 @@ function registerAiStreamHandlers(ipcMain, deps) {
     const apiConfig = resolved.apiConfig;
     const selected = require('./hostSelection.cjs').validateSelectedHosts(payload?.selectedHosts, settingsSnapshot.getSnapshot()?.sshHosts || []);
     if (selected.hosts.length) {
-      if (!isTerminalTopic(topicId)) {
+      if (terminalSessionId || deps.hostConversationService?.getTopic(topicId)?.terminalTabId) {
+        selected.errors.selection = '当前对话已绑定终端，请单独打开主机对话选机。';
+      } else if (!isTerminalTopic(topicId)) {
         selected.errors.selection = '此聊天入口不支持选择机器，请使用终端页。';
       }
     }
@@ -143,6 +163,12 @@ function registerAiStreamHandlers(ipcMain, deps) {
     };
     // Keep prompt/tool policies aligned with the servers that can actually load.
     // This array belongs to the request snapshot; later topic edits cannot change it.
+    if (scoped) {
+      if (diagnostic) agentConfig.chatMode = 'plan';
+      agentConfig.mcpServerIds = [];
+      agentConfig.enabledSkillIds = [];
+      agentConfig.knowledgeBaseIds = [];
+    }
     if (agentConfig.mcpServerIds.length) {
       agentConfig.mcpServerIds = require('./mcpServerService.cjs').getServersByIds(agentConfig.mcpServerIds)
         .map((server) => server.id);
@@ -155,7 +181,7 @@ function registerAiStreamHandlers(ipcMain, deps) {
       broadcastToTopic(manager, topicId, sender, channel, data);
     };
 
-    const knowledgeBaseIds = require('./knowledge/vaultService.cjs').validIds(
+    const knowledgeBaseIds = scoped ? [] : require('./knowledge/vaultService.cjs').validIds(
       Array.isArray(rawKnowledgeBaseIds) ? rawKnowledgeBaseIds : agentConfig.knowledgeBaseIds,
     );
     const apiMessages = (messages || []).filter((m) => m.role !== 'system');
@@ -166,27 +192,73 @@ function registerAiStreamHandlers(ipcMain, deps) {
     // Hoist the candidate message BEFORE calling enqueue so the duplicate-ID
     // guard can run before the pop — a stale ID in the queue must not cause the
     // user's latest message to be silently dropped from both apiMessages and the queue.
+    if (scoped) {
+      if (inputRuntime.queue.pending(topicId, terminalSessionId).length) throw new Error('请先处理当前话题的待发消息');
+      const target = checkTarget();
+      if (diagnostic) {
+        const question = payload.userMessage?.content;
+        if (typeof question !== 'string' || !question.trim()) throw new Error('请填写排障问题');
+        // startStream is synchronous. Keep the one-shot reference until it accepts.
+        heldEvidence = diagnosis.reserve(target, topicId, payload.diagnosis);
+        const evidence = heldEvidence.text;
+        apiMessages[apiMessages.length - 1] = { role: 'user', content: question.trim() + '\n\n' + evidence };
+      } else if (!followUp?.requestId || target.lastDiagnosis?.topicId !== topicId ||
+          target.lastDiagnosis.requestId !== followUp.requestId || followUp.sessionId !== terminalSessionId) {
+        throw new Error('原排障会话已变化，请重新发起排障');
+      } else if (payload.planAttempt) {
+        const item = require('./ai/diagnosisCase.cjs').activeCase(target, { topicId, rootRequestId: followUp.requestId });
+        const topic = () => deps.hostConversationService.getTopic(topicId);
+        const initialMode = topic()?.chatMode;
+        if (initialMode && initialMode !== requestedMode) throw new Error('执行模式已变更');
+        plan = item.plan.reserve(payload.planAttempt, requestId, requestedMode,
+          () => checkTarget().liveCase === item && topic()?.chatMode === initialMode && !sender.isDestroyed?.(),
+          () => { if (manager.activeStreams.get(topicId)?.requestId === requestId) manager.abort(topicId); });
+        apiMessages[apiMessages.length - 1] = { role: 'user', content:
+          '只调用一次 Terminal，按原文执行以下已确认的单步命令，不改写、不追加、不重试。结束后简述结果并等待用户决定。\n' + JSON.stringify(plan.command) };
+      } else if (payload.verificationId) {
+        verification = require('./ai/terminalVerification.cjs').current(target, topicId, followUp.requestId, payload.verificationId);
+        const commands = verification.checks.filter((_, i) => verification.snapshot().results[i].state === 'pending').map(c => c.command).filter(Boolean);
+        if (!commands.length) throw new Error('请手动核对人工检查项');
+        apiMessages[apiMessages.length - 1] = { role: 'user', content: String(payload.userMessage?.content || '') +
+          '\n仅允许逐条执行以下已确认的验证命令，每条一次。不要改写或补充命令，分别报告观察结果，不能代替用户确认恢复。\n' + JSON.stringify(commands) };
+      }
+    }
     const lastApiMsg = apiMessages.at(-1);
     const boundTopic = deps.hostConversationService?.getTopic(topicId);
     const boundTerminalId = terminalSessionId && !selected.hosts.length && !payload.compact
       && (topicId.startsWith('terminal:') || topicId.startsWith('legacy:') || boundTopic?.terminalTabId)
       ? terminalSessionId : undefined;
+    if (boundTopic?.terminalTabId && !selected.hosts.length && !payload.compact && !boundTerminalId)
+      throw new Error('终端已断开，请重新连接后再发送');
+    const checkSsh = () => {
+      if (!boundTerminalId?.startsWith('ssh_')) return;
+      const session = require('./sshService.cjs').getOwnedSession(boundTerminalId, sender);
+      if (boundTopic?.terminalTabId) require('./terminalSessionState.cjs').assertTab(session, boundTopic.terminalTabId);
+    };
+    checkSsh();
     const terminalContext = normalizeTerminalContext(payload.terminalContext, boundTerminalId);
     if (terminalContext) {
       const service = boundTerminalId.startsWith('ssh_') ? require('./sshService.cjs') : require('./ptyService.cjs');
       service.getOwnedSession(boundTerminalId, sender);
     }
     let queuedInitialInput = false;
-    if (inputRuntime.queue.pending(topicId).length && payload.userMessage && lastApiMsg?.role === 'user' &&
-        !inputRuntime.queue.pending(topicId).some((r) => r.message.id === payload.userMessage.id)) {
+    if (inputRuntime.queue.pending(topicId, boundTerminalId).length && payload.userMessage && lastApiMsg?.role === 'user' &&
+        !inputRuntime.queue.pending(topicId, boundTerminalId).some((r) => r.message.id === payload.userMessage.id)) {
       apiMessages.pop();
       queuedInitialInput = true;
-      inputRuntime.queue.enqueue(topicId, { message: payload.userMessage, apiMessage: lastApiMsg, terminalContext });
+      inputRuntime.queue.enqueue(topicId, { message: payload.userMessage, apiMessage: lastApiMsg, terminalContext }, boundTerminalId);
       publishInputs(topicId, sender);
     } else if (!payload.continue && terminalContext && lastApiMsg?.role === 'user') {
       apiMessages[apiMessages.length - 1] = withTerminalContext(lastApiMsg, terminalContext, boundTerminalId);
     }
     const streamCtx = {
+      diagnostic,
+      diagnosisGuard: scoped ? checkTarget : undefined,
+      planPreflight: plan?.preflight,
+      authorizeCommand: plan ? plan.authorize : verification ? (command, callId) => {
+        const current = require('./ai/terminalVerification.cjs').current(checkTarget(), topicId, followUp.requestId, payload.verificationId);
+        current.authorize(requestId, command, callId);
+      } : undefined,
       compact: payload.compact === true,
       continueRun: payload.continue === true,
       contextEpoch: typeof payload.contextEpoch === 'string' ? payload.contextEpoch : '',
@@ -199,7 +271,7 @@ function registerAiStreamHandlers(ipcMain, deps) {
       terminalSessionId,
       sender,
       terminalContext,
-      terminalContextEnabled: boundTerminalId && payload.terminalContextEnabled === true,
+      terminalContextEnabled: !plan && !diagnostic && boundTerminalId && payload.terminalContextEnabled === true,
       agentConfig,
       selectedSkillsPrompt: selectedSkills.prompt,
       selectedSkillIds: selectedSkills.ids,
@@ -217,9 +289,10 @@ function registerAiStreamHandlers(ipcMain, deps) {
     };
 
     streamCtx.inputs = {
-      hasPending: () => inputRuntime.queue.pending(topicId).length > 0,
+      hasPending: () => inputRuntime.queue.pending(topicId, boundTerminalId).length > 0,
       consume: () => {
-        const items = inputRuntime.queue.consume(topicId, requestId, { selectedHosts: selected.hosts, selectedSkillIds: selectedSkills.ids });
+        checkSsh();
+        const items = inputRuntime.queue.consume(topicId, requestId, { selectedHosts: selected.hosts, selectedSkillIds: selectedSkills.ids }, boundTerminalId);
         if (items.length) publishInputs(topicId, sender);
         return { items: items.map((row) => row.message), messages: items.map((row) => ({
           role: 'user',
@@ -244,6 +317,7 @@ function registerAiStreamHandlers(ipcMain, deps) {
         } else bridge.handleChunk(chunk);
       },
       onDone: (donePayload) => {
+        plan?.finish(donePayload.status !== 'aborted' && !donePayload.maxTurnsReached);
         legacySend('chat:stream:done', {
           requestId,
           isCompact: streamCtx.compact,
@@ -254,6 +328,7 @@ function registerAiStreamHandlers(ipcMain, deps) {
         });
       },
       onError: (errPayload) => {
+        plan?.finish(false);
         if (errPayload.aborted) {
           legacySend('chat:stream:done', {
             requestId,
@@ -271,6 +346,23 @@ function registerAiStreamHandlers(ipcMain, deps) {
       return startResult;
     }
 
+    if (scoped) {
+      const entry = manager.activeStreams.get(topicId);
+      if (entry?.requestId === requestId) entry.acceptingInput = false;
+      if (diagnostic) {
+        heldEvidence.commit();
+        const target = checkTarget();
+        target.liveCase?.dispose();
+        target.liveCase = heldEvidence.explain ? undefined : require('./ai/diagnosisCase.cjs').createCase(
+          target, topicId, requestId, payload.userMessage.content, heldEvidence.evidence);
+        target.lastDiagnosis = { topicId, requestId };
+        delete target.verification;
+      } else {
+        if (plan) plan.commit();
+        else if (checkTarget().liveCase?.plan.snapshot().continuous) checkTarget().liveCase.plan.stop('pause');
+        if (!verification) delete checkTarget().verification;
+      }
+    }
     manager.attach(topicId, sender);
     return startResult;
   });

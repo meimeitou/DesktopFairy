@@ -63,3 +63,15 @@ it('compacts legacy confirmed rows but preserves injected attachments and pendin
   restored.acknowledge('t', ['pending']);
   expect(restored.snapshot('t').map(({ message }) => message.id)).toEqual(['unconfirmed', 'pending']);
 });
+
+it('isolates SSH pending messages by original session even without a screen snapshot', () => {
+  const q = new AgentInputQueue(dir);
+  q.enqueue('topic',input('legacy'));
+  q.enqueue('topic',input('before'),'ssh_1');
+  q.enqueue('topic',input('after'),'ssh_2');
+  const restored = new AgentInputQueue(dir);
+  expect(restored.consume('topic','r',{},'ssh_2').map(row=>row.message.id)).toEqual(['after']);
+  expect(restored.pending('topic','ssh_2')).toEqual([]);
+  expect(restored.withdraw('topic','before').content).toBe('before');
+  expect(restored.withdraw('topic','legacy').content).toBe('legacy');
+});

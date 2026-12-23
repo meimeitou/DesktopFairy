@@ -367,3 +367,12 @@ describe("toggleClearMarker / clearMessages / beginContinue", () => {
     expect(next.streaming).toBe(true);
   });
 });
+
+it("keeps terminal tool cards separate across requests that reuse a call id", () => {
+  const event = { toolName: "Terminal", toolCallId: "same", status: "running" as const };
+  const first = applyToolEvent(emptyAgentSessionState(), { ...event, requestId: "one" });
+  const done = applyToolEvent(first, { ...event, requestId: "one", status: "done", resultPreview: "one" });
+  const second = applyToolEvent(done, { ...event, requestId: "two" });
+  const output = applyDone(second, { requestId: "two", tools: [{ toolCallId: "same", status: "done", resultPreview: "two" }] });
+  expect(output.state.messages.map(m => [m.toolRequestId, m.toolResultPreview])).toEqual([["one", "one"], ["two","two"]]);
+});

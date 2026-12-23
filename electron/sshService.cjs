@@ -1,10 +1,7 @@
 // SSH terminal session management using the ssh2 library.
 // Each SSH session opens a remote shell with PTY allocation and pipes
 // data bidirectionally between the renderer (xterm.js) and the SSH stream.
-// Unlike ptyService.cjs, there is no shell integration injection — the remote
-// shell uses its own configuration. OSC 633/7 capture and CWD tracking are
-// not available for SSH sessions.
-//
+// Observe optional OSC markers without modifying remote configuration.
 // ProxyJump 支持：若 SshHost.proxyJump 提供（格式 "[user@]host[:port]"），
 // 先认证跳板机，再 forwardOut 到目标 host:port，
 // 最终通过跳板机建立的 stream 连接目标。
@@ -18,27 +15,8 @@ const { createUtf8BoundaryMiddleware, toBuffer } = require('./utf8Boundary.cjs')
 
 const sessions = new Map();
 
-// OSC 633 markers — same protocol as ptyService.cjs. Remote shells have no
-// shell integration hooks, so START never fires; the fallback printf emits
-// the END marker with $?. Both stdout and stderr are captured.
-const START_PATTERN = /\x1b\]633;C\x07/;
-const END_PATTERN = /\x1b\]633;D;(-?\d+)\x07/;
-
-function stripAnsi(str) {
-  if (!str) return str;
-  return str
-    .replace(/\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])/g, '')
-    .replace(/\x1B\][^\x07\x1b]*(?:\x07|\x1B\\)/g, '');
-}
-
-function trackOsc633CommandState(session, text) {
-  if (!text || !session) return;
-  if (START_PATTERN.test(text)) session.commandRunning = true;
-  if (END_PATTERN.test(text)) {
-    session.commandRunning = false;
-    session.pendingUserInput = false;
-  }
-}
+const terminal = require('./terminalSessionState.cjs');
+const resources = require('./sshResources.cjs');
 
 function isSshSessionBusy(sessionId) {
   const session = sessionId ? sessions.get(sessionId) : null;
@@ -185,12 +163,14 @@ function configureSshHostVerifier(verifier) {
   verifyHost = verifier;
 }
 
-function connectVerified(client, config, isCurrent, onError) {
+function connectVerified(client, config, isCurrent, onError, dial) {
+  dial?.track(client);
   let active = true;
   let verificationError;
   client.once('close', () => { active = false; });
   client.on('error', (error) => {
     active = false;
+    dial?.failed(verificationError ? 'trust' : failureKind(error));
     onError(verificationError || sshConnectionError(error));
   });
   attachPasswordPrompt(client, config);
@@ -198,8 +178,11 @@ function connectVerified(client, config, isCurrent, onError) {
     ...config,
     hostVerifier(key, accept) {
       const isActive = () => active && isCurrent();
-      void verifyHost({ host: config.host, port: config.port, key, isActive }).then(
-        () => { if (active) accept(isCurrent()); },
+      void verifyHost({ host: config.host, port: config.port, key, isActive, automatic: dial?.automatic }).then(
+        () => {
+          if (dial) dial.keys = [...(dial.keys || []), require('node:crypto').createHash('sha256').update(key).digest('hex')];
+          if (active) accept(isCurrent());
+        },
         (error) => {
           verificationError = error.message;
           if (active) accept(false);
@@ -220,7 +203,7 @@ function sshConnectionError(error) {
 // 返回 { conn, jumpConn? } 或 { error }。
 // jumpAuth = { authMethod, password, privateKeyPath }；authMethod 缺省按 'auto' 处理，
 // 与 ssh CLI 一致（agent + ~/.ssh 默认私钥 + 密码）。
-function connectWithJump(connectConfig, proxyJump, jumpAuth = {}, isCurrent = () => true) {
+function connectWithJump(connectConfig, proxyJump, jumpAuth = {}, isCurrent = () => true, dial) {
   const jump = parseProxyJump(proxyJump);
   if (!jump) {
     // 直连
@@ -229,7 +212,7 @@ function connectWithJump(connectConfig, proxyJump, jumpAuth = {}, isCurrent = ()
       let settled = false;
       const done = (r) => { if (!settled) { settled = true; resolve(r); } };
       conn.on('ready', () => done({ conn }));
-      connectVerified(conn, connectConfig, isCurrent, (error) => done({ error }));
+      connectVerified(conn, connectConfig, isCurrent, (error) => done({ error }), dial);
     });
   }
   // 跳板链：先连 jump，再 forwardOut 到目标 host:port
@@ -260,6 +243,7 @@ function connectWithJump(connectConfig, proxyJump, jumpAuth = {}, isCurrent = ()
           try { jumpConn.end(); } catch { /* already closed */ }
           return done({ error: `跳板转发失败: ${err.message}` });
         }
+        if (!isCurrent()) { stream.destroy(); jumpConn.end(); return done({ error: '连接已取消' }); }
         // 用 stream 作为 sock 直连目标
         const targetConn = new Client();
         const targetCfg = { ...connectConfig, sock: stream };
@@ -267,10 +251,10 @@ function connectWithJump(connectConfig, proxyJump, jumpAuth = {}, isCurrent = ()
         connectVerified(targetConn, targetCfg, isCurrent, (error) => {
           try { jumpConn.end(); } catch { /* already closed */ }
           done({ error: `目标连接失败: ${error}` });
-        });
+        }, dial);
       });
     });
-    connectVerified(jumpConn, jumpConfig, isCurrent, (error) => done({ error: `跳板连接失败: ${error}` }));
+    connectVerified(jumpConn, jumpConfig, isCurrent, (error) => done({ error: `跳板连接失败: ${error}` }), dial);
   });
 }
 
@@ -280,158 +264,238 @@ function resolveConnectionRequest(params) {
   return resolveSshConnection(getSnapshot(), { hostId: params.savedHostId }).connectParams;
 }
 
-function registerSshHandlers({ ipcMain }) {
-  ipcMain.handle('ssh:create', async (event, params) => {
-    const { cols, rows, savedHostId } = params || {};
-    let connectParams;
-    try {
-      connectParams = resolveConnectionRequest(params);
-    } catch (error) {
-      return { error: error.message };
+// Keep only the endpoint and last ID between attempts, never connection parameters.
+const windows = new Map();
+function failureKind(error) {
+  if (error?.level === 'client-authentication') return 'auth';
+  if (error?.level === 'client-timeout' ||
+      ['ECONNRESET','EPIPE','ETIMEDOUT','ENETDOWN','ENETUNREACH','EHOSTUNREACH','EAI_AGAIN','ECONNREFUSED'].includes(error?.code)) return 'network';
+  return 'unknown';
+}
+
+function closeWindow(sender) {
+  const slots = windows.get(sender);
+  if (!slots) return;
+  windows.delete(sender);
+  for (const slot of slots.values()) {
+    slot.pending?.cancel();
+    slot.active?.finish('local-close');
+  }
+  slots.clear();
+}
+
+function windowSlots(sender) {
+  if (!windows.has(sender)) {
+    windows.set(sender, new Map());
+    sender.once?.('destroyed', () => closeWindow(sender));
+  }
+  return windows.get(sender);
+}
+
+function startInteractive(sender, params, onDisconnected) {
+  const { cols, rows, savedHostId, tabId, attemptId, previousSessionId, reason } = params;
+  const automatic = reason === 'auto';
+  const failure = (kind, error) => ({ kind, error, attemptId });
+  const sessionId = 'ssh_' + require('node:crypto').randomUUID();
+  const slots = windowSlots(sender);
+  const key = tabId || sessionId;
+  const slot = slots.get(key) || {};
+  const prior = slot.previous;
+  if (slot.active || slot.pending) return failure('busy','该标签已有连接或正在连接');
+  if ((prior?.sessionId !== previousSessionId) || (automatic && prior?.kind !== 'network')) {
+    return failure('target-changed','连接已变化，请重新选择主机');
+  }
+  let connectParams;
+  try {
+    connectParams = resolveConnectionRequest(params);
+  } catch (error) { return failure('target-changed', error.message); }
+  const { host, user, proxyJump, proxyJumpAuthMethod, proxyJumpPassword, proxyJumpPrivateKeyPath } = connectParams;
+  if (!host || !user) return failure('target-changed', '缺少 host 或 user 参数');
+  const { hostFingerprint } = require('./chatSessionService.cjs');
+  const endpoint = hostFingerprint(connectParams);
+  if (prior && (prior.endpoint !== endpoint || prior.savedHostId !== savedHostId)) {
+    return failure('target-changed','目标主机或跳板已变化，请重新选择主机');
+  }
+  const built = buildConnectConfig(connectParams);
+  if (built.error) return failure('auth',built.error);
+  const jumpAuth = {authMethod:proxyJumpAuthMethod, password:proxyJumpPassword, privateKeyPath:proxyJumpPrivateKeyPath};
+  slots.set(key,slot);
+  terminal.reserveTab(sender, tabId, sessionId);
+  const promptToken = require('node:crypto').randomUUID();
+  const clients = new Set();
+  const current = () => slots.get(key) === slot && slot.pending === dial && !sender.isDestroyed?.();
+  const safeSend = (channel, data) => {
+    if (!sender.isDestroyed?.()) sender.send(channel, { ...data, attemptId });
+  };
+  function disconnect() {
+    for (const client of clients) {
+      try { client.destroy(); } catch { /* already closed */ }
     }
-    const { host, user, proxyJump, proxyJumpAuthMethod, proxyJumpPassword, proxyJumpPrivateKeyPath } = connectParams;
-    if (!host || !user) return { error: '缺少 host 或 user 参数' };
-
-    const savedHostFingerprint = savedHostId
-      ? require('./chatSessionService.cjs').hostFingerprint(connectParams)
-      : null;
-    const built = buildConnectConfig(connectParams);
-    if (built.error) return { error: built.error };
-
-    const sessionId = `ssh_${Date.now()}_${Math.random().toString(36).slice(2)}`;
-    const sender = event.sender;
-    const safeSend = (channel, data) => {
+    clients.clear();
+  }
+  let session, timer, settle, kind, exitCode, exited = false;
+  const ready = new Promise(resolve => { settle = resolve; });
+  function fail(reason, message) {
+    if (slot.pending !== dial) return;
+    clearTimeout(timer);
+    delete slot.pending;
+    terminal.releaseTab(sender,tabId,sessionId);
+    if (!prior) slots.delete(key);
+    else if (reason !== 'network') prior.kind = reason;
+    disconnect();
+    settle(failure(reason,message));
+  }
+  function finish(reason) {
+    if (!session || session !== slot.active) return;
+    delete slot.active;
+    sessions.delete(sessionId);
+    const old = reason === 'local-close' || reason === 'remote-exit' || !tabId;
+    require("./sftpEditorService.cjs").disconnect(session);
+    resources.stop(session);
+    const forwardDrafts = require('./sshForwardService.cjs').dispose(session);
+    const transfers = require('./sftpTransferService.cjs').dispose(session);
+    if (old) slots.delete(key);
+    else slot.previous = { sessionId, attemptId, endpoint, savedHostId, kind:reason, transfers, forwardDrafts, keys:dial.keys };
+    if (tabId) require('./sudoPasswordCache.cjs').clearTopic(`terminal:${tabId}`);
+    terminal.disposeSession(session,onDisconnected);
+    disconnect();
+    if (reason !== 'local-close') safeSend('ssh:exit', { tabId, sessionId, kind:reason, exitCode });
+  }
+  function lost() {
+    if (session) finish(exited ? 'remote-exit' : kind || 'unknown');
+    else fail(kind || 'unknown','SSH 连接已关闭');
+  }
+  const dial = {
+    attemptId, automatic,
+    cancel: () => fail('local-close','已取消连接'),
+    failed(value) {
+      kind = value;
+      if (session) lost();
+    },
+    track(client) {
+      clients.add(client);
+      client.once('close', lost);
+    },
+  };
+  slot.pending = dial;
+  timer = setTimeout(() => fail('network','SSH 连接超时'),automatic ? 30000 : 90000);
+  timer.unref?.();
+  connectWithJump(built.config, proxyJump, jumpAuth, current, dial).then(({conn,jumpConn,error}) => {
+    if (!current()) return;
+    if (error) return fail(kind || 'unknown',error);
+    const shellOpts = {term:'xterm-256color', cols:cols || 80, rows:rows || 24};
+    require('./sshShellStartup.cjs').openInteractiveShell(conn, shellOpts, (err, stream, sshStartup) => {
+      if (!current()) { stream?.destroy(); return; }
+      if (err) return fail(kind || 'unknown',err.message);
       try {
-        if (!sender.isDestroyed()) sender.send(channel, data);
-      } catch { /* receiver gone */ }
-    };
-
-    const jumpAuth = proxyJump ? {
-      authMethod: proxyJumpAuthMethod,
-      password: proxyJumpPassword,
-      privateKeyPath: proxyJumpPrivateKeyPath,
-    } : undefined;
-    const result = await connectWithJump(built.config, proxyJump, jumpAuth);
-    if (result.error) return { error: result.error };
-
-    const { conn, jumpConn } = result;
-
-    return new Promise((resolve) => {
-      let settled = false;
-      const done = (r) => {
-        if (!settled) { settled = true; resolve(r); }
-      };
-
-      const shellOpts = {
-        term: 'xterm-256color',
-        cols: cols || 80,
-        rows: rows || 24,
-      };
-      conn.shell(shellOpts, (err, stream) => {
-        if (err) {
-          done({ error: err.message });
-          try { conn.end(); } catch { /* already closed */ }
-          try { jumpConn?.end(); } catch { /* already closed */ }
-          return;
+        if (savedHostId && hostFingerprint(resolveConnectionRequest(params)) !== endpoint)
+          return fail('target-changed','主机设置已变化，请重新选择主机');
+        session = { conn, stream, sender, promptToken, sshStartup, jumpConn, capture:null, commandRunning:false,
+          editorIdentity:JSON.stringify([endpoint,dial.keys || sessionId]),
+          savedHostId:savedHostId || null, savedHostFingerprint:savedHostId ? endpoint : null,
+          remoteHost:host, remotePort:connectParams.port || 22, remoteUser:user, sessionId, tabId, attemptId, reconnected:!!prior, finish };
+        if (prior && dial.keys && JSON.stringify(dial.keys) === JSON.stringify(prior.keys)) {
+          if (prior.transfers?.length) session.files = { jobs:prior.transfers, picks:new Map() };
+          session.forwardDrafts = prior.forwardDrafts;
         }
-        const commandHistory = require('./terminalCommandHistory.cjs').createTerminalCommandHistory('ssh');
-        const session = { conn, stream, sender, jumpConn, capture: null, commandRunning: false, savedHostId: savedHostId || null, savedHostFingerprint, remoteHost: host, remoteUser: user, commandHistory };
-        sessions.set(sessionId, session);
-
-        // Capture hook — coexists with the forward-to-renderer listener.
-        // Both fire on every data event; this one buffers for runCommandInSshSession.
-        const onCaptureData = (text) => {
-          trackOsc633CommandState(session, text);
-          commandHistory.accept(text);
-          const cap = session.capture;
-          if (!cap || cap.done) return;
-          cap.buffer += text;
-          if (!cap.started) {
-            const startMatch = cap.buffer.match(START_PATTERN);
-            if (startMatch) {
-              cap.started = true;
-              if (cap.startFallbackTimer) {
-                clearTimeout(cap.startFallbackTimer);
-                cap.startFallbackTimer = null;
-              }
-              cap.buffer = cap.buffer.slice(startMatch.index + startMatch[0].length);
-            }
-          }
-          const endMatch = cap.buffer.match(END_PATTERN);
-          if (endMatch) {
-            const output = cap.buffer.slice(0, endMatch.index);
-            const exitCode = parseInt(endMatch[1], 10);
-            cap.done = true;
-            cleanupSshCapture(session);
-            cap.resolve({ output: stripAnsi(output), exitCode, remote: true, remoteNote: cap.remoteNote });
-          }
-        };
-        // Independent UTF-8 decoders per stream so interleaved stdout/stderr
-        // bytes cannot splice a CJK/emoji sequence.
-        const attachUtf8 = (readable) => {
-          const fixUtf8 = createUtf8BoundaryMiddleware();
-          readable.on('data', (data) => {
-            const complete = fixUtf8(toBuffer(data));
-            if (!complete.length) return;
-            const text = complete.toString('utf8');
-            onCaptureData(text);
-            safeSend('ssh:output', { sessionId, data: text });
-          });
-        };
-        attachUtf8(stream);
-        if (stream.stderr) attachUtf8(stream.stderr);
-        stream.on('close', () => {
-          if (session.capture) {
-            const cap = session.capture;
-            cleanupSshCapture(session);
-            const partial = stripAnsi(cap.buffer);
-            if (partial) {
-              cap.resolve({ output: partial, exitCode: -1, remote: true, remoteNote: cap.remoteNote });
-            } else {
-              cap.reject(new Error('终端进程已退出'));
-            }
-          }
-          safeSend('ssh:exit', { sessionId });
-          sessions.delete(sessionId);
-          try { conn.end(); } catch { /* already closed */ }
-          try { jumpConn?.end(); } catch { /* already closed */ }
+        terminal.attachHistory(session, 'ssh', safeSend);
+      } catch (e) { return fail('target-changed',e.message); }
+      clearTimeout(timer);
+      delete slot.pending;
+      slot.active = session;
+      sessions.set(sessionId,session);
+      stream.once('exit', code => { exited = true; if (Number.isInteger(code)) exitCode = code; });
+      stream.on('error', e => { kind = failureKind(e); lost(); });
+      stream.once('close', lost);
+      const attachUtf8 = readable => {
+        const fixUtf8 = createUtf8BoundaryMiddleware();
+        readable.on('data', data => {
+          if (slot.active !== session) return;
+          const complete = fixUtf8(toBuffer(data));
+          if (!complete.length) return;
+          const text = session.control.filterEcho(complete.toString('utf8'));
+          if (!text) return;
+          const frame = session.commandHistory.accept(text);
+          if (frame.data || frame.boundaries) safeSend('ssh:output', { tabId, sessionId, ...frame });
         });
+      };
+      attachUtf8(stream);
+      if (stream.stderr) attachUtf8(stream.stderr);
+      settle({sessionId,attemptId});
+    }, promptToken);
+  }).catch(error => fail(kind || failureKind(error),error.message));
+  return ready;
+}
 
-        done({ sessionId });
-      });
-    });
-  });
+function registerSshHandlers({ ipcMain, onDisconnected }) {
+  require('./sshForwardService.cjs').register(ipcMain, getOwnedSession);
+  ipcMain.handle('ssh:create', (event, params) => startInteractive(event.sender, params || {}, onDisconnected));
 
   ipcMain.handle('ssh:input', (event, { sessionId, data }) => {
     const session = sessions.get(sessionId);
-    if (session?.stream) {
-      session.pendingUserInput = true;
+    if (session?.stream && session.sender === event.sender) {
+      session.control.input(data);
       try { session.stream.write(data); } catch { /* dead */ }
     }
     return undefined;
   });
 
+  ipcMain.handle('ssh:resources', ({ sender }, { sessionId, tabId, pause }) => {
+    if (pause && !sessions.has(sessionId)) return;
+    const session = getOwnedSession(sessionId, sender);
+    terminal.assertTab(session, tabId);
+    if (pause) return resources.stop(session);
+    return resources.sample(session);
+  });
+
   ipcMain.handle('ssh:resize', (event, { sessionId, cols, rows }) => {
     const session = sessions.get(sessionId);
-    if (session?.stream) {
+    if (session?.stream && session.sender === event.sender) {
       try { session.stream.setWindow(rows, cols, 0, 0); } catch { /* dead */ }
     }
     return undefined;
   });
 
-  ipcMain.handle('ssh:kill', (event, { sessionId }) => {
-    const session = sessions.get(sessionId);
-    if (session) {
-      try { session.stream?.end(); } catch { /* dead */ }
-      try { session.conn?.end(); } catch { /* dead */ }
-      try { session.jumpConn?.end(); } catch { /* dead */ }
-      sessions.delete(sessionId);
+  ipcMain.handle('ssh:kill', ({sender}, {sessionId,tabId,attemptId,previousSessionId,forget,intent,epoch}) => {
+    const slots = windows.get(sender);
+    const slot = slots?.get(tabId);
+    if (intent === 'reconnect') {
+      const live = slot?.active;
+      if (!live || live.sessionId !== sessionId || live.sender !== sender || live.disposed ||
+          epoch !== (live.inputEpoch ?? 0) || epoch !== 0 || live.capture || live.commandRunning ||
+          live.commandHistory.sequence || !['timeout','missing'].includes(live.control.startupIssue())) {
+        throw new Error('终端状态已变化，已取消重新连接');
+      }
+      terminal.assertTab(live, tabId);
+      if (live.savedHostId) {
+        const params = resolveConnectionRequest({savedHostId: live.savedHostId});
+        if (require('./chatSessionService.cjs').hostFingerprint(params) !== live.savedHostFingerprint) {
+          throw new Error('目标主机或跳板已变化，请重新选择主机');
+        }
+      }
+      live.finish('manual-reconnect');
+      return;
     }
-    return undefined;
+    if (sessionId) {
+      const session = sessions.get(sessionId);
+      if (session?.sender === sender) session.finish('local-close');
+    } else if (attemptId && slot) {
+      if (slot.pending?.attemptId === attemptId) slot.pending.cancel();
+      else if (slot.active?.attemptId === attemptId) {
+        slot.active.finish('local-close');
+        if (!forget && slot.previous) slots.set(tabId,slot);
+      }
+    }
+    if (forget && slot && !slot.active && !slot.pending &&
+        (slot.previous?.sessionId === previousSessionId || slot.previous?.sessionId === sessionId ||
+         slot.previous?.attemptId === attemptId)) slots.delete(tabId);
   });
 
   ipcMain.handle('ssh:busy', (_event, { sessionId }) => {
-    return { ok: true, ...isSshSessionBusy(sessionId) };
+    const s = sessions.get(sessionId);
+    const transferring = s?.sender === _event.sender && s.files?.jobs.some(j => require('./sftpTransferService.cjs').active(j.info));
+    const forwarding = s?.sender === _event.sender ? require('./sshForwardService.cjs').activeCount(s) : 0;
+    return { ok: true, transferring, forwarding, ...isSshSessionBusy(sessionId) };
   });
 
   // 测试连接：建立后立即断开，不分配 PTY。返回 { ok: true } 或 { ok: false, error }
@@ -476,117 +540,15 @@ function registerSshHandlers({ ipcMain }) {
 }
 
 function killAllSshSessions() {
-  for (const session of sessions.values()) {
-    if (session.capture) {
-      const cap = session.capture;
-      cleanupSshCapture(session);
-      cap.reject(new Error('终端会话已被终止'));
-    }
-    try { session.stream?.end(); } catch { /* dead */ }
-    try { session.conn?.end(); } catch { /* dead */ }
-    try { session.jumpConn?.end(); } catch { /* dead */ }
-  }
-  sessions.clear();
-}
-
-function cleanupSshCapture(session) {
-  const cap = session.capture;
-  if (!cap) return;
-  if (cap.timer) { clearTimeout(cap.timer); cap.timer = null; }
-  if (cap.startFallbackTimer) { clearTimeout(cap.startFallbackTimer); cap.startFallbackTimer = null; }
-  if (cap.stopFallbackTimer) { clearTimeout(cap.stopFallbackTimer); cap.stopFallbackTimer = null; }
-  if (cap.signal && cap.onAbort) { cap.signal.removeEventListener('abort', cap.onAbort); cap.onAbort = null; }
-  session.capture = null;
+  for (const sender of windows.keys()) closeWindow(sender);
 }
 
 function stopSshActiveCapture(sessionId) {
-  const session = sessionId ? sessions.get(sessionId) : null;
-  if (!session || !session.capture) return false;
-  const cap = session.capture;
-  if (cap.done) return false;
-  try { session.stream.write('\x03'); } catch { /* dead */ }
-  // Remote shell has no precmd hook — send end marker manually with exit 130.
-  try { session.stream.write("printf '\\033]633;D;130\\007'\n"); } catch { /* dead */ }
-  cap.stopFallbackTimer = setTimeout(() => {
-    if (session.capture === cap && !cap.done) {
-      cleanupSshCapture(session);
-      cap.reject(new Error('命令已被终止'));
-    }
-  }, 500);
-  return true;
+  return terminal.interrupt(sessions.get(sessionId));
 }
 
-// 在 SSH 远程会话中执行命令。与 ptyService.runCommandInSession 对应，
-// 但写入 ssh2 stream 而非 ptyProcess。远程 shell 无 shell 集成 hook，
-// 走 fallback printf 路径（$? 在交互式 shell 中保留上一条命令的退出码）。
-function runCommandInSshSession(sessionId, command, timeout = 60_000, signal, requireIdle = false) {
-  return new Promise((resolve, reject) => {
-    const session = sessionId ? sessions.get(sessionId) : null;
-    if (!session) {
-      reject(new Error('终端会话不存在或已关闭'));
-      return;
-    }
-    if (session.capture) {
-      reject(new Error('上一条命令仍在执行中'));
-      return;
-    }
-
-    const cap = {
-      buffer: '',
-      started: false,
-      done: false,
-      resolve,
-      reject,
-      timer: null,
-      startFallbackTimer: null,
-      stopFallbackTimer: null,
-      signal: signal || null,
-      onAbort: null,
-      remoteNote: '⚠️ 命令在 SSH 远程会话中执行。',
-      fallbackSent: false,
-    };
-
-    const timeoutMs = Math.max(5_000, Math.min(Number(timeout) || 60_000, 600_000));
-    cap.timer = setTimeout(() => {
-      cleanupSshCapture(session);
-      const partial = stripAnsi(cap.buffer);
-      reject(new Error(`Terminal command timed out${partial ? `\n\n已捕获的部分输出：\n${partial}` : ''}`));
-    }, timeoutMs);
-
-    if (signal && !signal.aborted) {
-      cap.onAbort = () => { stopSshActiveCapture(sessionId); };
-      signal.addEventListener('abort', cap.onAbort, { once: true });
-    } else if (signal && signal.aborted) {
-      reject(new Error('已取消'));
-      return;
-    }
-
-    session.capture = cap;
-
-    if (requireIdle && (session.pendingUserInput || session.commandRunning)) {
-      cleanupSshCapture(session);
-      reject(new Error('终端状态已变化，未发送诊断命令'));
-      return;
-    }
-    // 写入命令 — 跳过前台进程检测（无法对远程 shell 执行 ps）。
-    // 风险：若远程正在 vim/less 等，命令会被盲写进去。由用户确保 shell 空闲。
-    try {
-      session.stream.write(command + '\n');
-    } catch (e) {
-      cleanupSshCapture(session);
-      reject(new Error('无法写入终端: ' + String(e?.message || e)));
-      return;
-    }
-
-    // fallback：500ms 内若没收到 OSC 633;C（远程无 hook，必然收不到），
-    // 发送 printf 输出 END marker + $?。该 printf 在命令完成后执行（排队在
-    // 远程 shell 输入缓冲区）。
-    cap.startFallbackTimer = setTimeout(() => {
-      if (cap.started || cap.done) return;
-      cap.fallbackSent = true;
-      try { session.stream.write("printf '\\033]633;D;%s\\007' \"$?\"\n"); } catch { /* dead */ }
-    }, 500);
-  });
+function runCommandInSshSession(sessionId, command, timeout, signal, _requireIdle, guard, toolCallId, control) {
+  return terminal.runCommand(sessions.get(sessionId), command, timeout, signal, guard, toolCallId, control);
 }
 
 // 一次性连接的公共骨架：buildConnectConfig + 跳板认证 + 整体 deadline/abort +
@@ -929,6 +891,7 @@ function getOwnedSession(sessionId, sender) {
 }
 
 module.exports = {
+  failureKind,
   configureSshHostVerifier,
   registerSshHandlers,
   getOwnedSession,

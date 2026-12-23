@@ -17,7 +17,7 @@ function createSshHostVerifier(file, confirmFingerprint) {
     return fingerprints;
   }
 
-  return async ({ host, port, key, isActive }) => {
+  return async ({ host, port, key, isActive, automatic }) => {
     const address = `[${host.toLowerCase()}]:${port || 22}`;
     const fingerprint = 'SHA256:' + createHash('sha256').update(key).digest('base64').replace(/=+$/, '');
     function matches(fingerprints) {
@@ -29,6 +29,7 @@ function createSshHostVerifier(file, confirmFingerprint) {
     }
 
     if (matches(readFingerprints())) return;
+    if (automatic) throw new Error('请手动连接以核对 SSH 主机指纹');
     if (!isActive()) throw new Error('SSH 连接已结束，请重新连接');
     if (!await confirmFingerprint({ address, fingerprint })) {
       throw new Error(`SSH 主机 ${address} 的指纹未获信任`);

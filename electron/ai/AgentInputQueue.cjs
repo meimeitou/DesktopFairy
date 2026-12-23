@@ -60,7 +60,7 @@ class AgentInputQueue {
     }
     this.topics.set(topicId, { rows, acknowledgedIds });
   }
-  enqueue(topicId, input) {
+  enqueue(topicId, input, terminalSessionId) {
     const { rows, acknowledgedIds } = this.ledger(topicId);
     if (!input?.message || typeof input.message.id !== 'string' || !input.message.id ||
         typeof input.message.content !== 'string' || input.apiMessage?.role !== 'user' ||
@@ -74,14 +74,19 @@ class AgentInputQueue {
     };
     this.commit(topicId, [...rows, {
       message, apiMessage: { role: 'user', content: input.apiMessage.content },
+      ...(terminalSessionId?.startsWith('ssh_') && { terminalSessionId }),
       terminalContext: input.terminalContext, status: 'pending',
     }]);
   }
-  pending(topicId) { return this.rows(topicId).filter((row) => row.status === 'pending'); }
-  consume(topicId, requestId, metadata = {}) {
-    const pending = this.pending(topicId);
+  pending(topicId, sessionId) {
+    const ssh = sessionId?.startsWith('ssh_') ? sessionId : undefined;
+    return this.rows(topicId).filter(row => row.status === 'pending' && row.terminalSessionId === ssh);
+  }
+  consume(topicId, requestId, metadata = {}, sessionId) {
+    const pending = this.pending(topicId, sessionId);
     if (!pending.length) return [];
-    const next = this.rows(topicId).map((row) => row.status === 'pending' ? { ...row, message: { ...row.message, ...metadata }, status: 'injected', requestId } : row);
+    const eligible = new Set(pending);
+    const next = this.rows(topicId).map(row => eligible.has(row) ? { ...row, message: { ...row.message, ...metadata }, status: 'injected', requestId } : row);
     this.commit(topicId, next);
     const ids = new Set(pending.map((r) => r.message.id));
     return next.filter((r) => ids.has(r.message.id));
@@ -106,7 +111,7 @@ class AgentInputQueue {
     this.commit(topicId, next, retained);
   }
   snapshot(topicId) {
-    return this.rows(topicId).map(({ message, status, requestId }) => ({ message, status, requestId }));
+    return this.rows(topicId).map(({ message, status, requestId, terminalSessionId }) => ({ message, status, requestId, ...(terminalSessionId && {terminalSessionId}) }));
   }
   clear(topicId) {
     const file = this.file(topicId);

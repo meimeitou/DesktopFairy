@@ -245,6 +245,8 @@ function normalizeToolFields(m: ChatMsg): ChatMsg {
     timestamp: m.timestamp,
     toolName: typeof m.toolName === "string" ? m.toolName : undefined,
     toolCallId: typeof m.toolCallId === "string" ? m.toolCallId : undefined,
+    terminalFact: m.terminalFact,
+    toolRequestId: typeof m.toolRequestId === "string" ? m.toolRequestId : undefined,
     toolArgs: typeof m.toolArgs === "string" ? m.toolArgs : undefined,
     toolApprovalId:
       typeof m.toolApprovalId === "string" ? m.toolApprovalId : undefined,
@@ -289,6 +291,7 @@ function normalizeChatMessage(raw: unknown): ChatMsg | null {
     id: m.id,
     role: m.role,
     content: m.content,
+    diagnosisTurn: m.role === "user" ? m.diagnosisTurn : undefined,
     partId: typeof m.partId === "string" ? m.partId : undefined,
     selectedHosts: normalizeSelectedHosts(m.selectedHosts),
     rawText: typeof m.rawText === "string" ? m.rawText : undefined,

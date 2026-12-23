@@ -149,3 +149,30 @@ describe("submitAgentRequest through the Electron transport", () => {
     if (change === "replaced") expect(run.state()).toMatchObject({ requestId: "new", messages: [old] });
   });
 });
+
+it("preserves input and attachments during targeted diagnosis without submitting the draft", async () => {
+  const test = fixture("bound");
+  test.options.request.terminalSessionId = "ssh_1";
+  test.options.request.diagnosis = { evidenceId: "one" };
+  test.options.input = { kind: "message", text: "排查当前屏幕", rawText: "排查当前屏幕", resend: false };
+  invoke.mockResolvedValueOnce({ mode: "started", requestId: "id" });
+  expect((await test.submit()).status).toBe("accepted");
+  expect(test.state().input).toBe("submitted text");
+  expect(test.state().attachments).toEqual([attachment]);
+  expect(test.state().messages.at(-2)?.diagnosisTarget?.sessionId).toBe("ssh_1");
+  expect(test.state().messages.at(-2)?.attachments).toBeUndefined();
+});
+
+it("keeps one verification id across a blocked start and rejects a double submit", async () => {
+  const run = fixture("terminal:tab");
+  Object.assign(run.options.request, {terminalSessionId:"ssh", verificationId:"v",
+    diagnosisFollowUp:{requestId:"root",sessionId:"ssh"}});
+  invoke.mockResolvedValueOnce({mode:"blocked",requestId:"other"});
+  expect((await run.submit()).status).toBe("rejected");
+  expect(run.state().messages).toEqual([old,clear]);
+  invoke.mockImplementation(async (_,payload) => ({mode:"started",requestId:payload.requestId}));
+  const [first,second] = await Promise.all([run.submit(),run.submit()]);
+  expect([first.status,second.status]).toEqual(["accepted","stale"]);
+  expect(invoke.mock.calls.map(([,payload])=>payload.verificationId)).toEqual(["v","v"]);
+  expect(run.state().messages.at(-2)?.diagnosisTurn).toMatchObject({phase:"verify",rootRequestId:"root",verificationId:"v"});
+});

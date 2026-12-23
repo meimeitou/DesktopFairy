@@ -13,7 +13,7 @@ export interface TerminalContext extends TerminalSnapshot {
 const MAX_ROWS = 80;
 const MAX_BYTES = 8192;
 
-function boundedSnapshot(source: TerminalSnapshot["source"], text: string, truncated = false): TerminalSnapshot | undefined {
+export function boundedSnapshot(source: TerminalSnapshot["source"], text: string, truncated = false): TerminalSnapshot | undefined {
   if (!text.trim()) return;
   const bytes = new TextEncoder().encode(text);
   if (bytes.length <= MAX_BYTES) return { source, text, truncated };

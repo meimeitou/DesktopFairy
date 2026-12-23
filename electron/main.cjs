@@ -795,7 +795,9 @@ const setupIPC = () => {
       return response === 1;
     },
   ));
-  registerSshHandlers({ ipcMain });
+  require('./sftpTransferService.cjs').register(ipcMain);
+  require('./sftpEditorService.cjs').register(ipcMain, hostConversationService);
+  registerSshHandlers({ ipcMain, onDisconnected: sessionId => aiStreamManager.abortTerminal(sessionId) });
 
   registerAgentSkillHandlers(ipcMain);
   registerMcpServerHandlers(ipcMain);
@@ -1384,7 +1386,8 @@ app.on('window-all-closed', () => {
   }
 });
 
-app.on('before-quit', () => {
+app.on('before-quit', (event) => {
+  if (!require('./sftpEditorService.cjs').confirmQuit()) return event.preventDefault();
   isQuitting = true;
   killAllSessions();
   killAllSshSessions();

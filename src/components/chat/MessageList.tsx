@@ -1,3 +1,4 @@
+import type { ToolRef } from "../../shared/terminalDiagnosis";
 import {
   forwardRef,
   memo,
@@ -16,6 +17,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import type { ChatMsg } from "../../shared/chatMessages";
 import { findLastAssistantReplyIndex } from "../../shared/chatMessages";
 import { isThinkingClockLive } from "../../shared/thinkingElapsed";
+import DiagnosisProgress from "./DiagnosisProgress";
 import MessageBubble from "./MessageBubble";
 import ToolCallBubble from "./ToolCallBubble";
 import {
@@ -42,6 +44,8 @@ function ContextClearDivider({ compacted = false }: { compacted?: boolean }) {
 }
 
 export type MessageListHandle = {
+  revealDiagnosis: (requestId: string) => void;
+  revealTool: (tool: ToolRef) => "done" | "pending" | "missing";
   scrollToBottom: () => void;
   getContainer: () => HTMLDivElement | null;
 };
@@ -254,8 +258,49 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(
       () => ({
         scrollToBottom,
         getContainer: () => parentRef.current,
+        revealDiagnosis(requestId: string) {
+          const index = items.findIndex(item => item.kind === "message" && item.msg.diagnosisTurn?.requestId === requestId);
+          if (index < 0) return;
+          detachFromBottom();
+          const root = parentRef.current;
+          const reveal = (remaining: number) => {
+            if (!root || root !== parentRef.current) return;
+            const row = root.querySelector<HTMLElement>(`[data-index="${index}"]`);
+            const detail = row?.querySelector<HTMLDetailsElement>(".df-progress");
+            if (detail && row?.dataset.messageId === items[index].id) {
+              detail.open = true;
+              detail.scrollIntoView({block:"center"});
+            } else if (remaining) {
+              virtualizer.scrollToIndex(index, {align:"center"});
+              requestAnimationFrame(() => reveal(remaining-1));
+            }
+          };
+          reveal(8);
+        },
+        revealTool(tool: ToolRef) {
+          const root = parentRef.current;
+          if (!root?.clientHeight) return "pending" as const;
+          const matches = (item: MessageListItem) => item.kind === "tool" &&
+            item.msg.toolName === "Terminal" && item.msg.toolRequestId === tool.requestId &&
+            item.msg.toolCallId === tool.toolCallId;
+          const index = items.findIndex(matches);
+          if (index < 0 || items.some((item, i) => i !== index && matches(item))) return "missing" as const;
+          detachFromBottom();
+          const row = root.querySelector<HTMLElement>(`[data-index="${index}"]`);
+          if (!row || row.dataset.messageId !== items[index].id) {
+            virtualizer.scrollToIndex(index, { align: "center" });
+            return "pending" as const;
+          }
+          const rect = row.getBoundingClientRect();
+          const available = Math.max(40, root.clientHeight - overlayPad);
+          root.scrollTop += rect.top - root.getBoundingClientRect().top - Math.max(0, (available - rect.height) / 2);
+          const card = row.querySelector<HTMLElement>(".agent-tool-card");
+          card?.animate([{ boxShadow: "inset 0 0 0 2px var(--persimmon-bright)" },
+            { boxShadow: "inset 0 0 0 2px transparent" }], { duration: 1500, easing: "ease-in" });
+          return "done" as const;
+        },
       }),
-      [scrollToBottom],
+      [scrollToBottom, items, virtualizer, detachFromBottom, overlayPad],
     );
 
     const handleScroll = useCallback(() => {
@@ -396,6 +441,7 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(
                 <div
                   key={virtualRow.key}
                   data-index={virtualRow.index}
+                  data-message-id={item.id}
                   ref={virtualizer.measureElement}
                   className="chat-messages-virtual-row"
                   style={{
@@ -431,6 +477,9 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(
                       agentSeed={agentSeed}
                       showAvatar={avatarMessageIds.has(item.msg.id)}
                     />
+                  )}
+                  {item.kind === "message" && item.msg.diagnosisTurn && (
+                    <DiagnosisProgress turn={item.msg.diagnosisTurn} messages={messages} streaming={streaming}/>
                   )}
                 </div>
               );

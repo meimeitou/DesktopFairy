@@ -110,19 +110,16 @@ async function createPiAgentStream({
         scratch = await mkdtemp(path.join(tmpdir(), 'desktopfairy-pi-'));
         const contextWindow = resolveContextWindow(apiConfig.modelName, apiConfig.contextWindow);
         const thinkingLevel = ['minimal', 'low', 'medium', 'high', 'xhigh'].includes(reasoningEffort) ? reasoningEffort : 'off';
-        const modelRuntime = await sdk.ModelRuntime.create({ agentDir: scratch });
-        modelRuntime.registerProvider(PROVIDER, providerConfig(apiConfig, contextWindow, thinkingLevel));
-        await modelRuntime.setRuntimeApiKey(PROVIDER, apiConfig.apiKey || 'no-key');
-        const model = modelRuntime.getModel(PROVIDER, apiConfig.modelName);
-        if (!model) throw new Error('Pi 未能加载当前模型');
+        const { modelRuntime, model } = await createModel(sdk, scratch, apiConfig, contextWindow, thinkingLevel);
 
-        const mcp = compact ? undefined : await getTopicMcpTools(sdk, {
+        const mcp = compact || toolDeps.diagnostic || toolDeps.diagnosisGuard ? undefined : await getTopicMcpTools(sdk, {
           topicId, servers: mcpServers, modelRuntime, model, deps: toolDeps, signal: runSignal,
         });
         toolDeps.getMcpTools = mcp ? () => mcp.names : undefined;
         const displayResults = new Map();
-        const customTools = [
-          ...toolDefinitionsForPi(sdk, toolDefinitions, toolDeps, contextWindow, displayResults),
+        const customTools = toolDeps.diagnostic ? [] : [
+          ...toolDefinitionsForPi(sdk, toolDefinitions, toolDeps, contextWindow, displayResults)
+            .filter((tool) => !toolDeps.diagnosisGuard || tool.name === "Terminal"),
           ...(terminalContextTool ? [terminalContextTool] : []),
           ...(mcp?.tools || []),
         ];
@@ -141,7 +138,8 @@ async function createPiAgentStream({
           retry: { enabled: true, maxRetries: 1 },
         });
         const { loadPiSkills } = require('../agentSkillService.cjs');
-        const skillResources = loadPiSkills(sdk, toolDeps.sessionEnabledSkillIds);
+        const skillResources = toolDeps.diagnostic || toolDeps.diagnosisGuard
+          ? { skills: [] } : loadPiSkills(sdk, toolDeps.sessionEnabledSkillIds);
         const nativeSkillReader = appTools.has('read') || appTools.has('bash');
         // Pi renders its catalog automatically when a local file reader is available.
         const skillCatalog = !nativeSkillReader && appTools.has('Skills')
@@ -175,6 +173,7 @@ async function createPiAgentStream({
         ({ session } = await sdk.createAgentSession({
           cwd: scratch, agentDir: scratch, settingsManager, resourceLoader, sessionManager, modelRuntime, model,
           customTools, tools: [...appTools, ...extensionTools],
+          ...(toolDeps.diagnostic ? { noTools: "all" } : {}),
           thinkingLevel,
         }));
         runSignal.throwIfAborted();
@@ -185,6 +184,7 @@ async function createPiAgentStream({
             uiContext: bindPiExtensionUi(session.extensionRunner.getUIContext(), toolDeps, runSignal),
           }),
         });
+        if ((toolDeps.diagnostic || toolDeps.diagnosisGuard) && session.getActiveToolNames().some((name) => !appTools.has(name))) throw new Error('排障工具隔离失败');
         session.setSteeringMode('all');
         session.setFollowUpMode('all');
 
@@ -293,4 +293,13 @@ async function createPiAgentStream({
   }) };
 }
 
-module.exports = { createPiAgentStream };
+async function createModel(sdk, scratch, apiConfig, contextWindow = resolveContextWindow(apiConfig.modelName, apiConfig.contextWindow), thinkingLevel = 'off') {
+  const modelRuntime = await sdk.ModelRuntime.create({ agentDir: scratch });
+  modelRuntime.registerProvider(PROVIDER, providerConfig(apiConfig, contextWindow, thinkingLevel));
+  await modelRuntime.setRuntimeApiKey(PROVIDER, apiConfig.apiKey || 'no-key');
+  const model = modelRuntime.getModel(PROVIDER, apiConfig.modelName);
+  if (!model) throw new Error('Pi 未能加载当前模型');
+  return { modelRuntime, model };
+}
+
+module.exports = { createPiAgentStream, createModel };

@@ -17,10 +17,17 @@ export function useComposerOverlay(ref: RefObject<HTMLElement | null>) {
       );
     };
     apply();
-    const observer = new ResizeObserver(apply);
+    // The diagnosis row sits above the dock. Resizing its siblings inside the
+    // observer callback would deliver another resize in the same frame.
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(apply);
+    });
     observer.observe(el);
     return () => {
       observer.disconnect();
+      cancelAnimationFrame(frame);
       host.style.removeProperty("--chat-composer-height");
     };
   }, [ref]);

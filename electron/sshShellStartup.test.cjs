@@ -1,0 +1,104 @@
+const { EventEmitter } = require('node:events');
+const { detectShell, openInteractiveShell, startupCommand } = require('./sshShellStartup.cjs');
+
+function connection(reply, code = 0) {
+  const channel = new EventEmitter();
+  channel.close = vi.fn();
+  const conn = {
+    shell: vi.fn((opts, done) => done(null, 'plain')),
+    exec: vi.fn((_cmd, opts, done) => {
+      if (done) return done(null, 'integrated');
+      opts(null, channel);
+      if (reply == null) return;
+      for (const part of reply) channel.emit('data', Buffer.from(part));
+      channel.emit('close', code);
+    }),
+  };
+  return { conn, channel };
+}
+
+it.each([
+  ['bash', 'banner\nDF_SHELL:/usr/bin/bash:5.1.16(1)-release:\n'],
+  ['zsh', '\r\nDF_SHELL:/bin/zsh::5.9\r\n'],
+])('opens %s through an independent exec channel and passes PTY dimensions', async (shell, reply) => {
+  const { conn } = connection(reply);
+  const pty = { cols: 90, rows: 24 };
+  const done = vi.fn();
+  await openInteractiveShell(conn, pty, done);
+  expect(conn.exec).toHaveBeenCalledTimes(2);
+  expect(conn.exec).toHaveBeenLastCalledWith(startupCommand(shell), { pty }, expect.any(Function));
+  expect(conn.shell).not.toHaveBeenCalled();
+  expect(done).toHaveBeenCalledWith(null, 'integrated', 'integrated');
+});
+
+it.each([
+  ['DF_SHELL:/bin/sh:5.1:\n', 0],
+  ['DF_SHELL:/bin/fish::\n', 0],
+  ['DF_SHELL:/bin/zsh:5.1:\n', 0],
+  ['DF_SHELL:/bin/bash:5.1:\n', 1],
+  ['Password:', 0],
+])('falls back without writing to an unknown or restricted shell (%s)', async (reply, code) => {
+  const { conn } = connection(reply, code);
+  const done = vi.fn();
+  await openInteractiveShell(conn, {}, done);
+  expect(conn.exec).toHaveBeenCalledTimes(1);
+  expect(done).toHaveBeenCalledWith(null, 'plain', 'plain');
+});
+
+it('closes a slow probe, ignoring late results', async () => {
+  const { conn, channel } = connection(null);
+  expect(await detectShell(conn, 5)).toEqual({shell:undefined, timedOut:true});
+  expect(channel.close).toHaveBeenCalledOnce();
+  channel.emit('data', 'DF_SHELL:/bin/zsh::5.9\n');
+  channel.emit('close', 0);
+  expect(conn.exec).toHaveBeenCalledOnce();
+});
+
+it('falls back when the PTY exec request is refused', async () => {
+  const { conn } = connection('DF_SHELL:/bin/zsh::5.9');
+  const original = conn.exec.getMockImplementation();
+  conn.exec.mockImplementation((cmd, opts, done) => done ? done(new Error('unsupported')) : original(cmd, opts));
+  const done = vi.fn();
+  await openInteractiveShell(conn, {}, done);
+  expect(done).toHaveBeenCalledWith(null, 'plain', 'plain');
+});
+
+it('reports a disconnect during detection without leaving the open pending', async () => {
+  const disconnected = () => { throw new Error('Not connected'); };
+  const done = vi.fn();
+  await openInteractiveShell({ exec: disconnected, shell: disconnected }, {}, done);
+  expect(done).toHaveBeenCalledWith(expect.objectContaining({ message: 'Not connected' }));
+});
+
+it('does not downgrade a slow but successful SSH probe to a plain PTY', async () => {
+  vi.useFakeTimers();
+  try {
+    const {conn,channel} = connection(null);
+    const done = vi.fn();
+    const opening = openInteractiveShell(conn, {}, done, 'nonce');
+    await vi.advanceTimersByTimeAsync(2600);
+    channel.emit('data', 'DF_SHELL:/bin/bash:5.2:\n');
+    channel.emit('close', 0);
+    await opening;
+    expect(conn.shell).not.toHaveBeenCalled();
+    expect(conn.exec).toHaveBeenLastCalledWith(startupCommand('bash','nonce'), {pty:{}},expect.any(Function));
+    expect(vi.getTimerCount()).toBe(0);
+  } finally { vi.useRealTimers(); }
+});
+
+it('opens a manual shell with a timeout reason and discards a late channel',async () => {
+  vi.useFakeTimers();
+  try {
+    const {conn,channel} = connection(null);
+    const done=vi.fn();
+    const opening=openInteractiveShell(conn,{},done);
+    await vi.advanceTimersByTimeAsync(10000);
+    await opening;
+    expect(channel.close).toHaveBeenCalledOnce();
+    expect(done).toHaveBeenCalledWith(null,'plain','timeout');
+    channel.emit('data','DF_SHELL:/bin/bash:5.2:\n');
+    channel.emit('close',0);
+    expect(conn.exec).toHaveBeenCalledOnce();
+    expect(done).toHaveBeenCalledOnce();
+  } finally { vi.useRealTimers(); }
+});

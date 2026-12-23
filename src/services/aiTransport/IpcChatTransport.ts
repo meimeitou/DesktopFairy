@@ -53,6 +53,10 @@ export interface AgentStreamOpenPayload {
   terminalSessionId?: string;
   terminalContext?: TerminalContext;
   terminalContextEnabled?: boolean;
+  diagnosis?: import("../../shared/terminalDiagnosis").DiagnosisInput["diagnosis"];
+  planAttempt?: import("../../shared/terminalDiagnosis").PlanAttempt;
+  verificationId?: string;
+  diagnosisFollowUp?: { requestId: string; sessionId: string };
   knowledgeBaseIds?: string[];
 }
 

@@ -74,6 +74,7 @@ function terminalReady(deps) {
   if (!id || (deps.context !== 'terminal' && deps.context !== 'terminal-remote')) return false;
   const service = id.startsWith('ssh_') ? require('../sshService.cjs') : require('../ptyService.cjs');
   const session = service.getOwnedSession(id, deps.sender);
+  if (session.control) return session.control.state() === 'ready' && !session.capture;
   return !session.pendingUserInput && !session.commandRunning && !session.capture;
 }
 

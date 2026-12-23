@@ -1,3 +1,4 @@
+import { locatingTopic, registerChatTarget, TerminalTopicContext } from "../shared/terminalBlockNavigation";
 import AgentPendingInputs from "../components/chat/AgentPendingInputs";
 import { resolveKnowledgeBaseIds } from "../shared/knowledgeSelection";
 import { useAgentInputs } from "../hooks/useAgentInputs";
@@ -82,7 +83,10 @@ import { stashKnowledgeReveal } from "../shared/panelHandoff";
 import { notifyLive2DScene } from "../shared/live2dReactions";
 import { publishWorkspaceStatus } from "../shared/workspaceStatus";
 import { getWorkspaceNav, publishChatRail, requestEditAgent, subscribeWorkspaceNav } from "../shared/workspaceNav";
-import { boundTerminalHostInfo, formatBoundTerminalHost, resolveBoundTerminalSessionId } from "../shared/hostWorkspace";
+import DiagnosisActions from "../components/chat/DiagnosisActions";
+import { type Verification, listenForDiagnosis, assertDiagnosisTarget, type DiagnosisInput } from "../shared/terminalDiagnosis";
+import { subscribeTerminalSessions, getTerminalSessionId } from "../shared/terminalSessionRegistry";
+import { boundTerminalHostInfo, formatBoundTerminalHost } from "../shared/hostWorkspace";
 import type { ChatMode } from "../shared/chatMode";
 import type { ReasoningEffort } from "../shared/reasoningEffort";
 import type { AgentSkillDescriptor } from "../shared/agent";
@@ -300,6 +304,11 @@ export default function ChatPage({
   const currentAgent: AgentConfig | null = activeAgent ?? fallbackAgent ?? null;
   /** Topic owning agent: the active topic's agentId, else active agent. */
   const activeTopic = topics.find((t) => t.id === activeTopicId) ?? null;
+  const activeSession = useSyncExternalStore(subscribeTerminalSessions, () => getTerminalSessionId(activeTopic?.terminalTabId));
+  const pendingInputs = agentInputs.pending.map(row => ({
+    ...row, historical: row.terminalSessionId ? row.terminalSessionId !== activeSession : !!(activeSession ?? activeTopic?.terminalTabId)?.startsWith("ssh_"),
+  }));
+  const hasPending = pendingInputs.some(row => !row.historical);
   const topicAgent =
     (activeTopic
       ? findAgentById(chatSettings.agents, activeTopic.agentId)
@@ -906,9 +915,20 @@ export default function ChatPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTopicId, activeSessionReady]);
 
+  useEffect(() => {
+    if (!activeTopicId || !activeSessionReady || !activeTopic) return;
+    return registerChatTarget(activeTopicId, link => {
+      const list = messageListRef.current;
+      const el = list?.getContainer();
+      if (!list || !el?.clientHeight || getComputedStyle(el).visibility !== "visible") return "pending";
+      if (link.tabId !== activeTopic.terminalTabId) return "missing";
+      return list.revealTool(link.tool);
+    });
+  }, [activeTopicId, activeTopic, activeSessionReady]);
+
   // Switching topics returns to that conversation's bottom.
   useEffect(() => {
-    scrollToBottom();
+    if (!locatingTopic(activeTopicId)) scrollToBottom();
   }, [activeTopicId, scrollToBottom]);
 
   /** Session-level chat mode: persisted on the topic. */
@@ -1023,6 +1043,103 @@ export default function ChatPage({
     [],
   );
 
+  const [diagnosisDrafts, setDiagnosisDrafts] = useState<Record<string, DiagnosisInput & { question: string }>>({});
+  const draft = activeTopicId ? diagnosisDrafts[activeTopicId] : undefined;
+  const staleDraft = draft && draft.sessionId !== activeSession;
+  const forgetDiagnosis = useCallback((task: DiagnosisInput) => {
+    setDiagnosisDrafts((prev) => {
+      if (prev[task.topicId]?.diagnosis?.evidenceId !== task.diagnosis?.evidenceId) return prev;
+      const next = { ...prev };
+      delete next[task.topicId];
+      return next;
+    });
+  }, []);
+  const diagnosisTarget = messages.findLast((message) => message.role === "user" || message.type === "clear")?.diagnosisTarget;
+  const lastTurn = messages.findLast(message => message.role === "user" || message.type === "clear")?.diagnosisTurn;
+  const verificationId = lastTurn?.verification?.id ?? lastTurn?.verificationId;
+  const lastTurnId = lastTurn?.requestId;
+  const saveVerification = useCallback((value: Verification) => {
+    if (!activeTopicId || !lastTurnId) return;
+    patchTopicState(activeTopicId, state => ({
+      ...state,
+      messages: state.messages.map(m => m.diagnosisTurn?.requestId === lastTurnId
+        ? { ...m, diagnosisTurn: { ...m.diagnosisTurn, verification: { ...value, candidates: [] },
+              history: [...(m.diagnosisTurn.history ?? []), ...(m.diagnosisTurn.verification && m.diagnosisTurn.verification.id !== value.id ?
+                [m.diagnosisTurn.verification] : [])].slice(-9) } } : m),
+    }), { forceReact: true });
+    scheduleTopicSave(activeTopicId);
+  }, [activeTopicId, lastTurnId, patchTopicState, scheduleTopicSave]);
+  const submitTerminalDiagnosis = useCallback(async (task: DiagnosisInput) => {
+    const { topicId, sessionId, tabId, label, diagnosis, diagnosisFollowUp, verificationId, planAttempt } = task;
+    const state = topicStatesRef.current[topicId];
+    if (!state?.sessionReady || state.streaming || agentSendLockRef.current.has(topicId) || hasPending) {
+      throw new Error("请等当前任务结束并处理待发消息后重试");
+    }
+    agentSendLockRef.current.add(topicId);
+    try {
+      await flushSettingsSave();
+      const settings = getSettingsSnapshot();
+      const topic = topicsRef.current.find((t) => t.id === topicId);
+      if (topic?.terminalTabId !== tabId || activeTopicIdRef.current !== topicId) throw new Error("绑定对话已切换");
+      const agent = findAgentById(settings.agents, topic.agentId) ?? findAgentById(settings.agents, settings.activeChatAgentId);
+      const apiConfig = agent && getChatApiConfig(settings, agent);
+      if (!agent || !apiConfig?.apiHost || !apiConfig.modelName) {
+        if (agent) requestEditAgent(agent.id);
+        throw new Error("请先为当前智能体配置模型");
+      }
+      if ((planAttempt || verificationId) && (document.hidden ||
+          (topic.chatMode ?? agent.chatMode) === "plan")) throw new Error("当前终端不可执行，请重新核对模式");
+      assertDiagnosisTarget(task);
+      const result = await submitRequest({
+        request: { topicId, apiConfig, agentConfig: { ...agent, chatMode: topic.chatMode ?? agent.chatMode },
+          terminalSessionId: sessionId, terminalContextEnabled: task.remoteFile || (!!diagnosisFollowUp && !planAttempt), diagnosis, diagnosisFollowUp, verificationId, planAttempt },
+        input: { kind: "message", text: label, rawText: label, resend: false },
+        submitted: state,
+        read: () => topicStatesRef.current[topicId],
+        patch: (update) => patchTopicState(topicId, update, { forceReact: true }),
+        onStart: scrollToBottom,
+      });
+      if (result.status !== "accepted") throw new Error(result.status === "rejected" ? result.error : "当前对话已变化");
+      if (diagnosis || task.remoteFile) forgetDiagnosis(task);
+      scheduleTopicSave(topicId);
+    } finally {
+      agentSendLockRef.current.delete(topicId);
+    }
+  }, [hasPending, forgetDiagnosis, patchTopicState, scheduleTopicSave, submitRequest, scrollToBottom]);
+
+  useEffect(() => {
+    if (!owner || !activeTopicId || !activeSessionReady) return;
+    return listenForDiagnosis(activeTopicId, async (task) => {
+      assertDiagnosisTarget(task);
+      if (task.topicId !== activeTopicIdRef.current) throw new Error("绑定对话已切换");
+      const session = topicStatesRef.current[task.topicId];
+      if (session?.streaming || agentSendLockRef.current.has(task.topicId)) throw new Error("当前任务进行中，请结束后再排障");
+      const old = diagnosisDrafts[task.topicId];
+      if (old && (task.remoteFile || old.remoteFile)) throw new Error("请先处理已有附件");
+      if (old && old.diagnosis?.evidenceId !== task.diagnosis?.evidenceId) {
+        const replace = await confirm({ title: "替换排障附件？", content: "保留已填写的问题，换成这次选择的证据。", okText: "替换附件" });
+        if (!replace) throw new Error("已保留原草稿");
+        assertDiagnosisTarget(task);
+        if (old.diagnosis) void api.invoke("terminal:diagnosis:prepare", { topicId: old.topicId, tabId: old.tabId,
+          sessionId: old.sessionId, cancel: old.diagnosis.evidenceId }).catch(() => {});
+      }
+      setDiagnosisDrafts((prev) => ({
+        ...prev,
+        [task.topicId]: { ...task, question: prev[task.topicId]?.question ?? task.question ?? "请分析问题原因，并给出排查建议。" },
+      }));
+      setInputFocusSignal((n) => n + 1);
+    });
+  }, [owner, activeTopicId, activeSessionReady, diagnosisDrafts, confirm]);
+
+  // Bind before settings or attachment I/O. A later login must never inherit a send.
+  const pinSession = useCallback((id: string) => {
+    const tab = topicsRef.current.find(t => t.id === id)?.terminalTabId;
+    const session = getTerminalSessionId(tab);
+    return { session, valid: () => {
+      const current = topicsRef.current.find(t => t.id === id)?.terminalTabId;
+      return tab === current && (!tab || (!!session && getTerminalSessionId(tab) === session));
+    }};
+  }, []);
   const handleContinue = useCallback(
     async (topicId: string) => {
       setMaxTurnsPendingTopics((prev) => {
@@ -1031,6 +1148,8 @@ export default function ChatPage({
         return next;
       });
 
+      const pinned = pinSession(topicId);
+      if (!pinned.valid()) { warning("终端已断开，请重新连接后再发送"); return; }
       const state = topicStatesRef.current[topicId];
       if (!state || state.streaming) return;
       if (agentSendLockRef.current.has(topicId)) return;
@@ -1046,8 +1165,8 @@ export default function ChatPage({
         if (!agent) return;
         const apiConfig = getChatApiConfig(settings, agent);
         if (!apiConfig?.apiHost || !apiConfig.modelName) return;
-        const terminalSessionId = await resolveBoundTerminalSessionId(topic);
-        if (topic?.terminalTabId && !terminalSessionId) {
+        const terminalSessionId = pinned.session;
+        if (!pinned.valid()) {
           warning("终端已断开，请重新连接后再发送");
           return;
         }
@@ -1078,7 +1197,7 @@ export default function ChatPage({
         agentSendLockRef.current.delete(topicId);
       }
     },
-    [flushSessionSave, patchTopicState, scrollToBottom, submitRequest],
+    [flushSessionSave, patchTopicState, pinSession, scrollToBottom, submitRequest],
   );
 
   const handleSend = useCallback(
@@ -1088,20 +1207,31 @@ export default function ChatPage({
         topicId = await handleCreateTopic();
         if (!topicId) return;
       }
+      const pinned = pinSession(topicId);
+      if (!pinned.valid()) { warning("终端已断开，请重新连接后再发送"); return; }
       const state = topicStatesRef.current[topicId];
       if (!state) return;
       if (agentSendLockRef.current.has(topicId)) return;
       if (state.streaming) {
+        if (state.messages.findLast((message) => message.role === "user")?.diagnosisTarget) {
+          warning("排障期间请等待当前回复结束");
+          return;
+        }
         if (overrideText !== undefined || !state.requestId || (!state.input.trim() && !state.attachments.length)) return;
         agentSendLockRef.current.add(topicId);
         try {
           if (state.selectedSkillIds?.length) { warning('执行中补充暂不支持切换技能，请先移除技能选择。'); return; }
           const payloads = await loadAttachmentPayloads(state.attachments);
           const apiMessage = buildAgentApiMessages([], state.input.trim(), payloads).at(-1)!;
+          if (!pinned.valid()) { warning("终端已切换，请核对后重新发送"); return; }
           const queued = await agentInputs.enqueue(state.requestId, { message: {
             id: genSessionId(), role: 'user', content: state.input.trim(), attachments: state.attachments, timestamp: Date.now(),
           }, apiMessage });
-          if (!queued) { setTimeout(() => handleSendRef.current(), 0); return; }
+          if (!queued) {
+            if (pinned.session?.startsWith("ssh_")) warning("请求已结束，请核对终端后重新发送");
+            else setTimeout(() => handleSendRef.current(), 0);
+            return;
+          }
           patchTopicState(topicId, (live) => ({ ...live,
             input: live.input === state.input ? '' : live.input,
             attachments: live.attachments === state.attachments ? [] : live.attachments,
@@ -1201,8 +1331,8 @@ export default function ChatPage({
           return;
         }
 
-        const terminalSessionId = await resolveBoundTerminalSessionId(topic);
-        if (topic?.terminalTabId && !terminalSessionId) {
+        const terminalSessionId = pinned.session;
+        if (!pinned.valid()) {
           warning("终端尚未就绪或已断开，请稍后再发送");
           return;
         }
@@ -1254,6 +1384,7 @@ export default function ChatPage({
     },
     [
       skills,
+      pinSession,
       agentInputs,
       patchTopicState,
       loadAttachmentPayloads,
@@ -1375,6 +1506,11 @@ export default function ChatPage({
       if (idx === -1) return;
       const target = state.messages[idx];
       if (target.role !== "user") return;
+      if (target.diagnosisTarget) {
+        warning("请从原终端重新选择要排查的内容");
+        setEditingMsgId(null);
+        return;
+      }
       const trimmed = newText.trim();
       const resendAttachments = target.attachments ?? [];
       if (!trimmed && resendAttachments.length === 0) return;
@@ -1669,10 +1805,11 @@ export default function ChatPage({
             )}
           </header>
         )}
+        <TerminalTopicContext.Provider value={activeTopic}>
         <ToolCancelContext.Provider value={handleCancelTool}>
           <MessageList
             ref={messageListRef}
-            pendingContent={<AgentPendingInputs pending={agentInputs.pending} streaming={streaming} withdraw={agentInputs.withdraw}
+            pendingContent={<AgentPendingInputs pending={pendingInputs} streaming={streaming} withdraw={agentInputs.withdraw}
               onContinue={() => { if (activeTopicId) void handleContinue(activeTopicId); }}
               onRestore={(message) => {
                 if (!activeTopicId) return;
@@ -1704,6 +1841,7 @@ export default function ChatPage({
             emptyContent={emptyContent}
           />
         </ToolCancelContext.Provider>
+        </TerminalTopicContext.Provider>
 
         {activeTopicId &&
           maxTurnsPendingTopics.has(activeTopicId) &&
@@ -1721,7 +1859,49 @@ export default function ChatPage({
             />
           )}
 
-        <ChatInputBar key={activeTopicId}
+        {draft && <div className="diagnosis-followup diagnosis-draft">
+          <span title={draft.label}>{draft.remoteFile ? (staleDraft ? "原终端已断开，请重新引用文件" : draft.label) : staleDraft ? "原终端已断开，排障证据已失效" : draft.label+" · 仅分析，发送前可补充问题"}</span>
+          {staleDraft && <Button variant="ghost" size="sm" onClick={() => {
+            setActiveInput([activeState.input, draft.question].filter(Boolean).join("\n"));
+            forgetDiagnosis(draft);
+          }}>取回问题</Button>}
+          <Button variant="ghost" size="sm" onClick={() => {
+            forgetDiagnosis(draft);
+            if (!draft.remoteFile) void api.invoke("terminal:diagnosis:prepare", { topicId: draft.topicId, tabId: draft.tabId,
+              sessionId: draft.sessionId, cancel: draft.diagnosis?.evidenceId }).catch(() => {});
+          }}>{draft.remoteFile ? "移除引用" : "取消排障"}</Button>
+        </div>}
+        {!draft && diagnosisTarget && activeTopicId && activeTopic?.terminalTabId && (
+          <DiagnosisActions key={JSON.stringify([activeTopicId,activeTopic.terminalTabId,diagnosisTarget.sessionId,diagnosisTarget.requestId])}
+            target={{topicId:activeTopicId,tabId:activeTopic.terminalTabId,sessionId:diagnosisTarget.sessionId,rootRequestId:diagnosisTarget.requestId}}
+            mode={activeChatMode} visible={isActive} streaming={streaming} host={boundHostLabel} submit={submitTerminalDiagnosis}
+            awaiting={getPendingInteractions(messages).length > 0}
+            preflight={() => {
+              const state = topicStatesRef.current[activeTopicId];
+              if (activeTopicIdRef.current !== activeTopicId || !state?.sessionReady || state.streaming ||
+                  agentSendLockRef.current.has(activeTopicId) || hasPending)
+                throw new Error("请回到当前对话并处理待发消息后重试");
+            }}
+            reveal={() => messageListRef.current?.revealDiagnosis(lastTurnId ?? diagnosisTarget.requestId)}
+            storedId={verificationId} save={saveVerification}/>
+        )}
+        {draft ? <ChatInputBar key={draft.diagnosis?.evidenceId}
+          input={draft.question}
+          onInputChange={(question) => setDiagnosisDrafts((prev) => prev[draft.topicId]?.diagnosis === draft.diagnosis
+            ? { ...prev, [draft.topicId]: { ...draft, question } } : prev)}
+          attachments={[]} attachmentsEnabled={false} onAttachmentsChange={() => {}}
+          focusSignal={inputFocusSignal} autoFocus={isActive}
+          streaming={streaming} hasMessages={messages.length > 0}
+          chatMode={draft.remoteFile ? activeChatMode : "plan"} showModeSelector={false} onChatModeChange={() => {}}
+          reasoningEffort={topicAgent?.reasoningEffort ?? "default"} onReasoningEffortChange={handleReasoningEffortChange}
+          modelName={topicAgent ? resolveActiveModelName(topicAgent) : ""}
+          onStop={handleStop}
+          onSend={() => {
+            if (staleDraft) return warning("请取回问题并重新选择附件");
+            if (!draft.question.trim()) return;
+            void submitTerminalDiagnosis({ ...draft, label: draft.label + "\n" + draft.question.trim() })
+              .catch((e) => warning(e.message));
+          }} /> : <ChatInputBar key={activeTopicId}
           mcp={activeTopicId && topicAgent ? { topicId: activeTopicId, defaultServerIds: topicAgent.mcpServerIds, streaming } : undefined}
           awaitingInteraction={getPendingInteractions(messages).length > 0}
           interactionPanel={<AgentInteractionPanel sessionId={`chat:${activeTopicId}`} messages={messages} active={isActive}
@@ -1773,7 +1953,7 @@ export default function ChatPage({
               knowledgeBaseIds: ids,
             });
           }}
-        />
+        />}
       </div>
       {!hideSidebar && (
         <AgentSettingsModal

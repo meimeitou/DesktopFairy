@@ -2,6 +2,7 @@
 import type { ProviderType } from "../providers";
 
 export interface ToolTerminalState {
+  terminalFact?: import("../terminalDiagnosis").CommandSummary;
   toolCallId: string;
   toolName?: string;
   toolArgs?: string;

@@ -290,6 +290,16 @@ class AiStreamManager {
     if (pending) pending.delete(webContents);
   }
 
+  abortTerminal(sessionId) {
+    if (!sessionId) return;
+    for (const [topicId, entry] of this.activeStreams) {
+      if (entry.terminalSessionId !== sessionId || entry.status !== 'streaming' ||
+          this.activeStreams.get(topicId) !== entry || entry.controller.signal.aborted) continue;
+      entry.acceptingInput = false;
+      this.abort(topicId);
+    }
+  }
+
   abort(topicId) {
     const entry = this.activeStreams.get(topicId);
     if (!entry) return false;

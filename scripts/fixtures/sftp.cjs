@@ -24,6 +24,11 @@ function serveSftp(sftp, root, { OPEN_MODE, STATUS_CODE }, { disconnect, onStall
     sftp.handle(id, handle);
   };
 
+  withRequest('REALPATH', (id,file) => sftp.name(id,[{filename:path.posix.resolve('/',file),longname:'',attrs:{}}]));
+  withRequest('FSETSTAT', (id, handle, attributes) => {
+    fs.fchmodSync(handleFor(handle).fd, attributes.mode);
+    sftp.status(id, STATUS_CODE.OK);
+  });
   withRequest('STAT', (id, file) => sftp.attrs(id, attrs(fs.statSync(resolve(file)))));
   withRequest('LSTAT', (id, file) => sftp.attrs(id, attrs(fs.lstatSync(resolve(file)))));
   withRequest('FSTAT', (id, handle) => sftp.attrs(id, attrs(fs.fstatSync(handleFor(handle).fd))));
@@ -73,6 +78,10 @@ function serveSftp(sftp, root, { OPEN_MODE, STATUS_CODE }, { disconnect, onStall
   });
   withRequest('RENAME', (id, from, to) => {
     fs.renameSync(resolve(from), resolve(to));
+    sftp.status(id, STATUS_CODE.OK);
+  });
+  withRequest('RMDIR',(id,file)=>{
+    fs.rmdirSync(resolve(file));
     sftp.status(id, STATUS_CODE.OK);
   });
   withRequest('REMOVE', (id, file) => {

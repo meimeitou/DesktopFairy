@@ -243,7 +243,7 @@ function pickHostFromAnswer(matches, answer) {
 }
 
 /** One AskUserQuestion before ssh_* when the user named a host that is not yet granted. */
-async function confirmSavedSshHost(deps, args, toolCallId) {
+async function confirmSavedSshHost(deps, args, toolCallId, commands) {
   const rt = deps.hostRuntime;
   if (rt.requireExplicitHost && !String(args.hostId || '').trim()) {
     return { error: '本轮选择了多台机器，请为此次 ssh_* 操作明确提供真实 hostId；不得使用隐式默认目标。' };
@@ -252,6 +252,7 @@ async function confirmSavedSshHost(deps, args, toolCallId) {
     return { asked: false };
   }
   const query = explicitHostQuery(args, rt);
+  if (!query && commands) commands.checkTarget(null);
   if (!query) {
     args.hostId = rt.defaultHostId;
     if (args.hostId && rt.fingerprintOf(args.hostId)) return { asked: false };
@@ -268,7 +269,8 @@ async function confirmSavedSshHost(deps, args, toolCallId) {
     const byId = allHosts.find((h) => h.id === requestedId);
     if (byId) matches.push(byId);
   }
-  if (!conflicting && exact.length === 1 && rt.isGranted(exact[0].id)) {
+  if (!conflicting && exact.length === 1 &&
+      (commands ? commands.isConfirmed(exact[0].id) : rt.isGranted(exact[0].id))) {
     args.hostId = exact[0].id;
     delete args.host;
     return { asked: false };
@@ -292,7 +294,7 @@ async function confirmSavedSshHost(deps, args, toolCallId) {
         : matches.length === 1
           ? `在已保存主机「${savedHostLabel(matches[0])}」上执行这次操作？`
           : `「${query}」匹配到 ${matches.length} 台已保存主机，要在哪一台执行？`;
-  const questionText = extra > 0 ? `${question}（另有 ${extra} 台未列出，可在「其他」填写完整主机名）` : question;
+  const questionText = (commands ? '将通过独立 SSH 在其他主机执行命令。' : '') + (extra > 0 ? `${question}（另有 ${extra} 台未列出，可在「其他」填写完整主机名）` : question);
   const questions = [{
     question: questionText,
     header: '主机',
@@ -326,6 +328,10 @@ async function confirmSavedSshHost(deps, args, toolCallId) {
     closeQuestion('确认期间目标主机身份已变化', false);
     return { error: '确认期间目标主机身份已变化，请重新确认' };
   }
+  if (commands) {
+    try { commands.confirm(picked.id); }
+    catch (error) { closeQuestion(error.message, false); return {error:error.message}; }
+  }
   args.hostId = picked.id;
   delete args.host;
   rt.ensureGrant(rt.topicId, picked.id);
@@ -335,6 +341,10 @@ async function confirmSavedSshHost(deps, args, toolCallId) {
 
 async function executeAgentTool(toolCall, deps) {
   const name = toolCall?.function?.name;
+  if (deps.diagnostic || (deps.diagnosisGuard && name !== 'Terminal')) {
+    return { denied: true, resultText: '当前排障任务不允许此工具' };
+  }
+  deps.diagnosisGuard?.();
   let rawArgs = toolCall?.function?.arguments || '';
   // readSseResponse 已为缺失 id 提供 call_${index} 兜底（agentService.cjs），
   // 此处再补一个本地兜底，避免引用不存在的 deps.toolCallId（历史死代码）。
@@ -394,18 +404,36 @@ async function executeAgentTool(toolCall, deps) {
     return executeAskUserQuestion(toolCall, deps, args, rawArgs, toolCallId);
   }
 
+  const commands = name === 'ssh_exec' || name === 'Terminal' ? deps.hostRuntime?.commands : undefined;
+  const blocked = error => returnToolResult(deps, toolCallId, name, rawArgs,
+    JSON.stringify({ok:false,error:error.message,error_code:'terminal_route_blocked'}));
+  if (deps.terminalSessionId && (name === 'bash' || (name === 'ssh_exec' && !commands))) {
+    return blocked(new Error('未执行。当前终端不允许切换命令通道。'));
+  }
+  if (commands) {
+    try { commands.assertActive(); } catch (error) { return blocked(error); }
+  }
+  const checkInput = name === 'Terminal' ? commands?.pinInput() : undefined;
   const isSshTargetTool = deps.hostRuntime && name.startsWith('ssh_') && name !== 'ssh_hosts';
   let hostOperation = null;
   if (isSshTargetTool) {
-    const confirmed = await confirmSavedSshHost(deps, args, toolCallId);
+    let confirmed;
+    try { confirmed = await confirmSavedSshHost(deps, args, toolCallId, commands); }
+    catch (error) { return blocked(error); }
     if (confirmed.aborted) return { resultText: '', aborted: true };
     if (confirmed.error) {
+      commands?.stop();
       return { resultText: JSON.stringify({ ok: false, error: confirmed.error, ...(confirmed.clarification ? { hostClarification: confirmed.clarification } : {}) }), denied: false };
     }
     args.targetLabel = deps.hostRuntime.describeHost?.(args.hostId) || args.hostId;
     rawArgs = JSON.stringify(args);
     try {
       hostOperation = deps.hostRuntime.captureOperation?.(args.hostId) || null;
+      if ((name === 'ssh_edit' || name === 'ssh_write') && typeof args.path === 'string') {
+        const file = args.path.trim();
+        const target = file.startsWith('/') || !hostOperation?.cwd ? file : require('node:path').posix.join(hostOperation.cwd, file);
+        require('./sftpEditorService.cjs').assertWritable({hostId: args.hostId}, target);
+      }
     } catch (e) {
       return { resultText: JSON.stringify({ ok: false, error: e.message }), denied: false };
     }
@@ -440,6 +468,8 @@ async function executeAgentTool(toolCall, deps) {
   }
 
   if (name === 'Terminal') {
+    try { deps.planPreflight?.(args.command, toolCallId); }
+    catch (error) { return { denied: true, resultText: error.message }; }
     args.targetLabel = '当前交互终端（跟随会话）';
     rawArgs = JSON.stringify(args);
   }
@@ -491,6 +521,7 @@ async function executeAgentTool(toolCall, deps) {
       return { resultText: '', aborted: true };
     }
     if (approvalResult === 'denied') {
+      if (commands) commands.stop();
       deps.onToolDenied?.(toolCallId);
       return {
         resultText: JSON.stringify({ ok: false, error: 'User denied tool execution' }),
@@ -527,6 +558,12 @@ async function executeAgentTool(toolCall, deps) {
     });
   }
 
+  if (commands) {
+    try {
+      if (name === 'ssh_exec') commands.assertConfirmed(args.hostId);
+      else checkInput();
+    } catch (error) { return blocked(error); }
+  }
   // Recheck after approval: the terminal or host may have changed while waiting.
   try { deps.assertEnvironment?.(); } catch (e) {
     return returnToolResult(deps, toolCallId, name, rawArgs, JSON.stringify({ ok: false, error: e.message }));
@@ -568,6 +605,7 @@ async function executeAgentTool(toolCall, deps) {
     await executeBuiltinTool(name, args, {
       ...deps,
       toolCallId,
+      ...(checkInput ? { checkInput } : {}),
       ...(name === 'Terminal' && smartAllowed ? { requireIdleTerminal: true } : {}),
       ...(sudoTarget ? { approvedSudoTarget: sudoTarget } : {}),
       ...(hostOperation ? { hostOperation } : {}),

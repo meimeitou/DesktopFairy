@@ -10,6 +10,22 @@ declare global {
       invoke: {
         (channel: "mcp:servers:instructions", payload: { id: string }): Promise<string>;
         (channel: "ai:stream_open", payload: import("./services/aiTransport/IpcChatTransport").AgentStreamOpenPayload): Promise<import("./services/aiTransport/IpcChatTransport").AgentStreamOpenResult>;
+        (channel: "terminal:command:library", payload: {tabId:string; sessionId:string} & Extract<import("./shared/terminalCommands").CommandOperation, {action:"list"}>): Promise<import("./shared/terminalCommands").CommandPage>;
+        (channel: "terminal:command:library", payload: {tabId:string; sessionId:string} & import("./shared/terminalCommands").CommandOperation): Promise<import("./shared/terminalCommands").CommandPage | void>;
+        (channel: "terminal:command:read", payload: import("./shared/terminalDiagnosis").CommandRef & { field: "command" | "output" | "both" }): Promise<{ text: string; warnings: string[]; epoch: number }>;
+        (channel: "terminal:diagnosis:generate", payload: Record<string, unknown>): Promise<import("./shared/terminalDiagnosis").Generation>;
+        (channel: "terminal:diagnosis:case", payload: Record<string, unknown>): Promise<import("./shared/terminalDiagnosis").CaseData | null>;
+        (channel: "terminal:diagnosis:plan", payload: Record<string, unknown>): Promise<import("./shared/terminalDiagnosis").Plan>;
+        (channel: "terminal:diagnosis:report", payload: Record<string, unknown>): Promise<import("./shared/terminalDiagnosis").Report>;
+        (channel: "terminal:command:incident" | "terminal:command:insert" | "terminal:command:suggest_cancel", payload: Record<string, unknown>): Promise<void>;
+        (channel: "terminal:diagnosis:stage" | "terminal:diagnosis:prepare", payload: Record<string, unknown>): Promise<import("./shared/terminalDiagnosis").DiagnosisPreviewData>;
+        (channel: "terminal:diagnosis:verification", payload: Record<string, unknown>): Promise<import("./shared/terminalDiagnosis").Verification>;
+        (channel: "terminal:command:suggest", payload: Record<string, unknown> & { preview: true }): Promise<import("./shared/terminalDiagnosis").SuggestionContext>;
+        (channel: "terminal:command:suggest", payload: Record<string, unknown>): Promise<import("./shared/terminalDiagnosis").Suggestion>;
+        (channel: "sftp:access", payload: {sessionId:string; tabId:string; action:"start"|"password"|"stop"; grant?:string; password?:string}): Promise<{grant?:string;challenge?:string;error?:string}>;
+        (channel: "ssh:resources", payload: {tabId:string; sessionId:string; pause:true}): Promise<void>;
+        (channel: "ssh:resources", payload: {tabId:string; sessionId:string}): Promise<import("./shared/sshResources").ResourceResult>;
+        (channel: "ssh:forward", payload: import("./shared/sshForward").ForwardRequest): Promise<import("./shared/sshForward").ForwardSnapshot | {error:string}>;
         (channel: string, ...args: unknown[]): Promise<unknown>;
       };
       windowGetSize: () => Promise<{ width: number; height: number } | null>;
@@ -17,6 +33,10 @@ declare global {
       windowGetPosition: () => Promise<{ x: number; y: number } | null>;
       windowSetPosition: (x: number, y: number) => Promise<void>;
       screenGetCursorPoint: () => Promise<{ x: number; y: number }>;
+      selectSftpFiles: (target:{tabId:string;sessionId:string;grant?:string},files?:File[]) => Promise<import("./shared/sftp").PickFiles|undefined>;
+      onSshForwardChanged: (callback:(event:import("./shared/sshForward").ForwardSnapshot)=>void, sessionId: string) => () => void;
+      onSftpRevoked: (callback:(event:{sessionId:string;grant:string;reason?:string})=>void, sessionId: string) => () => void;
+      onSftpProgress: (callback:(event:{sessionId:string;jobs:import("./shared/sftp").Job[]})=>void, sessionId: string) => () => void;
       getPathForFile: (file: File) => string;
       onChatPrefill: (
         callback: (payload: {
@@ -121,6 +141,8 @@ declare global {
       ) => () => void;
       onMcpToolsChanged: (callback: (payload: { serverId: string }) => void) => () => void;
       onAgentInputUpdated?: (callback: (payload: import("./shared/agentInputs").AgentInputSnapshot) => void) => () => void;
+      onDiagnosisUpdated?: (callback: (payload: import("./shared/terminalDiagnosis").Target & { revision: number }) => void) => () => void;
+      onTerminalCommandChanged?: (callback: (payload: import("./shared/terminalDiagnosis").CommandState) => void, sessionId: string) => () => void;
       onTerminalContextRequest?: (callback: (payload: {
         id: string;
         tabId: string;
@@ -154,16 +176,20 @@ declare global {
         callback: (payload: { callId: string; progress: number }) => void
       ) => () => void;
       onPtyOutput: (
-        callback: (payload: { sessionId: string; data: string }) => void
+        callback: (payload: import("./shared/terminalDiagnosis").TerminalOutput) => void,
+        tabId: string
       ) => () => void;
       onPtyExit: (
-        callback: (payload: { sessionId: string; exitCode: number }) => void
+        callback: (payload: { sessionId: string; exitCode: number }) => void,
+        tabId: string
       ) => () => void;
       onSshOutput: (
-        callback: (payload: { sessionId: string; data: string }) => void
+        callback: (payload: import("./shared/terminalDiagnosis").TerminalOutput) => void,
+        tabId: string
       ) => () => void;
       onSshExit: (
-        callback: (payload: { sessionId: string; exitCode?: number }) => void
+        callback: (payload: import("./components/terminal/sshReconnect").SshEnd) => void,
+        tabId: string
       ) => () => void;
       onBrowserState?: (callback: (state: import("./shared/browser").BrowserState) => void) => () => void;
       onBrowserResume?: (callback: (task: import("./shared/browser").BrowserPausedTask) => void) => () => void;

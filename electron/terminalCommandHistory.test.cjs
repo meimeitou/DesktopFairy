@@ -18,3 +18,33 @@ it('keeps the command result unknown for SSH sessions that only emitted an exit 
   history.accept('remote prompt\r\nunknown output\x1b]633;D;0\x07');
   expect(history.latest()).toBeNull();
 });
+
+const osc = value => '\x1b]633;' + value + '\x07';
+it('pairs each command with its own filtered display offsets, even within a single write', () => {
+  const history = createTerminalCommandHistory('ssh', { promptToken: 'nonce' });
+  const prompt = osc('D;nonce;0');
+  const start = osc('E;id') + osc('C');
+  const raw = prompt + '$ id\r\n' + start + '42\r\n' + prompt + '$ id\r\n' + start + '43\r\n' + prompt + '$ ';
+  const frame = history.accept(raw);
+  expect(frame.data).toBe('$ id\r\n42\r\n$ id\r\n43\r\n$ ');
+  expect(frame.boundaries.map(b => b.at)).toEqual([0,6,10,10,16,20,20]);
+  const ids = frame.boundaries.filter(b => b.row).map(b => b.row.commandId);
+  expect(ids).toEqual([ids[0], ids[0], ids[2], ids[2]]);
+  expect(ids[0]).not.toBe(ids[2]);
+});
+
+it('keeps split control sequences aligned with the UTF-16 display and never echoes private fields', () => {
+  const history = createTerminalCommandHistory('ssh', { promptToken: 'nonce' });
+  const tool = { topicId: 'a', requestId: 'b', toolCallId: 'c' };
+  const agent = { id: 'task', command: 'secret', tool };
+  const h = createTerminalCommandHistory('ssh', { promptToken: 'nonce', start: () => agent });
+  h.beginCapture(agent);
+  const frame = h.accept('中🙂\x1b]7;file://host/dir\x07' + osc('C') + 'hello\x1b]633;D;nonce;0\x1b', s => s.includes('file://') ? '' : s);
+  expect(frame.data).toBe('中🙂hello');
+  expect(frame.boundaries[0]).toMatchObject({at:3, kind:'start', row:{source:'agent',tool}});
+  const last = h.accept('\\');
+  expect(last.data).toBe('');
+  expect(last.boundaries.map(b => b.kind)).toEqual(['end','prompt']);
+  expect(JSON.stringify([frame,last])).not.toMatch(/secret|nonce|host/);
+  expect(history.accept(osc('D;0')).boundaries).toBeUndefined();
+});

@@ -361,15 +361,22 @@ async function toolTerminal(args, deps = {}) {
   if (!deps.terminalSessionId) return fail('终端会话未绑定，请打开终端后重试');
 
   const timeoutSec = resolveBashTimeoutSec(args?.timeout);
+  let terminalResult;
   try {
     const { createBashTool } = await import('@earendil-works/pi-coding-agent');
     const { runCommandInRenderer } = require('./terminalAgentService.cjs');
-    let terminalResult;
     const bash = createBashTool('/', { operations: {
       async exec(commandToRun, _cwd, { onData, signal, timeout }) {
         terminalResult = await runCommandInRenderer(deps.sender, {
           sessionId: deps.terminalSessionId,
-          requireIdle: deps.requireIdleTerminal,
+          control: { ...deps.terminalControl, topicId: deps.topicId, requestId: deps.requestId },
+          requireIdle: deps.requireIdleTerminal || !!deps.diagnosisGuard,
+          guard: () => {
+            deps.checkInput?.();
+            deps.hostRuntime?.commands?.assertActive();
+            (deps.diagnosisGuard ?? deps.assertEnvironment)?.();
+          },
+          toolCallId: deps.toolCallId,
           command: commandToRun,
           timeout: timeout === undefined ? 600_000 : timeout * 1000,
           signal,
@@ -387,9 +394,10 @@ async function toolTerminal(args, deps = {}) {
       exitCode: structuredContent.exit_code,
       remote: terminalResult.remote === true,
       remoteNote: terminalResult.remoteNote || null,
-      ...(structuredContent.truncated ? { truncated: true } : {}),
+      ...(structuredContent.truncated || terminalResult.truncated ? { truncated: true } : {}),
     });
   } catch (error) {
+    if (!Number.isInteger(terminalResult?.exitCode)) deps.hostRuntime?.commands?.stop();
     return fail(String(error?.message || error));
   }
 }

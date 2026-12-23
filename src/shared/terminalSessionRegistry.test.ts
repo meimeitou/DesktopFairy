@@ -24,3 +24,10 @@ describe("terminalSessionRegistry", () => {
     await expect(pending).resolves.toBe("pty_2");
   });
 });
+
+it("ignores stale cleanup from a previous connection", () => {
+  setTerminalSession("ssh-tab","ssh_2");
+  setTerminalSession("ssh-tab",null,"ssh_1");
+  expect(getTerminalSessionId("ssh-tab")).toBe("ssh_2");
+  setTerminalSession("ssh-tab",null,"ssh_2");
+});

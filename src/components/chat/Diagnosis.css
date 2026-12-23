@@ -1,0 +1,139 @@
+.df-progress, .df-verify {
+  font-size: 12px;
+  color: var(--bone-300);
+  line-height: 1.55;
+}
+.df-progress {
+  margin: 8px 14px 8px 32px;
+  padding: 7px 10px;
+  border-left: 2px solid var(--hairline-strong);
+  background: var(--ink-800);
+  border-radius: 0 8px 8px 0;
+}
+.df-progress summary { cursor: pointer; user-select: none; }
+.df-progress > div, .df-verify header, .df-verify footer, .df-verify fieldset > div, .df-check-send {
+  display: flex;
+  gap: 6px;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 4px 0;
+}
+.df-progress button, .df-verify button {
+  display: inline-flex;
+  gap: 4px;
+  font: inherit;
+  align-items: center;
+  border: none;
+  background: transparent;
+  border-radius: 6px;
+  color: inherit;
+  cursor: pointer;
+  padding: 4px 6px;
+}
+.df-progress button:hover, .df-verify button:hover, .df-verify .df-primary {
+  color: var(--persimmon-bright);
+  background: var(--persimmon-soft);
+}
+.df-verify button:disabled { opacity: .48; cursor: default; }
+.df-verify .df-failed, .df-progress .df-failed { color: var(--persimmon-bright); }
+.df-passed { color: var(--code-cursor, #3ecf8e); }
+.df-verify { flex: 1; min-width: 0; }
+.diagnosis-followup:has(.df-check-panel) { position: relative; }
+.df-check-panel {
+  position: absolute;
+  z-index: 20;
+  bottom: calc(100% + 4px);
+  right: 0;
+  max-height: min(58vh, 490px);
+  overflow: auto;
+  width: min(100%, 440px);
+  background: var(--ink-900);
+  color: var(--bone-300);
+  border: 1px solid var(--hairline-strong);
+  border-radius: 12px;
+  padding: 12px;
+  box-shadow: var(--shadow-lg);
+  overflow-wrap: anywhere;
+}
+.df-check-panel p { margin: 5px 0; }
+.df-check-panel strong { color: var(--bone-100); }
+.df-check-panel fieldset {
+  display: grid;
+  gap: 5px;
+  padding: 8px 0;
+  min-width: 0;
+  border: 0;
+  border-top: 1px solid var(--hairline);
+}
+.df-check-panel fieldset > div { flex-wrap: nowrap; }
+.df-check-panel input, .df-check-panel select, .df-check-panel textarea {
+  background: var(--ink-800);
+  border: 1px solid var(--hairline-strong);
+  border-radius: 6px;
+  color: var(--bone-100);
+  font: inherit;
+  min-width: 0;
+  width: 100%;
+  padding: 6px;
+}
+.df-check-panel input[type=number] { max-width: 60px; }
+.df-check-panel select { width: auto; }
+.df-check-panel button, .df-check-panel fieldset > div:not(.df-result) > span { flex-shrink: 0; }
+.df-check-panel code { white-space: pre-wrap; user-select: text; }
+.df-check-panel footer { justify-content: flex-end; }
+
+.df-inline { display: flex; align-items: center; gap: 5px; }
+.df-inline select { max-width: 52%; }
+.df-generate { padding: 7px 0; }
+.df-generate pre, .df-check-panel code {
+  background: var(--ink-800);
+  padding: 6px 8px; border-radius: 6px; white-space: pre-wrap;
+  max-height: 165px; overflow: auto; user-select: text; overflow-wrap: anywhere;
+}
+.df-plan { max-height: min(64vh, 560px); }
+.df-plan input[type=checkbox] { width: auto; vertical-align: middle; }
+.df-plan footer > span { margin-right: auto; }
+.df-plan small { color: var(--bone-400); }
+.df-overlay { position: fixed; inset: 0; background: #0007; z-index: 900; display: grid; place-items: center; }
+.df-report { position: relative; inset: auto; width: min(650px, 90vw); max-height: 90vh; padding: 18px; }
+.df-report textarea { height: 39vh; resize: vertical; line-height: 1.6; margin-bottom: 10px; }
+.df-report summary { cursor: pointer; padding-block: 4px; }
+.tc-reference summary { cursor: pointer; margin: 6px 0; }
+.tc-reference input, .tc-preview textarea {
+  min-width: 0; flex: 1; font: inherit; background: var(--ink-800); color: var(--bone-100);
+  border: 1px solid var(--hairline); border-radius: 6px; padding: 5px;
+}
+.tc-preview textarea { width: 100%; min-height: 100px; }
+
+/* Reserve the floating composer’s measured height for the action row as well. */
+.chat-main-area > .diagnosis-followup {
+  flex-shrink: 0;
+  margin-bottom: calc(var(--chat-composer-height, 96px) + 14px);
+  position: relative;
+  z-index: 7;
+}
+.chat-main-area:has(> .diagnosis-followup) .chat-messages { padding-bottom: 14px; }
+.diagnosis-followup .df-check-panel { max-height: min(54vh, 520px); }
+.diagnosis-followup .df-check-panel input { min-width: 0; }
+.df-plan header, .df-plan > footer {
+  position: sticky;
+  background: var(--ink-900);
+  z-index: 1;
+  padding-block: 6px;
+}
+.df-plan header { top: -12px; }
+.df-plan > footer { bottom: -12px; }
+.df-check-panel input[type=checkbox] { width: auto; flex: none; }
+
+.chat-main-area > .df-actions { flex: none; gap: 5px; }
+.chat-main-area > .df-actions[hidden] { display: none; margin: 0; }
+.chat-main-area:has(> .df-actions[hidden]) .chat-messages { padding-bottom: calc(var(--chat-composer-height, 96px) + 14px); }
+.df-verify summary { cursor: pointer; padding: 4px 0; }
+.df-step-menu { margin-left: auto; }
+.df-step-menu summary { list-style: none; text-align: right; letter-spacing: 2px; }
+.df-step-menu[open] { display: flex; flex-wrap: wrap; }
+.df-plan fieldset > div { flex-wrap: wrap; }
+.df-verify .df-check-panel { overflow-wrap: anywhere; }
+.df-actions > button { white-space: nowrap; }
+.df-check-panel footer small { margin-right: auto; }

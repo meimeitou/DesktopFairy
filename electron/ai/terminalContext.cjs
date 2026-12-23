@@ -65,19 +65,28 @@ function outputSince(previous, current) {
   return { text: current, reset: true };
 }
 
-function createTerminalContextTool({ sender, topicId, sessionId, assertValid, initialContext, runSignal }) {
+function createTerminalContextTool({ sender, topicId, tabId, sessionId, assertValid, initialContext, runSignal }) {
   let previous = initialContext?.source === 'recent' ? initialContext.text : undefined;
   return {
     name: 'terminal_context',
     label: '读取终端上下文',
-    description: '只读当前绑定的终端。recent 读取近期输出，screen 读取视口，since 读取新增输出；last_command、last_failure 读取 shell 已报告的最近命令或失败命令。输出仅供分析，执行命令使用 Terminal。',
+    description: '只读当前绑定的终端。status 查询是否就绪、等待密码或用户接管，recent 读取近期输出，screen 读取视口，since 读取新增输出；last_command、last_failure 读取 shell 已报告的最近命令或失败命令。输出仅供分析，执行命令使用 Terminal。',
     parameters: {
-      type: 'object', properties: { mode: { type: 'string', enum: ['recent', 'screen', 'since', 'last_command', 'last_failure'] } },
+      type: 'object', properties: { mode: { type: 'string', enum: ['status', 'recent', 'screen', 'since', 'last_command', 'last_failure'] } },
       required: ['mode'], additionalProperties: false,
     },
     async execute(_toolCallId, { mode }, signal) {
       const activeSignal = signal && runSignal ? AbortSignal.any([runSignal, signal]) : signal || runSignal;
       activeSignal?.throwIfAborted();
+      if (mode === 'status') {
+        assertValid();
+        const service = sessionId.startsWith('ssh_') ? require('../sshService.cjs') : require('../ptyService.cjs');
+        const session = service.getOwnedSession(sessionId, sender);
+        const activity = session.control.state();
+        const startupIssue = session.control.startupIssue?.();
+        const output = { activity, ready: activity === 'ready' && !session.capture, ...(startupIssue && {startupIssue}) };
+        return { content: [{ type: 'text', text: JSON.stringify(output) }], details: { output } };
+      }
       if (mode === 'last_command' || mode === 'last_failure') {
         assertValid();
         const service = sessionId.startsWith('ssh_') ? require('../sshService.cjs') : require('../ptyService.cjs');
@@ -89,7 +98,7 @@ function createTerminalContextTool({ sender, topicId, sessionId, assertValid, in
       }
       if (!['recent', 'screen', 'since'].includes(mode)) throw new Error('无效的终端读取方式');
       assertValid();
-      const snapshot = await requestSnapshot(sender, topicId.slice('terminal:'.length), sessionId,
+      const snapshot = await requestSnapshot(sender, tabId || topicId.slice('terminal:'.length), sessionId,
         mode === 'screen' ? 'screen' : 'recent', activeSignal);
       assertValid();
       const current = snapshot?.text ?? '';

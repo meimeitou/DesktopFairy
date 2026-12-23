@@ -1,0 +1,122 @@
+.terminal-instance > .terminal-command-bar {
+  container: terminal-bar / inline-size;
+}
+.terminal-command-bar .hr-toggle {
+  anchor-name: --resources;
+  flex: none;
+  gap: 10px;
+  color: var(--bone-400);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.hr-toggle b,
+.hr-meter b {
+  font-weight: 500;
+}
+.hr-toggle small {
+  font-size: inherit;
+}
+.hr-toggle[data-compact="false"] svg,
+.hr-toggle[data-compact="true"] b {
+  display: none;
+}
+@container terminal-bar (max-width: 560px) {
+  .terminal-command-bar .hr-toggle svg {
+    display: block;
+  }
+  .hr-toggle :is(b, small) {
+    display: none;
+  }
+}
+.hr-toggle [data-level="high"],
+.hr-meter[data-level="high"] {
+  color: var(--persimmon-bright);
+}
+.hr-toggle [data-level="critical"],
+.hr-meter[data-level="critical"] {
+  color: #ff858f;
+}
+.terminal-command-bar .hr-panel {
+  position-anchor: --resources;
+  --panel-width: 340px;
+  --panel-height: 400px;
+  font-variant-numeric: tabular-nums;
+  padding: 0 14px;
+}
+.hr-panel .hr-head,
+.hr-panel .hr-foot {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-block: 8px;
+}
+.hr-head {
+  border-bottom: 1px solid var(--hairline);
+}
+.hr-panel .hr-head strong {
+  margin: 0 6px 0 0;
+}
+.hr-head span,
+.hr-panel small,
+.hr-host,
+.hr-panel dt {
+  color: var(--bone-400);
+  font-size: 11px;
+}
+.hr-panel p {
+  padding-block: 15px;
+}
+.hr-host {
+  margin: 12px 0;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.hr-panel .hr-host strong {
+  margin: 0;
+  font-size: 14px;
+}
+.hr-meter {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 56px 1fr 38px;
+  margin-block: 11px;
+}
+.hr-track {
+  height: 5px;
+  background: var(--hairline-strong);
+  border-radius: 3px;
+  overflow: hidden;
+}
+.hr-track div {
+  background: currentColor;
+  height: 100%;
+}
+.hr-meter b:last-of-type,
+.hr-meter small {
+  text-align: right;
+}
+.hr-meter small {
+  grid-column: 2/-1;
+  margin-top: 3px;
+}
+.hr-panel dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px;
+}
+.hr-panel dd {
+  text-align: right;
+  margin: 0;
+}
+.hr-foot {
+  justify-content: space-between;
+  border-top: 1px solid var(--hairline);
+}
+.hr-panel .hr-foot button {
+  padding: 6px 10px;
+}
+.hr-panel button:disabled,
+.hr-toggle:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

@@ -85,6 +85,7 @@ export interface ChatErrorEvent {
 }
 
 export interface AgentToolEvent {
+  terminalFact?: ChatMsg["terminalFact"];
   requestId: string;
   toolCallId?: string;
   toolName?: string;
@@ -248,13 +249,23 @@ export function applyChunks(
 }
 
 /** 流完成：对账工具行、记录 usage、处理 /compact 摘要固化。 */
+function finishDiagnosis(messages: ChatMsg[], requestId: string, outcome: NonNullable<ChatMsg["diagnosisTurn"]>["outcome"]) {
+  const index = messages.findLastIndex(m => m.diagnosisTurn?.requestId === requestId);
+  if (index < 0) return messages;
+  const next = messages.slice();
+  const msg = messages[index];
+  next[index] = { ...msg, diagnosisTurn: { ...msg.diagnosisTurn!, outcome } };
+  return next;
+}
+
 export function applyDone(
   state: AgentSessionState,
   event: ChatDoneEvent,
   opts: { isCompact?: boolean } = {},
 ): { state: AgentSessionState; meta: SessionPatchMeta } {
   const messages = pruneEmptyAssistantMessages(
-    reconcileToolMessages(state.messages, event.tools, Boolean(event.aborted)),
+    finishDiagnosis(reconcileToolMessages(state.messages, event.tools, Boolean(event.aborted), event.requestId),
+      event.requestId, event.aborted ? "aborted" : event.maxTurnsReached ? "limited" : "done"),
   );
   // Web-search citations: hang the turn's source links under the final reply.
   const webCitations = event.aborted ? [] : extractWebCitations(event.tools);
@@ -315,7 +326,7 @@ export function applyError(
   state: AgentSessionState,
   event: ChatErrorEvent,
 ): { state: AgentSessionState; meta: SessionPatchMeta } {
-  const reconciled = reconcileToolMessages(state.messages, undefined, false);
+  const reconciled = finishDiagnosis(reconcileToolMessages(state.messages, undefined, false, event.requestId), event.requestId, "error");
   const idx = findLastAssistantReplyIndex(reconciled);
   let messages = reconciled;
   if (idx >= 0) {
@@ -346,6 +357,8 @@ export function applyToolEvent(
     ...state,
     messages: upsertAgentToolMessage(state.messages, {
       toolCallId: event.toolCallId,
+      toolRequestId: event.requestId,
+      terminalFact: event.terminalFact,
       toolName: event.toolName,
       toolArgs: event.toolArgs,
       toolApprovalId: event.approvalId,

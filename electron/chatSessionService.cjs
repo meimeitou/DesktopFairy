@@ -50,6 +50,35 @@ function sanitizeToolCallId(toolCallId) {
   return String(toolCallId || 'tool').replace(/[^a-zA-Z0-9_-]/g, '_');
 }
 
+function normalizeTerminalFact(fact) {
+  if (!fact || typeof fact.commandId !== 'string' || !Number.isFinite(fact.startedAt)) return;
+  const { commandId, status, exitCode, durationMs, startedAt, sawStart, trustedEnd, truncated } = fact;
+  return { commandId, status, exitCode, durationMs, startedAt, sawStart, trustedEnd, truncated, source: 'agent', commandSource: 'agent' };
+}
+
+function normalizeDiagnosisTurn(turn) {
+  if (!turn || !['analyze','investigate','verify'].includes(turn.phase) ||
+      ![turn.topicId, turn.sessionId, turn.requestId, turn.rootRequestId].every(id => typeof id === 'string' && id)) return;
+  const { topicId, sessionId, requestId, rootRequestId, phase, outcome, verification } = turn;
+  const refs = Array.isArray(turn.refs) ? turn.refs.slice(0, 5).filter(r => typeof r?.partId === 'string' &&
+    typeof r.label === 'string').map(({ partId, label, commandId }) => ({ partId, label, commandId })) : undefined;
+  const summary = { topicId, sessionId, requestId, rootRequestId, phase, outcome, refs };
+  const normalizeVerification = verification => {
+    if (Array.isArray(verification?.checks) && verification.checks.length <= 5 &&
+        verification.checks.length === verification.results?.length &&
+        verification.checks.every(c => typeof c?.description === 'string') &&
+        verification.results.every(r => typeof r?.reason === 'string')) {
+      return { id: verification.id, confirmed: verification.confirmed === true,
+        revision: verification.revision, candidates: [],
+        checks: verification.checks.map(({ description, kind, code, text, op }) => ({ description, kind, code, text, op })),
+        results: verification.results.map(({ commandId, reason, state, timestamp }) => ({ commandId, reason, state, timestamp })) };
+    }
+  };
+  if (verification) summary.verification = normalizeVerification(verification);
+  if (Array.isArray(turn.history)) summary.history = turn.history.slice(-9).map(normalizeVerification).filter(Boolean);
+  return summary;
+}
+
 function normalizeToolMessage(m) {
   const tool = {
     id: m.id,
@@ -60,6 +89,8 @@ function normalizeToolMessage(m) {
     timestamp: m.timestamp,
     toolName: typeof m.toolName === 'string' ? m.toolName : undefined,
     toolCallId: typeof m.toolCallId === 'string' ? m.toolCallId : undefined,
+    terminalFact: normalizeTerminalFact(m.terminalFact),
+    toolRequestId: typeof m.toolRequestId === 'string' ? m.toolRequestId : undefined,
     toolArgs: typeof m.toolArgs === 'string' ? m.toolArgs : undefined,
     toolApprovalId: typeof m.toolApprovalId === 'string' ? m.toolApprovalId : undefined,
     toolStatus: m.toolStatus,
@@ -90,6 +121,7 @@ function normalizeChatMessage(raw) {
   }
   if (m.type === 'tool') return normalizeToolMessage(m);
   return {
+    diagnosisTurn: m.role === 'user' ? normalizeDiagnosisTurn(m.diagnosisTurn) : undefined,
     id: m.id,
     role: m.role,
     content: m.content,
@@ -170,7 +202,7 @@ function processSessionForSave(session, topicId, toolResultsDir) {
   const messages = base.messages.map((m) => {
     if (m.type !== 'tool' || !m.toolResultPreview) return m;
     const preview = m.toolResultPreview;
-    const toolCallId = m.toolCallId || m.id;
+    const toolCallId = m.toolRequestId ? m.id : m.toolCallId || m.id;
     if (preview.length <= INLINE_PREVIEW_MAX && !m.toolResultRef) return m;
 
     let ref = m.toolResultRef;

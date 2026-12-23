@@ -8,6 +8,8 @@ function resolveAgentEnvironment({
   getSessionService = (id) => id.startsWith('ssh_') ? require('./sshService.cjs') : require('./ptyService.cjs'),
 }) {
   if (selectedHosts?.length) {
+    if (terminalSessionId || hostConversationService.getTopic?.(topicId)?.terminalTabId)
+      throw new Error('不能在已绑定终端的请求中切换为选机任务');
     const hostRuntime = hostConversationService.resolveSelectedHostsRuntime(topicId, selectedHosts);
     return { context: 'host', hostRuntime, assertValid: hostRuntime.assertValid };
   }
@@ -21,7 +23,15 @@ function resolveAgentEnvironment({
     }
     const service = getSessionService(terminalSessionId);
     const session = service.getOwnedSession(terminalSessionId, sender);
-    const assertValid = () => service.getOwnedSession(terminalSessionId, sender);
+    const assertValid = () => {
+      const current = service.getOwnedSession(terminalSessionId, sender);
+      if (current.tabId && !drawerTopic) {
+        const bound = hostConversationService.getTopic(topicId)?.terminalTabId;
+        require('./terminalSessionState.cjs').assertTab(current, bound);
+      }
+      return current;
+    };
+    assertValid();
     const hostRuntime = hostConversationService.resolveTerminalRuntime(session, terminalSessionId, assertValid);
     // Bound local and SSH terminals share one tool scene; prompts distinguish the host.
     const context = 'terminal';
@@ -29,7 +39,7 @@ function resolveAgentEnvironment({
       context,
       hostRuntime,
       getTerminalState: () => terminalSessionId.startsWith('ssh_')
-        ? Promise.resolve({ kind: 'remote', remoteHost: `${session.remoteUser}@${session.remoteHost}` })
+        ? Promise.resolve({ kind: 'remote', reconnected: session.reconnected, remoteHost: `${session.remoteUser}@${session.remoteHost}` })
         : service.getTerminalForeground(terminalSessionId),
       assertValid: () => {
         assertValid();
