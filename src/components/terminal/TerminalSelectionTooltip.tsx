@@ -83,7 +83,14 @@ export default function TerminalSelectionTooltip({
       </Button>
       <Button variant="ghost" className="terminal-selection-tooltip-btn" onClick={onReference}>引用到智能体…</Button>
       <div className="terminal-selection-tooltip-divider" />
-      <Button variant="ghost" className="terminal-selection-tooltip-btn" onClick={handleCopy} title="复制到剪贴板">
+      {/* 保留 xterm 焦点，避免向开启焦点上报的 TUI 发送失焦事件并触发重绘。 */}
+      <Button
+        variant="ghost"
+        className="terminal-selection-tooltip-btn"
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={handleCopy}
+        title="复制到剪贴板"
+      >
         <Copy size={16} />
         <span>复制</span>
       </Button>

@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { Terminal } from "@xterm/xterm";
 import type { Terminal as TerminalType } from "@xterm/xterm";
 import { useConfirm } from "../hooks/useConfirm";
-import { FitAddon } from "@xterm/addon-fit";
+import { TerminalFit } from "../components/terminal/terminalFit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { SearchAddon } from "@xterm/addon-search";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
@@ -87,7 +87,7 @@ function quoteForUnix(p: string): string {
 }
 
 /** xterm 在隐藏或尚未完成 open 时，fit/scroll/refresh 会读到空的 dimensions。 */
-function fitOpenedTerminal(xterm: TerminalType | null, fitAddon: FitAddon | null) {
+function fitOpenedTerminal(xterm: TerminalType | null, fitAddon: TerminalFit | null) {
   if (!xterm || !fitAddon) return false;
   const host = xterm.element?.parentElement;
   if (!host || host.clientWidth < 2 || host.clientHeight < 2) return false;
@@ -99,10 +99,9 @@ function fitOpenedTerminal(xterm: TerminalType | null, fitAddon: FitAddon | null
   }
 }
 
-function refreshOpenedTerminal(xterm: TerminalType | null, follow: boolean, focus = false) {
+function refreshOpenedTerminal(xterm: TerminalType | null, focus = false) {
   if (!xterm || xterm.rows < 1) return;
   try {
-    if (follow) xterm.scrollToBottom();
     xterm.refresh(0, xterm.rows - 1);
     if (focus) xterm.focus();
   } catch {
@@ -158,7 +157,7 @@ function TerminalInstance({
   const terminalRef = useRef<HTMLDivElement>(null);
   const shellRef = useRef<HTMLDivElement>(null);
   const xtermRef = useRef<Terminal | null>(null);
-  const fitAddonRef = useRef<FitAddon | null>(null);
+  const fitAddonRef = useRef<TerminalFit | null>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
   const blocksRef = useRef<TerminalBlocks | null>(null);
   const [blocks, setBlocks] = useState<TerminalBlocks | null>(null);
@@ -172,7 +171,6 @@ function TerminalInstance({
     readingRef.current = open;
     setReading(open);
   };
-  const resizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isActiveRef = useRef(isActive);
   isActiveRef.current = isActive;
   // Use a ref for settings so the main useEffect (terminal creation) doesn't
@@ -188,6 +186,18 @@ function TerminalInstance({
     const inputChannel = isSsh ? "ssh:input" : "pty:input";
     const resizeChannel = isSsh ? "ssh:resize" : "pty:resize";
     let isMounted = true;
+    let sentSize: { cols: number; rows: number };
+    const sizeForCreate = () => {
+      const { cols, rows } = xtermRef.current!;
+      sentSize = { cols, rows };
+      return sentSize;
+    };
+    const syncSize = ({ cols, rows }: { cols: number; rows: number }) => {
+      const sessionId = sessionIdRef.current;
+      if (!sessionId || (sentSize.cols === cols && sentSize.rows === rows)) return;
+      sentSize = { cols, rows };
+      void api.invoke(resizeChannel, { sessionId, cols, rows });
+    };
     const mountView = () => {
       let viewActive = true;
       const ts = settingsRef.current;
@@ -217,7 +227,7 @@ function TerminalInstance({
         },
       });
 
-      const fitAddon = new FitAddon();
+      const fitAddon = new TerminalFit(xterm);
       xterm.loadAddon(fitAddon);
       // Unicode 11 East-Asian Width: CJK, emoji, and newer wide chars occupy
       // 2 cells. Default Unicode 6 under-counts them and overlaps columns.
@@ -400,27 +410,16 @@ function TerminalInstance({
       el?.addEventListener("dragover", handleDragOver);
       el?.addEventListener("contextmenu", handleContextMenu);
 
-      const handleResize = () => {
-        if (resizeTimerRef.current) clearTimeout(resizeTimerRef.current);
-        resizeTimerRef.current = setTimeout(() => {
-          requestAnimationFrame(() => {
-            fitOpenedTerminal(xtermRef.current, fitAddonRef.current);
-          });
+      let resizeTimer: ReturnType<typeof setTimeout>;
+      const resizeObserver = new ResizeObserver(() => {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => {
+          if (viewActive) fitOpenedTerminal(xterm, fitAddon);
         }, 100);
-      };
-
-      const resizeObserver = new ResizeObserver(handleResize);
+      });
       resizeObserver.observe(terminalRef.current);
 
-      xterm.onResize(({ cols, rows }) => {
-        if (viewActive && sessionIdRef.current) {
-          api.invoke(resizeChannel, {
-            sessionId: sessionIdRef.current,
-            cols,
-            rows,
-          });
-        }
-      });
+      xterm.onResize(syncSize);
 
       return () => {
         viewActive = false;
@@ -435,7 +434,7 @@ function TerminalInstance({
         el?.removeEventListener("dragover", handleDragOver);
         el?.removeEventListener("contextmenu", handleContextMenu);
         resizeObserver.disconnect();
-        if (resizeTimerRef.current) clearTimeout(resizeTimerRef.current);
+        clearTimeout(resizeTimer);
         // 先从父组件 registry 注销，再 dispose xterm。父组件若正持有该 tab 的
         // searchAddon 引用（例如搜索弹框打开中），需要在此之前清掉，避免 dispose
         // 后调用已失效的 addon。
@@ -463,7 +462,10 @@ function TerminalInstance({
       const controller = new TerminalBlocks(xtermRef.current!, gutterRef.current!, tabId, sessionId);
       blocksRef.current = controller;
       setBlocks(controller);
+      // Layout can change while the PTY is starting or SSH is authenticating.
+      // No resize could be sent until we had a session ID.
       sessionIdRef.current = sessionId;
+      syncSize(xtermRef.current!);
       onSessionReady?.(tabId, sessionId, isSsh ? "ssh" : "terminal");
     };
     const end = (id: string, exited: boolean) => {
@@ -506,7 +508,7 @@ function TerminalInstance({
           const host = savedHostId ? settings.sshHosts.find(entry => entry.id === savedHostId) : sshHost;
           if (!host) throw new Error("已保存的 SSH 主机不存在");
           hostLabel = host.user+"@"+host.host;
-          const {cols,rows} = xtermRef.current!;
+          const {cols,rows} = sizeForCreate();
           return api.invoke("ssh:create", {
             ...(!savedHostId && buildSshConnectionParams(host,settings.sshCredentials)),
             ...dial,savedHostId,cols,rows,tabId,
@@ -526,7 +528,7 @@ function TerminalInstance({
         if (!launchCommand) xtermRef.current?.write("\r\n[进程已退出]\r\n");
         end(sessionId,!!launchCommand);
       }, tabId);
-      const {cols,rows} = xtermRef.current!;
+      const {cols,rows} = sizeForCreate();
       void api.invoke("pty:create",{tabId,cols,rows,cwd:cwd || undefined,
         initialCommand:launchCommand ? launchCommand+"\r" : undefined}).then(result => {
         const {sessionId,error} = result as {sessionId?:string;error?:string};
@@ -570,13 +572,10 @@ function TerminalInstance({
     const doFit = () => {
       const xterm = xtermRef.current;
       if (!fitOpenedTerminal(xterm, fitAddonRef.current) || !xterm) return;
-      // fit() triggers an internal reflow that preserves the viewport's top
-      // edge rather than its bottom — call scrollToBottom immediately to
-      // correct the apparent "jump to middle" when switching tabs.
-      refreshOpenedTerminal(xterm, !!sessionIdRef.current && !blocksRef.current?.selected);
+      refreshOpenedTerminal(xterm);
       requestAnimationFrame(() => {
         // Second pass after reflow settles, then refresh. Focus only when this pane is focused.
-        if (xtermRef.current === xterm) refreshOpenedTerminal(xterm, !!sessionIdRef.current && !blocksRef.current?.selected, isActiveRef.current && !readingRef.current);
+        if (xtermRef.current === xterm) refreshOpenedTerminal(xterm, isActiveRef.current && !readingRef.current);
       });
     };
 
@@ -603,7 +602,7 @@ function TerminalInstance({
     const timer = window.setTimeout(() => {
       const xterm = xtermRef.current;
       if (!fitOpenedTerminal(xterm, fitAddonRef.current) || !xterm) return;
-      refreshOpenedTerminal(xterm, !!sessionIdRef.current && !blocksRef.current?.selected);
+      refreshOpenedTerminal(xterm);
     }, 240);
     return () => window.clearTimeout(timer);
   }, [fitKey, visible]);

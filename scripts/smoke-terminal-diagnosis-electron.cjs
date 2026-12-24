@@ -159,6 +159,11 @@ const ssh = new Server({ hostKeys: [key] }, (client) => {
       if (command.startsWith('printf ') && command.includes('DF_SHELL:')) {
         const stream = ok();
         probes++;
+        if (process.env.DF_SMOKE_GRID) {
+          const [width, height] = chat.getSize();
+          chat.setSize(width - 200, height - 130);
+          await delay(450);
+        }
         if (scenario86 === 'timeout') return;
         if (slowShell === 'probe') await delay(2600);
         if (!stream.writable || stream.destroyed) return;
@@ -585,6 +590,10 @@ async function smoke() {
   if (process.env.DF_SMOKE_SIDEBAR) return require('./smoke-terminal-sidebar-electron.cjs')({
     dir, chat, local, input, wait, evaluate, click, requests, connect, port, password, ...smokeControls()
   });
+  if (process.env.DF_SMOKE_GRID) return require('./smoke-terminal-grid-electron.cjs')({
+    chat, local, wait, evaluate, connect, input, port, password
+  });
+  if (process.env.DF_SMOKE_COPY) return require('./smoke-terminal-copy-electron.cjs')({ dir, chat, local, input, wait, evaluate });
   if (process.env.DF_SMOKE_VIM) return require('./smoke-vim-electron.cjs')({
     dir, chat, local, input, wait, evaluate
   });
