@@ -274,8 +274,11 @@ function TerminalInstance({
         const b64 = data.includes(";") ? data.split(";").pop() ?? "" : data;
         if (!b64) return false;
         try {
-          navigator.clipboard.writeText(atob(b64));
-        } catch { /* ignore malformed base64 */ }
+          // atob returns raw bytes, not the UTF-8 text sent by the terminal.
+          const bytes = Uint8Array.from(atob(b64), ch => ch.charCodeAt(0));
+          const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+          void navigator.clipboard.writeText(text);
+        } catch { /* ignore malformed base64 or invalid UTF-8 */ }
         return false;
       });
 

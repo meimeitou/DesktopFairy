@@ -14,6 +14,14 @@ module.exports = async ({ dir, chat, local, input, wait, evaluate }) => {
     navigator.clipboard.writeText = async text => { window.copied = text; };
   })()`);
 
+  // Terminal applications can also copy via OSC 52, which carries UTF-8 bytes.
+  const text = "中文复制，测试 😀\nsecond line";
+  const payload = Buffer.from(text, "utf8").toString("base64");
+  await input(local, `printf '\\033]52;c;${payload}\\007'\r`);
+  await wait(() => evaluate("!!window.copied"), "OSC 52 copy");
+  assert.equal(await evaluate("window.copied"), text);
+  await evaluate("window.copied = null");
+
   // Like a TUI with focus reporting, redraw the status on focus loss.
   const file = join(dir, "focus.zsh");
   writeFileSync(file, String.raw`stty -echo -icanon min 1 time 0
