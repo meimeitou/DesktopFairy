@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   ArrowUp,
@@ -21,6 +21,7 @@ import { stageDiagnosis } from "../../shared/terminalDiagnosis";
 import type { LocalEntry, LocalFolder } from "../../shared/terminalToolsSidebar";
 import { useTerminalMenu } from "./useTerminalMenu";
 import FileList from "./TerminalFileList";
+import FilePathInput from "./FilePathInput";
 
 const api = window.electronAPI;
 const message = (error: Error) => error.message.replace(/^Error invoking remote method .*?: (Error: )?/, "");
@@ -51,6 +52,10 @@ export default function LocalFilesPanel({
   const [selected, select] = useState("");
   const [menu, setMenu] = useState<{ x: number; y: number; entry: LocalEntry }>();
   const menuRef = useTerminalMenu(visible ? menu : undefined, () => setMenu(undefined));
+  const listPath = useCallback(
+    (dir?: string) => api.invoke("terminal:local-files:list", { tabId, sessionId, dir }),
+    [tabId, sessionId],
+  );
   const follow = dir === undefined;
   const revision = follow ? directoryRevision : 0;
   if (!visible && menu) setMenu(undefined);
@@ -58,8 +63,7 @@ export default function LocalFilesPanel({
     let disposed = false;
     if (!visible) return;
     const timer = setTimeout(() => {
-      api
-        .invoke("terminal:local-files:list", { tabId, sessionId, dir })
+      listPath(dir)
         .then((view) => {
           if (disposed) return;
           setMenu(undefined);
@@ -79,7 +83,7 @@ export default function LocalFilesPanel({
       disposed = true;
       clearTimeout(timer);
     };
-  }, [dir, revision, visible, tabId, sessionId, refresh]);
+  }, [dir, revision, visible, listPath, refresh]);
 
   const rows = useMemo(
     () =>
@@ -97,9 +101,10 @@ export default function LocalFilesPanel({
     browse(next);
     reload((v) => v + 1);
   };
+  const openFile = (path: string) => void api.invoke("file:open_path", path).catch((err) => warning(message(err)));
   const visit = (entry: LocalEntry) => {
     if (entry.directory) navigate(entry.path);
-    else void api.invoke("file:open_path", entry.path).catch((err) => warning(message(err)));
+    else openFile(entry.path);
   };
   async function reference(entry: LocalEntry) {
     const { topicId } = await ensureBoundTopic(tabId);
@@ -153,21 +158,18 @@ export default function LocalFilesPanel({
         >
           <ArrowUp size={15} />
         </button>
-        <input
+        <FilePathInput
+          local
           ref={pathField}
-          aria-label="本机目录"
           value={typed}
-          title={typed}
-          placeholder="输入本机目录"
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing) return;
-            if (e.key === "Enter") submit();
-            if (e.key === "Escape" && input !== undefined) {
-              e.stopPropagation();
-              setInput(undefined);
-            }
-          }}
+          current={folder}
+          list={listPath}
+          hidden={hidden}
+          change={setInput}
+          cancel={() => setInput(undefined)}
+          submit={submit}
+          navigate={navigate}
+          openFile={openFile}
         />
         <button title="打开或刷新目录" onClick={submit}>
           <RefreshCw size={14} />

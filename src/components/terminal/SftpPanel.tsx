@@ -1,5 +1,6 @@
 import { useTerminalMenu } from "./useTerminalMenu";
 import FileList from "./TerminalFileList";
+import FilePathInput from "./FilePathInput";
 import { createPortal } from "react-dom";
 import "../WorkspaceTabContextMenu.css";
 import { Link2, Link2Off, Trash2 } from "lucide-react";
@@ -94,6 +95,10 @@ export default function SftpPanel({
   const invoke = useCallback(
     (op: string, data = {}) => api.invoke("sftp:" + op, { sessionId, tabId, grant, ...data }),
     [sessionId, tabId, grant],
+  );
+  const listPath = useCallback(
+    (dir: string) => invoke("list", { dir }) as Promise<Folder>,
+    [invoke],
   );
   const load = useCallback(
     async (folder?: string, fromShell = false, mode: string | null = grant ?? null) => {
@@ -668,18 +673,21 @@ export default function SftpPanel({
                 >
                   <ArrowUp size={15} />
                 </button>
-                <input
+                <FilePathInput
+                  key={grant ?? "ordinary"}
                   ref={pathInput}
-                  aria-label="远程目录"
-                  title={dir}
                   value={dir}
-                  onChange={(e) => {
+                  current={view}
+                  list={listPath}
+                  directoriesOnly={!!pick}
+                  change={text => {
                     request.current++;
-                    setDir(e.target.value);
+                    setDir(text);
                   }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.nativeEvent.isComposing) void load(dir).catch(fail);
-                  }}
+                  cancel={() => setDir(view.folder)}
+                  submit={() => void load(dir).catch(fail)}
+                  navigate={path => void load(path).catch(fail)}
+                  openFile={editFile}
                 />
                 <button title="打开或刷新目录" onClick={() => load(dir).catch(fail)}>
                   <RefreshCw size={14} />

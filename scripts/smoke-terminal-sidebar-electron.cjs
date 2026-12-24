@@ -18,6 +18,7 @@ module.exports = async ({
   port,
   password,
   field,
+  press,
 }) => {
   const shot = async (name) => {
     await delay(350);
@@ -27,6 +28,24 @@ module.exports = async ({
         (await chat.capturePage()).toPNG(),
       );
   };
+  const key = async keyCode => {
+    for (const type of ["keyDown", "keyUp"]) chat.webContents.sendInputEvent({ type, keyCode });
+    await delay(90);
+  };
+  const search = async (label, text) => {
+    chat.focus();
+    const selector = ".terminal-instance.active input[aria-label=" + label + "]";
+    const point = await evaluate(`(() => {
+      const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+    })()`);
+    for (const type of ["mouseMove", "mouseDown", "mouseUp"]) {
+      chat.webContents.sendInputEvent({ type, ...point, button: "left", clickCount: 1 });
+    }
+    await wait(() => evaluate(`document.activeElement.matches(${JSON.stringify(selector)})`), "focus path input");
+    await field(label, text);
+  };
+  const options = ".terminal-instance.active .sf-path-options";
   const top = '[aria-label="终端侧栏"]';
   const term = ".terminal-instance.active ";
   const tools = term + ".terminal-tools";
@@ -77,6 +96,19 @@ module.exports = async ({
   assert.equal(await evaluate("document.querySelectorAll('.terminal-tools nav [data-page]').length"), 2);
   assert(!(await evaluate("!!document.querySelector('[title=取消拆分], [title=左右拆分]')")));
   await shot("local");
+  await search("本机目录", "ME.m");
+  await until(options + " [role=option]");
+  assert.equal(await evaluate("document.querySelector('.sf-path-options').innerText"), "README.md");
+  await key("Escape");
+  await pathAt(start);
+  assert(!await evaluate("!!document.querySelector('.sf-path-options')"));
+  await search("本机目录", start + "/中");
+  await key("Down");
+  await key("Tab");
+  await pathAt(start + "/中文 %20/");
+  await key("Escape");
+  await pathAt(start);
+  console.log("PASS local path completion, Chinese, spaces and Escape");
   await click(files + " [title=显示隐藏文件]");
   await until(files + " [title='.env']");
   console.log("PASS top toggle, local listing, hidden files, ownership checks");
@@ -121,6 +153,11 @@ module.exports = async ({
     };
     await menu("在 Finder 中显示");
     await wait(() => revealed, "reveal");
+    opened = undefined;
+    await search("本机目录", "read");
+    await shot("search-local");
+    await press("README.md", options);
+    await wait(() => opened, "open local result");
     assert.equal(opened, revealed);
     await menu("引用到聊天");
     await until(".diagnosis-draft");
@@ -167,6 +204,9 @@ module.exports = async ({
   );
   chat.setSize(w, h);
   await delay(500);
+  const work = path.join(dir, "shell-home", "work");
+  fs.mkdirSync(path.join(work, "项目 A"), { recursive: true });
+  fs.writeFileSync(path.join(work, "测试 文件.txt"), "autocomplete");
   const remote = await connect({
     kind: "quick",
     host: {
@@ -184,6 +224,28 @@ module.exports = async ({
   await click(top);
   await until(tools + " [aria-label='SFTP 文件侧栏']");
   await shot("remote");
+  if (process.env.DF_SFTP_OPENSSH && process.env.DF_SMOKE_SFTP) {
+    const remotePath = () => evaluate("document.querySelector('.terminal-instance.active [aria-label=远程目录]').value");
+    const initial = await remotePath();
+    await search("远程目录", initial + "/missing/x");
+    await search("远程目录", initial + "/work/");
+    await until(options + " [role=option]");
+    assert.match(await evaluate("document.querySelector('.sf-path-options').innerText"), /测试 文件.txt/);
+    await shot("remote-search");
+    await press("项目 A/", options);
+    await wait(async () => (await remotePath()).endsWith("/work/项目 A"), "SFTP directory by mouse");
+    await search("远程目录", initial + "/wo");
+    await until(options + " [role=option]");
+    await key("Down");
+    await until(options + " [aria-selected=true]");
+    await key("Return");
+    await wait(async () => (await remotePath()).endsWith("/work"), "SFTP directory by keyboard");
+    await search("远程目录", "测试");
+    await press("测试 文件.txt", options);
+    await until(".re-code .cm-content");
+    await wait(() => evaluate("document.querySelector('.re-code .cm-content').innerText.includes('autocomplete')"), "open remote result");
+    console.log("PASS SFTP parent lookup, mouse, keyboard, editor");
+  }
   assert.equal(
     await evaluate(
       "document.querySelectorAll('.terminal-instance.active .terminal-tools nav [data-page]').length",

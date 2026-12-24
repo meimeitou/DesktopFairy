@@ -62,6 +62,36 @@ module.exports = async ({
     await delay(120);
   };
   await ready(first);
+  const quick = ".terminal-quick-list";
+  const mouse = async (target, button) => {
+    const position = await evaluate(`(() => {
+      const r = document.querySelector(${JSON.stringify(target)}).getBoundingClientRect();
+      return {x: Math.round(r.x + r.width * ${button === "right" ? 0.98 : 0.5}),
+        y: Math.round(r.y + r.height * ${button === "right" ? 0.96 : 0.5})};
+    })()`);
+    chat.webContents.sendInputEvent({ type: "mouseMove", ...position });
+    if (button) {
+      for (const type of ["mouseDown", "mouseUp"]) {
+        chat.webContents.sendInputEvent({ type, ...position, button, clickCount: 1 });
+      }
+    }
+  };
+  const openQuick = async () => {
+    chat.focus();
+    await delay(400); // Let the active pane finish fitting before clicking near its edge.
+    await mouse(".terminal-instance.active .xterm-screen", "right");
+    await until(".terminal-quick > button");
+    await delay(180);
+    await mouse(".terminal-quick > button");
+    await until(quick + " button");
+    await delay(100);
+    const bounds = await evaluate(`(() => {
+      const r = document.querySelector('.terminal-quick-list').getBoundingClientRect();
+      return r.width > 0 && r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight;
+    })()`);
+    assert(bounds, "quick commands fit within the window");
+    return evaluate("document.querySelector('.terminal-quick-list').innerText");
+  };
   const db = path.join(profile, "terminal-commands.db");
   const snapshot = process.env.DF_COMMAND_SNAPSHOT;
   if (snapshot && process.env.DF_COMMAND_HISTORY === "restore") {
@@ -192,10 +222,24 @@ module.exports = async ({
   reopened.close();
   if (snapshot) fs.copyFileSync(db, snapshot, fs.constants.COPYFILE_EXCL);
   console.log("PASS encrypted database reopened, no prior commands, output or token");
+  const commands = await openQuick();
+  assert.match(commands, /常用检查/);
+  assert.equal(commands.match(/favorite_hello/g)?.length, 1);
+  assert.match(commands, /alpha_test/);
+  assert.doesNotMatch(commands, /fake_credential/);
+  await shot("quick");
+  await mouse(quick + ' [title="echo favorite_hello"]', "left");
+  await wait(async () => (await state(first)).activity === "editing", "quick fill");
+  assert.equal((await state(first)).latest.commandId, latest.latest.commandId);
+  assert(await evaluate("document.activeElement.matches('.xterm-helper-textarea')"));
+  await input(first, "\x03");
+  await ready(first);
+  console.log("PASS terminal right-click, deduplication, fill without Enter and focus restored");
   const other = await ssh("bash");
   await assert.rejects(call({ ...first, tabId: other.tabId }, "library", { action: "list" }));
   await ready(other);
-  await click(toggle);
+  assert.doesNotMatch(await openQuick(), /favorite_hello|alpha_test/);
+  await mouse(quick + " button:last-child", "left");
   await until(panel);
   await wait(() => has("暂无记录"), "isolated");
   await field("命令范围", "all");
@@ -237,6 +281,29 @@ module.exports = async ({
   assert(partial.rows[0].blocked);
   assert(!partial.rows[0].id);
   console.log("PASS bash exact single command, partial pipeline blocked");
+  const local = await connect({ kind: "local" });
+  await ready(local);
+  await send(local, "echo local_quick");
+  await call(local, "library", { action: "favorite", name: "全局检查", command: "echo global_check", global: true });
+  const localMenu = await openQuick();
+  assert.match(localMenu, /echo local_quick/);
+  assert.match(localMenu, /全局检查/);
+  await key("Escape");
+  assert(await evaluate("document.activeElement.matches('.xterm-helper-textarea')"));
+  await openQuick();
+  await mouse(quick + ' [title="echo local_quick"]', "left");
+  await wait(async () => (await state(local)).activity === "editing", "local quick fill");
+  await openQuick();
+  await mouse(quick + ' [title="echo global_check"]', "left");
+  await wait(() => evaluate("!document.querySelector('.terminal-quick')"), "guard while editing");
+  assert.equal((await state(local)).activity, "editing");
+  await input(local, "\r");
+  await ready(local);
+  const result = await state(local);
+  assert.equal((await call(local, "read", { commandId: result.latest.commandId, field: "command" })).text,
+    "echo local_quick");
+  await ready(local);
+  console.log("PASS local recent command, no auto-execute");
   assert.equal(requests.length, 0);
   console.log(
     "PASS host isolation, cross-host confirmation, delete, clear, favorites preserved, no AI requests",

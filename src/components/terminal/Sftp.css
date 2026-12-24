@@ -123,6 +123,42 @@
   border-radius: 6px;
   padding: 6px;
 }
+.sf-path-input {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+.sf-path-options {
+  position: absolute;
+  inset: calc(100% + 4px) 0 auto;
+  z-index: 3;
+  max-height: min(260px, 36vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  background: var(--content-bg);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-base);
+  box-shadow: var(--shadow-lg);
+}
+.sf-path-options button {
+  display: flex;
+  width: 100%;
+  text-align: left;
+}
+.sf-path-options button[aria-selected="true"] {
+  color: var(--persimmon-bright);
+  background: var(--persimmon-soft);
+}
+.sf-path-options .lucide-folder {
+  color: var(--persimmon-bright);
+  fill: var(--persimmon-soft);
+}
+.sf-path-options [role="status"] {
+  padding: 6px;
+  color: var(--bone-400);
+}
 .sf-list,
 .sf-picked {
   overflow: auto;

@@ -1047,6 +1047,62 @@ button.terminal-context-menu-item {
   display: block;
 }
 
+.terminal-context-menu.opens-left button[aria-expanded] > .terminal-context-menu-arrow {
+  transform: rotate(180deg);
+}
+
+.terminal-quick {
+  position: relative;
+}
+
+.terminal-quick > button[aria-expanded="true"] {
+  background: var(--persimmon-soft);
+  color: var(--bone-100);
+}
+
+.terminal-quick > button[aria-expanded="true"] + .terminal-quick-list {
+  display: block;
+  width: 240px;
+  box-sizing: border-box;
+  overscroll-behavior: contain;
+  max-height: min(360px, 50vh - 48px);
+}
+
+.terminal-quick-list p {
+  margin: 5px 10px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--bone-500);
+}
+
+.terminal-quick-list button.terminal-context-menu-item {
+  height: auto;
+  min-height: 30px;
+  line-height: 1.4;
+  padding-block: 5px;
+}
+
+.terminal-quick-list svg {
+  flex: none;
+  color: var(--bone-500);
+}
+
+.terminal-quick-list .lucide-star {
+  color: var(--persimmon);
+}
+
+.terminal-quick-list button span,
+.terminal-quick-list small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.terminal-quick-list small {
+  color: var(--bone-500);
+  font-size: 11px;
+}
+
 .terminal-context-menu-disabled {
   color: var(--bone-600);
   cursor: default;

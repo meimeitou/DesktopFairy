@@ -1766,9 +1766,18 @@ export default function TerminalPage({
           })}
           {contextMenu && contextMenu.tabId === activeTabId && (
             <TerminalContextMenu
+              key={contextMenu.sessionId}
+              tabId={contextMenu.tabId}
+              sessionId={contextMenu.sessionId}
               x={contextMenu.x}
               y={contextMenu.y}
               credentials={settings.sshCredentials}
+              onHistory={() => {
+                const pane = searchRegistryRef.current.get(contextMenu.tabId)?.xterm.element?.closest(".terminal-instance");
+                const toggle = pane?.querySelector<HTMLButtonElement>(".tc-history-toggle");
+                if (toggle?.getAttribute("aria-expanded") === "false") toggle.click();
+                else pane?.querySelector<HTMLInputElement>(".ch-search input")?.focus();
+              }}
               onDiagnose={() => window.dispatchEvent(new CustomEvent("terminal:diagnose", { detail: { tabId: contextMenu.tabId } }))}
               focusTerminal={() => searchRegistryRef.current.get(contextMenu.tabId)?.xterm.focus()}
               onSearch={handleContextSearch}

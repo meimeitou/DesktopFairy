@@ -247,6 +247,14 @@ module.exports = async ({ dir, connect, port, password, evaluate, click, wait, c
       });
       const upload = async () => {
         await press("上传文件或文件夹");
+        await visible(".sf-picked");
+        await evaluate("document.querySelector('.sf-panel input[aria-label=远程目录]').focus()");
+        await click(".sf-panel input[aria-label=远程目录]");
+        await visible(".sf-path-options");
+        const matches = await evaluate("document.querySelector('.sf-path-options').innerText");
+        assert(!matches.includes("测试 文件.bin") && !matches.includes("empty"));
+        if (fs.existsSync(path.join(folder, "项目 A"))) assert(matches.includes("项目 A/"));
+        await evaluate("document.querySelector('.sf-panel input[aria-label=远程目录]').blur()");
         await press("上传");
       };
       await upload();

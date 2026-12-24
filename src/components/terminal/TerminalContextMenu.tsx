@@ -1,4 +1,7 @@
-import { Search, Share2, Stethoscope } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { warning } from "@cherrystudio/ui";
+import { History, Search, Share2, Star, Stethoscope, Terminal } from "lucide-react";
+import type { CommandItem, CommandPage } from "../../shared/terminalCommands";
 
 import { useTerminalMenu } from "./useTerminalMenu";
 import type { SshCredential } from "../../shared/settings";
@@ -6,6 +9,9 @@ import type { SshCredential } from "../../shared/settings";
 interface Props {
   x: number;
   y: number;
+  tabId: string;
+  sessionId?: string;
+  onHistory: () => void;
   credentials: SshCredential[];
   onDiagnose: () => void;
   onSearch: () => void;
@@ -17,6 +23,9 @@ interface Props {
 export default function TerminalContextMenu({
   x,
   y,
+  tabId,
+  sessionId,
+  onHistory,
   credentials,
   onDiagnose,
   onSearch,
@@ -26,6 +35,27 @@ export default function TerminalContextMenu({
 }: Props) {
   const menuRef = useTerminalMenu({ x, y }, onClose, focusTerminal);
   const fillable = credentials.filter((c) => c.password);
+  const [quick, setQuick] = useState(false);
+  const inserting = useRef(false);
+
+  async function fill(row: CommandItem, epoch: number) {
+    if (!sessionId || inserting.current) return;
+    inserting.current = true;
+    try {
+      await window.electronAPI.invoke("terminal:command:insert", {
+        tabId, sessionId, epoch,
+        ...(row.commandId ? { commandId: row.commandId } : { storedId: row.id }),
+      });
+    } catch (error) {
+      if (menuRef.current) warning(message(error));
+    } finally {
+      inserting.current = false;
+      if (menuRef.current) {
+        onClose();
+        focusTerminal();
+      }
+    }
+  }
 
   return (
     <div ref={menuRef} className="terminal-context-menu">
@@ -51,6 +81,37 @@ export default function TerminalContextMenu({
         <Search size={13} />
         <span>搜索</span>
       </button>
+      {sessionId && (
+        <div
+          className="terminal-quick"
+          onMouseEnter={event => {
+            event.currentTarget.querySelector("button")?.focus({ preventScroll: true });
+            setQuick(true);
+          }}
+          onMouseLeave={() => setQuick(false)}
+          onBlur={event => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setQuick(false);
+          }}
+          onKeyDown={event => {
+            if (event.key === "ArrowRight") setQuick(true);
+            if (event.key === "ArrowLeft") {
+              setQuick(false);
+              event.currentTarget.querySelector("button")?.focus();
+            }
+          }}
+        >
+          <button type="button" className="terminal-context-menu-item" aria-expanded={quick}
+            onClick={() => setQuick(true)}>
+            <Terminal size={13} />
+            快捷命令
+            <span className="terminal-context-menu-arrow" aria-hidden>▸</span>
+          </button>
+          <div className="terminal-context-submenu terminal-quick-list" aria-label="快捷命令" role="group">
+            {quick && <QuickCommands tabId={tabId} sessionId={sessionId} fill={fill}
+              history={() => { onClose(); onHistory(); }} />}
+          </div>
+        </div>
+      )}
       {!!fillable.length && (
         <>
           <div className="terminal-context-menu-divider" />
@@ -79,5 +140,61 @@ export default function TerminalContextMenu({
         </>
       )}
     </div>
+  );
+}
+
+function message(error: unknown) {
+  return error instanceof Error ? error.message.replace(/^Error invoking remote method .*?: Error: /, "") : String(error);
+}
+
+function QuickCommands({ tabId, sessionId, fill, history }: {
+  tabId: string;
+  sessionId: string;
+  fill: (row: CommandItem, epoch: number) => void;
+  history: () => void;
+}) {
+  const [pages, setPages] = useState<CommandPage[]>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    const list = (favorites: boolean) => window.electronAPI.invoke("terminal:command:library", {
+      tabId, sessionId, action: "list", favorites, all: false, query: "", offset: 0,
+    });
+    Promise.all([list(true), list(false)]).then(result => {
+      if (active) setPages(result);
+    }).catch(reason => {
+      if (active) setError(message(reason));
+    });
+    return () => { active = false; };
+  }, [tabId, sessionId]);
+
+  if (!pages) return <p>{error || "正在读取命令…"}</p>;
+  const items = new Map<string, { row: CommandItem; epoch: number }>();
+  function add(page: CommandPage, limit: number) {
+    for (const row of page.rows) {
+      if (row.blocked || row.foreign || items.has(row.command)) continue;
+      items.set(row.command, { row, epoch: page.epoch });
+      if (--limit === 0) break;
+    }
+  }
+  const [favorites, recent] = pages;
+  add(favorites, 8);
+  add(recent, 5);
+  return (
+    <>
+      <p>{items.size ? "仅填入，回车执行" : "暂无可用命令，可在收藏中添加"}</p>
+      {Array.from(items.values(), ({ row, epoch }) => (
+        <button key={row.command} type="button" className="terminal-context-menu-item"
+          title={row.command} onClick={() => fill(row, epoch)}>
+          {row.favorite ? <Star size={13} /> : <History size={13} />}
+          <span>{row.name || row.command}{row.name && <small>{row.command}</small>}</span>
+        </button>
+      ))}
+      {favorites.error && <p>{favorites.error}</p>}
+      <div className="terminal-context-menu-divider" />
+      <button type="button" className="terminal-context-menu-item" onClick={history}>
+        命令历史与收藏 <span className="terminal-context-menu-arrow">⌘⇧H</span>
+      </button>
+    </>
   );
 }

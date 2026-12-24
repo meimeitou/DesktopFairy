@@ -1,0 +1,35 @@
+import type { LocalEntry } from "../../shared/terminalToolsSidebar";
+import type { Folder } from "../../shared/sftp";
+
+type Entry = LocalEntry | Folder["entries"][number];
+export type Listing = { folder: string; entries: Entry[] };
+export type Match = { name: string; path: string; directory: boolean };
+
+const join = (folder: string, name: string) => folder.replace(/\/+$/, "") + "/" + name;
+
+export function pathQuery(value: string, folder: string, local: boolean) {
+  if (value === folder || !value) return { parent: folder, query: "" };
+  const slash = value.lastIndexOf("/");
+  if (slash < 0) return { parent: folder, query: value };
+  const dir = value.slice(0, slash) || "/";
+  const absolute = dir.startsWith("/") || (local && value.startsWith("~/"));
+  return { parent: absolute ? dir : join(folder, dir), query: value.slice(slash + 1) };
+}
+
+export function pathMatches(listing: Listing, query: string, hidden: boolean, directoriesOnly: boolean) {
+  const needle = query.toLowerCase();
+  const matches: Match[] = [];
+  for (const entry of listing.entries) {
+    const { name } = entry;
+    const directory = "dir" in entry ? entry.dir : entry.directory;
+    if ((!directory && directoriesOnly) || (!hidden && name.startsWith("."))) continue;
+    if (!name.toLowerCase().includes(needle)) continue;
+    matches.push({ name, directory, path: "path" in entry ? entry.path : join(listing.folder, name) });
+  }
+  const rank = (item: Match) => {
+    const name = item.name.toLowerCase();
+    return name === needle ? 0 : name.startsWith(needle) ? 1 : 2;
+  };
+  return matches.sort((a, b) => rank(a) - rank(b) || Number(b.directory) - Number(a.directory)
+    || a.name.localeCompare(b.name)).slice(0, 30);
+}
