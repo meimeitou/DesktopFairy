@@ -245,6 +245,7 @@ describe('sudo password source question', () => {
     const parsed = JSON.parse(result.resultText);
     expect(parsed.ok).toBe(false);
     expect(parsed.error).toContain('变化');
+    expect(approvals).toBe(0);
     // 仅发送过原连接密码，凭据变化后不得发送手动输入的密码。
     expect(received).toEqual(['ssh-password\n']);
     expect(JSON.stringify(events)).not.toContain(' correct ');
@@ -264,14 +265,14 @@ describe('sudo password source question', () => {
 });
 
 describe('sudo approval', () => {
-  it('requires explicit per-card approval even in full-auto and rejects bulk approval', async () => {
+  it('requires explicit per-card approval in normal mode and rejects bulk approval', async () => {
     const snapshot = require('./settingsSnapshot.cjs');
     const approval = require('./agentToolApproval.cjs');
     const { executeAgentTool } = require('./agentTools.cjs');
     snapshot.setSnapshot({ sshHosts: [{ id: 'h1', name: 'host', host: 'example', user: 'alice' }] });
     const events = [];
     const promise = executeAgentTool({ id: 'sudo-call', function: { name: 'ssh_exec', arguments: JSON.stringify({ host: 'host', command: 'id', sudo: true }) } }, {
-      requestId: 'sudo-approval-test', agentConfig: { chatMode: 'full-auto' }, bypassApproval: true,
+      requestId: 'sudo-approval-test', agentConfig: { chatMode: 'normal' }, bypassApproval: true,
       allowedToolNames: new Set(['ssh_exec']),
       safeSend: (_channel, event) => {
         events.push(event);

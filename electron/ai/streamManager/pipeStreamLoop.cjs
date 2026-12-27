@@ -32,6 +32,9 @@ async function pipeStreamLoop(stream, signal, { onChunk }) {
     }
     broadcastCompletedAt.value = Date.now();
   } catch (err) {
+    // A throwing chunk consumer otherwise leaves the producer (including
+    // any running tools and its idle timer) alive without a reader.
+    void reader.cancel(err).catch(() => {});
     threw = err;
     broadcastCompletedAt.value = Date.now();
   } finally {

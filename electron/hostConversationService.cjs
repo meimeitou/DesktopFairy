@@ -213,6 +213,7 @@ function createHostConversationService({
     // request only. The runtime belongs to one stream, even across tool copies.
     const confirmed = new Map();
     let stopped = false;
+    let recovery;
     function endpoint(h) {
       const address = String(h.host || '').trim().toLowerCase().replace(/\.$/, '').replace(/^\[(.*)\]$/, '$1');
       return JSON.stringify([address, Number(h.port || 22)]);
@@ -220,9 +221,16 @@ function createHostConversationService({
     const bound = session.remoteHost ? {host: session.remoteHost, port: session.remotePort} : host;
     const commands = {
       stop() { stopped = true; },
+      waitForPrompt(toolCallId) {
+        recovery = { toolCallId, epoch: session.manualEpoch, inChild: commands.inChild };
+      },
+      // The timeout fact arrives before the same tool's promise rejects.
+      isRecovering(toolCallId) {
+        return !!toolCallId && recovery?.toolCallId === toolCallId;
+      },
       get inChild() { return !!session.control?.inChild; },
       checkShell() {
-        if (['nested', 'recognizing'].includes(session.control?.state?.())) session.control.assertReady();
+        if (['running', 'nested', 'recognizing'].includes(session.control?.state?.())) session.control.assertReady();
       },
       pinInput() {
         const epoch = session.manualEpoch;
@@ -237,7 +245,14 @@ function createHostConversationService({
       },
       assertActive() {
         validate();
+        if (recovery && (session.manualEpoch !== recovery.epoch || commands.inChild !== recovery.inChild)) {
+          stopped = true;
+        }
         if (stopped) throw new Error('本轮终端操作已停止，未执行命令。请等待用户重新发起请求。');
+        if (recovery) {
+          if (session.control?.state() !== 'ready') throw new Error('上一条命令超时，正在等待 Shell 返回，未执行命令。');
+          recovery = undefined;
+        }
       },
       checkTarget(targetId) {
         commands.assertActive();
@@ -383,7 +398,7 @@ function createHostConversationService({
   }
 
   /**
-   * Force-approval rules (cannot be bypassed by full-auto / "always allow"):
+   * Sensitive operations for manual and smart approval modes:
    * - ssh_hosts write actions, always;
    * - cross-host ssh_* calls without a matching grant.
    */

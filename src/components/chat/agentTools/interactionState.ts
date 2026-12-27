@@ -40,15 +40,16 @@ export function saveQuestionDraft(sessionId: string, messageId: string, draft: Q
 // Module-level completed-interaction markers so the AgentInteractionPanel does
 // not re-show an item the user already responded to even if it remounts before
 // the backend confirms the status change.
-const completedInteractions = new Map<string, Set<string>>();
+// A tool row can request another approval before its previous reply settles.
+const completedInteractions = new Map<string, Map<string, string>>();
 
-export function markInteractionCompleted(sessionId: string, messageId: string): void {
-  if (!completedInteractions.has(sessionId)) completedInteractions.set(sessionId, new Set());
-  completedInteractions.get(sessionId)!.add(messageId);
+export function markInteractionCompleted(sessionId: string, messageId: string, approvalId: string): void {
+  if (!completedInteractions.has(sessionId)) completedInteractions.set(sessionId, new Map());
+  completedInteractions.get(sessionId)!.set(messageId, approvalId);
 }
 
-export function isInteractionCompleted(sessionId: string, messageId: string): boolean {
-  return completedInteractions.get(sessionId)?.has(messageId) ?? false;
+export function isInteractionCompleted(sessionId: string, messageId: string, approvalId?: string): boolean {
+  return !!approvalId && completedInteractions.get(sessionId)?.get(messageId) === approvalId;
 }
 
 /**

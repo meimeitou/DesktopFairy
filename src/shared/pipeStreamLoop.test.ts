@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 const nodeRequire = createRequire(import.meta.url);
 const { pipeStreamLoop } = nodeRequire(
@@ -16,6 +16,23 @@ function streamOf(chunks: unknown[]) {
 }
 
 describe("pipeStreamLoop finish reason", () => {
+  it("cancels the producer and releases the idle timer on a failed consumer", async () => {
+    const { withIdleTimeout } = nodeRequire("../../electron/ai/streamManager/AiStreamManager.cjs");
+    const cancel = vi.fn();
+    const source = new ReadableStream({
+      start(controller) { controller.enqueue("chunk"); },
+      cancel,
+    });
+    const ac = new AbortController();
+    const { stream, idle } = withIdleTimeout(source, ac, 30_000);
+    const failure = new Error("consumer failed");
+    const { threw } = await pipeStreamLoop(stream, ac.signal, { onChunk() { throw failure; } });
+    expect(threw).toBe(failure);
+    expect(cancel).toHaveBeenCalledWith(failure);
+    expect(idle.timer).toBeNull();
+    expect(source.locked).toBe(false);
+  });
+
   it("reads finishReason from the UI finish chunk when finish-step has none", async () => {
     const ac = new AbortController();
     const { lastFinishReason } = await pipeStreamLoop(

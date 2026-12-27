@@ -101,7 +101,7 @@ function registerAiStreamHandlers(ipcMain, deps) {
       knowledgeBaseIds: rawKnowledgeBaseIds,
     } = payload || {};
 
-    if (!topicId || !requestId || !Array.isArray(messages)) {
+    if (!topicId || typeof requestId !== 'string' || !requestId || requestId.includes('::') || !Array.isArray(messages)) {
       throw new Error('ai:stream_open invalid payload');
     }
 
@@ -151,13 +151,22 @@ function registerAiStreamHandlers(ipcMain, deps) {
     const active = manager.activeStreams?.get(topicId);
     if (active?.status === 'streaming') return { mode: 'blocked', requestId: active.requestId };
 
-    const requestedMode = resolved.agentConfig.chatMode;
+    // Pending approvals, answers and renderer event routing are keyed by requestId.
+    for (const live of manager.activeStreams.values()) {
+      if (live.requestId === requestId) throw new Error('请求标识已使用，请重新发送');
+    }
+    const boundTopic = deps.hostConversationService?.getTopic(topicId);
+    const savedMode = boundTopic?.chatMode;
+    if (savedMode && payload.agentConfig?.chatMode != null && payload.agentConfig.chatMode !== savedMode) {
+      throw new Error('会话权限模式已变化，请重新打开会话并核对后再发送');
+    }
+    const requestedMode = savedMode ?? resolved.agentConfig.chatMode;
     const smartConfigured = requestedMode === 'smart' && getConfiguredDecisionModel(settingsSnapshot.getSnapshot());
     const agentConfig = {
       ...resolved.agentConfig,
       chatMode: smartConfigured || ['plan', 'full-auto'].includes(requestedMode) ? requestedMode : 'normal',
       mcpServerIds: [...(deps.getTopicMcpServerIds?.(topicId)
-        ?? deps.hostConversationService?.getTopic(topicId)?.mcpServerIds
+        ?? boundTopic?.mcpServerIds
         ?? resolved.agentConfig.mcpServerIds ?? [])],
       enabledSkillIds: [...new Set([...(resolved.agentConfig.enabledSkillIds || []), ...selectedSkills.ids])],
     };
@@ -224,7 +233,6 @@ function registerAiStreamHandlers(ipcMain, deps) {
       }
     }
     const lastApiMsg = apiMessages.at(-1);
-    const boundTopic = deps.hostConversationService?.getTopic(topicId);
     if (boundTopic?.terminalTabId && boundTopic.agentId && boundTopic.agentId !== agentConfig.id)
       throw new Error('绑定智能体已变化，请重新选择');
     const boundTerminalId = terminalSessionId && !selected.hosts.length && !payload.compact
@@ -383,7 +391,10 @@ function registerAiStreamHandlers(ipcMain, deps) {
 
   ipcMain.handle('ai:stream_abort', async (_event, payload) => {
     const { topicId, requestId } = payload || {};
-    if (topicId) return manager.abort(topicId);
+    if (topicId) {
+      if (requestId && manager.activeStreams.get(topicId)?.requestId !== requestId) return false;
+      return manager.abort(topicId);
+    }
     if (requestId) {
       for (const [tid, entry] of manager.activeStreams.entries()) {
         if (entry.requestId === requestId) return manager.abort(tid);
@@ -392,19 +403,15 @@ function registerAiStreamHandlers(ipcMain, deps) {
     return false;
   });
 
-  ipcMain.handle('ai:tool:allow_for_task', (event, { topicId, requestId, approvalId } = {}) => {
-    if (typeof topicId !== 'string' || typeof requestId !== 'string' || !requestId) return false;
-    const entry = manager.activeStreams.get(topicId);
-    if (entry?.requestId !== requestId || entry.status !== 'streaming' ||
-        !entry.listeners.has(event.sender) || entry.controller.signal.aborted) return false;
-    if (entry.chatMode !== 'normal' && !(entry.chatMode === 'smart' && isTerminalTopic(topicId))) return false;
+  ipcMain.handle('ai:tool:allow_for_task', (event, payload) => {
+    const { pendingTaskApproval, approveRequestApprovals } = require('./agentToolApproval.cjs');
+    const entry = pendingTaskApproval(manager, event.sender, payload);
+    if (!entry || (entry.chatMode !== 'normal' && entry.chatMode !== 'smart')) return false;
 
-    const { isPendingRequestApproval, approveRequestApprovals } = require('./agentToolApproval.cjs');
-    if (!isPendingRequestApproval(requestId, approvalId)) return false;
-
+    const { topicId, requestId } = payload;
     entry.taskAuto = true;
     broadcastToTopic(manager, topicId, event.sender, 'agent:stream:task_auto', { requestId });
-    approveRequestApprovals(requestId);
+    approveRequestApprovals(requestId, { includeForced: true });
     return true;
   });
 }

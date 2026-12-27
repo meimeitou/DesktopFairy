@@ -123,7 +123,7 @@ function setup() {
     getAbortHandler: (id) => () => manager.abort(id),
   });
   const { registerToolApprovalHandlers, abortRequestApprovals } = load('agentToolApproval.cjs');
-  registerToolApprovalHandlers(ipcMain);
+  registerToolApprovalHandlers(ipcMain, manager);
   load('agentToolAbort.cjs').registerToolAbortHandlers(ipcMain);
   load('agentService.cjs').registerAgentHandlers(ipcMain);
   const getWindows = () => [win].filter(Boolean);
@@ -180,7 +180,7 @@ app.whenReady().then(async () => {
     window.stopTaskApprovalObservation = () => observer.disconnect();
     true;
   }`);
-  await decide(taskApproval, '本次任务内允许');
+  await decide(taskApproval, '本次始终允许');
   await until(() => onPage(`!!document.querySelector('.chat-mode-selector button[aria-label="自动模式（仅本次任务）"]')`), 'task-scoped auto mode');
   await until(() => tab.wc.executeJavaScript('document.querySelector("#result")?.textContent === "BROWSER_CLICK_OK" && document.querySelector("#verification")?.textContent === "SECOND_CLICK_OK"'), 'both trusted clicks from live model', 60000);
   await completed((messages) => messages.filter((message) => message.toolName === 'browser_act' && message.toolStatus === 'done').length === 2, 'both actions saved');

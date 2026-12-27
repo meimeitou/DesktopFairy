@@ -195,7 +195,7 @@ it.each(['normal', 'smart'])('offers task approval for bound terminal SSH sudo i
   expect(execute).toHaveBeenCalledTimes(1);
   if (mode === 'smart') {
     hostRuntime.forceApproval = () => true;
-    expect((await attempt(true)).approvals).toMatchObject([{ force: true }]);
+    expect((await attempt(true)).approvals).toHaveLength(0);
   }
 });
 

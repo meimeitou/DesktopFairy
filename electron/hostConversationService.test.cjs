@@ -329,7 +329,7 @@ describe('terminal host runtime', () => {
     expect(rt.forceApproval('ssh_exec', { hostId: 'h1' }, rt)).toBe(true);
   });
 
-  it('cross-host calls force per-card approval even with full-auto and bypass enabled; denial grants nothing', async () => {
+  it('normal mode asks for cross-host confirmation and denial grants nothing', async () => {
     const h = makeHarness();
     const rt = h.svc.resolveTerminalRuntime({ savedHostId: 'h1', savedHostFingerprint: hostFingerprint(h.settings.sshHosts[0]) }, 'ssh_1', () => {});
     const { executeAgentTool } = require('./agentTools.cjs');
@@ -337,7 +337,7 @@ describe('terminal host runtime', () => {
     const events = [];
     const result = await executeAgentTool({ id: 'forced', function: { name: 'ssh_read', arguments: JSON.stringify({ path: '/etc/hostname', hostId: 'h2' }) } }, {
       requestId: 'cross-host-force-test', context: 'terminal-ssh', hostRuntime: rt,
-      agentConfig: { chatMode: 'full-auto' }, bypassApproval: true, allowedToolNames: new Set(['ssh_read']),
+      agentConfig: { chatMode: 'normal' }, bypassApproval: true, allowedToolNames: new Set(['ssh_read']),
       safeSend: (_ch, event) => {
         events.push(event);
         if (event.status === 'awaiting_input') queueMicrotask(() => {
@@ -361,7 +361,7 @@ describe('approval target identity', () => {
     const { dispatchUserAnswer, clearAllToolApprovals } = require('./agentToolApproval.cjs');
     const result = await executeAgentTool({ id: 'changed-target', function: { name: 'ssh_read', arguments: JSON.stringify({ path: '/srv/config', host: 'beta' }) } }, {
       requestId: 'changed-target-request', context: 'terminal-ssh', hostRuntime: rt,
-      agentConfig: { chatMode: 'full-auto' }, allowedToolNames: new Set(['ssh_read']),
+      agentConfig: { chatMode: 'normal' }, allowedToolNames: new Set(['ssh_read']),
       safeSend: (_ch, event) => {
         if (event.status !== 'awaiting_input') return;
         queueMicrotask(() => {
@@ -392,7 +392,7 @@ describe('saved host discovery before operating', () => {
     try {
       const result = await executeAgentTool({ id: 'discover', function: { name: 'ssh_cwd', arguments: JSON.stringify(args) } }, {
         requestId: 'host-discovery-test', context: 'terminal', hostRuntime: rt,
-        agentConfig: { chatMode: 'full-auto' }, bypassApproval: true, allowedToolNames: new Set(['ssh_cwd']),
+        agentConfig: { chatMode: 'normal' }, bypassApproval: true, allowedToolNames: new Set(['ssh_cwd']),
         safeSend: (_channel, event) => {
           events.push(event);
           if (event.status === 'awaiting_input') queueMicrotask(() => {
@@ -582,7 +582,7 @@ describe('ssh_hosts tool lifecycle', () => {
       expect(listed.hosts).toContainEqual(added.hostEntry);
       expect(JSON.stringify([listed, added])).not.toMatch(/fixture-password|fixture\/private-key/);
       expect(await run('ssh_cwd', { hostId: id }, { answer: id })).toMatchObject({ ok: true });
-      expect(rt.isGranted(id)).toBe(true);
+      expect(rt.isGranted(id)).toBe(false);
       const connectParams = rt.resolveConnectParams(id);
       expect(connectParams).toMatchObject({ password: 'fixture-password', proxyJumpPrivateKeyPath: '/fixture/private-key' });
       expect(await manage({ action: 'delete', hostId: id, host: 'alpha' }))
@@ -665,6 +665,68 @@ describe('interactive terminal command routing', () => {
     expect(sent.some(e => e.status === 'awaiting_approval')).toBe(false);
     expect(execute).not.toHaveBeenCalled();
   });
+  it.each(['already running', 'became busy'])('keeps the same turn usable when a command was never sent (%s)', async phase => {
+    const {rt, session} = setup();
+    const {attachHistory, runCommand} = require('./terminalSessionState.cjs');
+    Object.assign(session, {sessionId:'ssh_1', stream:{write:vi.fn()}, promptToken:'nonce'});
+    attachHistory(session, 'ssh', () => {});
+    const prompt = '\x1b]633;D;nonce;0\x07';
+    const start = '\x1b]633;C\x07';
+    const output = text => session.commandHistory.accept(text);
+    output(prompt);
+    if (phase === 'already running') output(start);
+    const renderer = vi.spyOn(require('./terminalAgentService.cjs'), 'runCommandInRenderer')
+      .mockImplementation((_sender, {command, timeout, signal, guard, toolCallId, control}) => {
+        if (phase === 'became busy' && toolCallId === 'busy') output(start);
+        const result = runCommand(session, command, timeout, signal, guard, toolCallId, control);
+        if (session.capture) output(start + 'ready-again\r\n' + prompt);
+        return result;
+      });
+    onTestFinished(() => renderer.mockRestore());
+    const run = id => executeAgentTool({id, function:{name:'Terminal', arguments:'{"command":"pwd"}'}}, {
+      context:'terminal', terminalSessionId:'ssh_1', hostRuntime:rt, requestId:'turn',
+      topicId:rt.topicId, agentConfig:{chatMode:'full-auto'}, safeSend:() => {},
+    });
+    expect((await run('busy')).resultText).toContain('终端正在执行命令');
+    expect(session.stream.write).not.toHaveBeenCalled();
+    output(prompt);
+    expect((await run('next')).resultText).toContain('ready-again');
+    expect(session.stream.write.mock.calls).toEqual([['pwd\n']]);
+  });
+  it('allows a new command in the same turn only after a trusted prompt following timeout', async () => {
+    const {rt, session} = setup();
+    const {attachHistory, runCommand, interrupt} = require('./terminalSessionState.cjs');
+    Object.assign(session, {sessionId:'ssh_1', stream:{write:vi.fn()}, promptToken:'nonce'});
+    attachHistory(session, 'ssh', () => {});
+    const prompt = '\x1b]633;D;nonce;0\x07';
+    session.commandHistory.accept(prompt);
+    const control = {topicId:rt.topicId, requestId:'turn', onFact(fact) {
+      if (fact.status === 'timed-out') rt.commands.waitForPrompt(fact.tool.toolCallId);
+    }};
+    const pending = runCommand(session, 'slow', 5000, null, rt.commands.assertActive, 'first', control);
+    interrupt(session, 'timed-out');
+    await expect(pending).rejects.toThrow('超时');
+    expect(rt.commands.isRecovering('first')).toBe(true);
+    expect(rt.commands.isRecovering('other')).toBe(false);
+    session.commandHistory.accept('\x1b]633;D;0\x07');
+    expect(rt.commands.assertActive).toThrow('正在等待 Shell 返回');
+    session.commandHistory.accept(prompt);
+    expect(rt.commands.assertActive).not.toThrow();
+    expect(rt.commands.isRecovering('first')).toBe(false);
+    const next = runCommand(session, 'pwd', 5000, null, rt.commands.assertActive, 'next', control);
+    session.commandHistory.accept('\x1b]633;C\x07/tmp\r\n' + prompt);
+    await expect(next).resolves.toMatchObject({exitCode:0});
+    expect(session.stream.write.mock.calls).toEqual([['slow\n'], ['\x03'], ['pwd\n']]);
+  });
+  it.each(['input','stop','child'])('keeps timeout recovery blocked after %s', reason => {
+    const {rt, session} = setup();
+    session.control = {state: () => 'ready'};
+    rt.commands.waitForPrompt('first');
+    if (reason === 'input') session.manualEpoch = 1;
+    if (reason === 'stop') rt.commands.stop();
+    if (reason === 'child') session.control.inChild = true;
+    expect(rt.commands.assertActive).toThrow('本轮终端操作已停止');
+  });
   it('blocks subsequent command calls after manual activity until a new user request', async () => {
     const {rt,call,execute,session,questions,runtime}=setup();
     const check = rt.commands.pinInput();
@@ -676,14 +738,42 @@ describe('interactive terminal command routing', () => {
     await call({hostId:'h2'},runtime());
     expect(execute).toHaveBeenCalledTimes(1);
   });
-  it('requires an explicit independent target per request even with a cached host grant',async()=>{
+  it('does not ask or guess an ambiguous SSH target in automatic mode', async () => {
+    const {call, execute, questions, hosts} = setup();
+    hosts[1].name = 'duplicate';
+    expect((await call({host:'duplicate'})).resultText).toContain('无法唯一确定');
+    expect(questions).toHaveLength(0);
+    expect(execute).not.toHaveBeenCalled();
+  });
+  it.each([['full-auto',false], ['normal',true]])('skips child shell and extension approvals in %s (task auto %s)', async (chatMode, taskAuto) => {
+    const {rt, session, execute} = setup();
+    session.control = {inChild:true, state:() => 'ready'};
+    const events = [];
+    const deps = {
+      context:'terminal', terminalSessionId:'ssh_1', hostRuntime:rt, requestId:'turn',
+      agentConfig:{chatMode}, getBypassApproval:() => taskAuto,
+      nativeTool:{execute}, safeSend:(_,event) => events.push(event.status),
+    };
+    await executeAgentTool({id:'child', function:{name:'Terminal', arguments:'{"command":"pwd"}'}}, deps);
+    expect(execute).toHaveBeenCalledTimes(1);
+    const {requestInlineToolApproval} = require('./agentTools.cjs');
+    expect(await requestInlineToolApproval({id:'ext', function:{name:'custom'}}, deps, {}, '{}', {force:true})).toBe('approved');
+    const {bindPiExtensionUi} = require('./ai/piExtensionUi.cjs');
+    const controller = new AbortController();
+    const ui = bindPiExtensionUi({}, deps, controller.signal);
+    expect(await ui.confirm('continue?')).toBe(true);
+    controller.abort();
+    expect(await ui.confirm('continue?')).toBe(false);
+    expect(events).toEqual(['running','running']);
+  });
+  it('auto-confirms an exact independent target in each automatic request',async()=>{
     const {rt,call,execute,questions,runtime}=setup();
     rt.ensureGrant(rt.topicId,'h2');
     await call({hostId:'h2'});
     await call({hostId:'h2'});
-    expect(questions).toHaveLength(1);
+    expect(questions).toHaveLength(0);
     await call({hostId:'h2'},runtime());
-    expect(questions).toHaveLength(2);
+    expect(questions).toHaveLength(0);
     expect(execute).toHaveBeenCalledTimes(3);
   });
 });

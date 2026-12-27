@@ -50,7 +50,7 @@ export const CHAT_MODE_CARDS: ChatModeCard[] = [
   {
     mode: "full-auto",
     title: "自动模式",
-    description: "自动执行当前任务授权范围内的工具。",
+    description: "自动批准所有已启用工具的操作。",
     icon: "chat-mode-full-auto",
     promptSuffix: environmentPolicy.chatModeSuffixes["full-auto"],
     readOnly: false,

@@ -56,6 +56,22 @@ export function emptyAgentSessionState(): AgentSessionState {
   };
 }
 
+/** Reattach before replay. A different request owns a fresh permission scope. */
+export function attachLiveRequest<T extends AgentSessionState>(
+  state: T, requestId: string, taskAuto = false,
+): T {
+  const replaced = state.requestId && state.requestId !== requestId;
+  return {
+    ...state,
+    messages: replaced
+      ? reconcileToolMessages(state.messages, undefined, false, state.requestId)
+      : state.messages,
+    requestId,
+    streaming: true,
+    taskAuto,
+  };
+}
+
 export interface StreamUsage {
   promptTokens?: number;
   completionTokens?: number;

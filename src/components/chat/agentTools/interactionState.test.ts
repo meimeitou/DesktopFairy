@@ -41,15 +41,16 @@ describe("composer interaction queue", () => {
   it("module-level completed markers survive prune until item leaves pending", () => {
     const SID = "session-completed-test";
     // Mark as completed while still pending (backend round-trip in progress).
-    markInteractionCompleted(SID, "msg-1");
-    expect(isInteractionCompleted(SID, "msg-1")).toBe(true);
-    expect(isInteractionCompleted(SID, "msg-2")).toBe(false);
+    markInteractionCompleted(SID, "msg-1", "first");
+    expect(isInteractionCompleted(SID, "msg-1", "first")).toBe(true);
+    expect(isInteractionCompleted(SID, "msg-1", "next")).toBe(false);
+    expect(isInteractionCompleted(SID, "msg-2", "first")).toBe(false);
     // msg-1 still pending — marker is preserved.
     pruneQuestionDrafts(SID, new Set(["msg-1"]));
-    expect(isInteractionCompleted(SID, "msg-1")).toBe(true);
+    expect(isInteractionCompleted(SID, "msg-1", "first")).toBe(true);
     // msg-1 has left pending (backend confirmed) — marker is pruned.
     pruneQuestionDrafts(SID, new Set());
-    expect(isInteractionCompleted(SID, "msg-1")).toBe(false);
+    expect(isInteractionCompleted(SID, "msg-1", "first")).toBe(false);
   });
 
   it("requires a non-empty free answer, a selection, or valid other text", () => {

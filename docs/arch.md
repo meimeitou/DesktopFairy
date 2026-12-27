@@ -202,6 +202,10 @@ Main (aiStreamService.cjs)
 
 同 topic 已有流时 `ai:stream_open` 返回 `{ mode: 'blocked' }`。
 
+流结束 30 秒后释放回放缓存。期间重新挂接不会延长缓存时间，仍在查看话题的窗口可继续接收待发送队列更新。每个聊天面板缓存最近 8 个可从磁盘完整恢复的后台话题，保留当前话题、运行中的任务、待审批项、草稿和未完整保存的内容。
+
+切换工作区或隐藏窗口会保留终端。整页重载、渲染进程退出或窗口销毁时，主进程清理旧页面的订阅、PTY 和 SSH 会话。渲染进程崩溃或内存耗尽后，聊天窗口每分钟最多自动重载一次，恢复时不重发终端命令。
+
 主进程将 topic 元数据、聊天视图、持久化 Pi JSONL、工具结果与待发送队列存放在 `userData/pi-chat/`。Pi 会话提供模型上下文，旧聊天目录在升级后退出读取路径。每个 topic 的补充消息在当前工具回合结束后排入 Pi steering 队列，共用 requestId 与轮数预算。达到上限或请求中断时，尚未交给 Pi 的消息继续等待。
 
 三个 agent 界面均显示可撤回的待处理消息；审批和提问不会因补充而解除等待。`agent:stream:input` 在 step 边界插入正式用户消息，共享 hook 先 flush 旧 chunk，再更新会话。attach 回放前绑定 requestId，避免恢复时漏掉补充或将其路由到其他主机面板。重启后不自动执行；终端抽屉为含补充的标签保存恢复上下文，需先手动重连终端，再继续处理；重建终端时不重放 launchCommand。
@@ -248,11 +252,11 @@ interface LlmProvider {
 | 审批模式 `normal` | 默认 | 读操作可直接执行，文件修改、命令执行及网页交互需确认 |
 | 智能模式 `smart` | 决策模型评估本地 bash、SSH、交互终端的完整命令和低风险本地写入 | 仅在整条命令低风险且只读的置信度达到 0.9 时直接执行。sudo、首次跨主机、终端有待提交输入或判断不明确时需人工审批。 |
 | 只读模式 `plan` | 只读工具 | 按工具和动作白名单读取，跳过 MCP 和 Pi 扩展加载 |
-| 自动模式 `full-auto` | 常规工具自动执行 | 强制审批逐项确认 |
+| 自动模式 `full-auto` | 所有已启用工具自动批准 | 仍校验目标身份、执行环境和凭据 |
 
 智能模式将执行环境类型和完整命令提交给决策模型，统一评估管道、重定向、命令替换和多步操作。通过后沿用原工具和当前账号在目标环境执行，执行前再次检查会话和主机绑定。模型判断可能出错，命令具有当前账号的实际权限。决策请求超时或响应无效时，本次任务回退到审批模式。
 
-本地聊天和绑定终端的主机对话通过输入栏选择器（`ChatModeSelector`）设置 topic 模式。「本次任务内允许」只切换当前 requestId 的模式，流重连时可恢复。
+本地聊天和绑定终端的主机对话通过输入栏选择器（`ChatModeSelector`）设置 topic 模式。「本次始终允许」只切换当前 requestId 的模式，流重连时可恢复。
 
 **快捷指令**（`src/shared/slashCommands.ts` + `SlashCommandMenu`）：
 
@@ -304,7 +308,7 @@ interface LlmProvider {
 | todo | 编排 | 自动 | Pi 官方待办扩展，状态随话题会话保存 |
 | Skills | 上下文 | load 自动；install/remove 确认 | 技能加载与管理 |
 | ssh_exec / ssh_hosts | Shell | 确认 / list 只读 | 在已保存 SSH 主机上执行一次性命令 / 管理已保存主机（凭据只引用 credentialId）；主机对话中缺省 hostId=对话所属主机 |
-| ssh_read / ssh_glob / ssh_grep / ssh_write / ssh_edit / ssh_cwd | 文件（主机对话） | 读取/搜索自动，写入/编辑/切目录确认 | SFTP 远程文件六件套；相对路径基于对话 cwd；跨主机首次需用户确认 |
+| ssh_read / ssh_glob / ssh_grep / ssh_write / ssh_edit / ssh_cwd | 文件（主机对话） | 读取/搜索自动，写入/编辑/切目录确认 | SFTP 远程文件六件套；相对路径基于对话 cwd；非自动模式下跨主机首次需用户确认 |
 | browser_tabs / browser_navigate / browser_snapshot / browser_act | 浏览器 | 审批模式下网页交互须确认，只读模式仅开放读取 | Chromium CDP 和 Puppeteer 操作 Electron 内嵌标签页；应用维护标签页、快照引用和人工接管 |
 | read_tool_result / search_tool_result | 工具结果 | 自动 | 依据当前话题的结果 ID 补读或用 SQLite FTS5 检索，返回原文字符位置 |
 | AskUserQuestion / UpdateProfile / McpManager | 应用交互与设置 | 按操作 | 聊天询问卡、智能体档案和 DesktopFairy MCP 配置 |
@@ -422,7 +426,8 @@ macOS 自动模式需辅助功能权限（`selection:check_accessibility`）。
 | `ai:stream_detach` | `{ topicId }` |
 | `ai:stream_abort` | `{ topicId?, requestId? }` |
 | `agent:abort` | `{ requestId }` — 同时尝试 abort 对应 ai stream |
-| `agent:tool:approve` | `{ approvalId, approved }` |
+| `agent:tool:approve` | `{ topicId, requestId, approvalId, approved }`，仅接受当前请求已挂接窗口的明确布尔决定 |
+| `agent:tool:answer` | `{ topicId, requestId, answerId, answers }`，按同一窗口和请求规则校验 |
 | `ai:tool:allow_for_task` | `{ requestId, topicId, approvalId }` → `boolean`，成功时推送 `agent:stream:task_auto` |
 | `agent:skills:scan` / `agent:skills:open_dir` / `agent:skills:import_directory` | 技能扫描 / 打开根目录 / 选目录导入（须含 SKILL.md） |
 | `agent:avatar:select` / `agent:avatar:resolve` | 智能体头像；select 接收 `agentId`，存 `agent-avatar/<safeId><ext>` |
@@ -584,7 +589,7 @@ public/
 
 `agentEnvironmentPolicy.json` 是 renderer 与 main 共用的工具能力表：普通对话和终端页本机对话开放本地文件工具和 `bash`，禁用 `Terminal`；绑定终端继承所选智能体工具，通过 `Terminal` 操作交互会话，并禁用 `bash`；旧主机对话兼容路径禁用本机文件工具、`bash` 和 `Terminal`，开放 `ssh_*` 与 `McpManager`。`ssh_*` 在各场景默认开放。`toolOverrides` 的缺省/true/false 表示环境默认/启用/禁用，不能突破环境或只读模式的限制。MCP、技能和知识库配置在各入口共用。
 
-执行模式包括审批模式、智能模式、只读模式和自动模式。只读模式按工具及操作白名单执行，跳过 MCP 和 Pi 扩展加载。审批卡上的「本次任务内允许」只把当前运行中的 requestId 切到自动模式，可随流重连恢复，任务结束后回到会话原模式。Pi 扩展、sudo 和首次跨主机等强制审批仍须逐项处理。
+执行模式包括审批模式、智能模式、只读模式和自动模式。只读模式按工具及操作白名单执行，跳过 MCP 和 Pi 扩展加载。审批模式和智能模式的工具审批卡均提供「本次始终允许」，只把当前运行中的 requestId 切到自动模式，可随流重连恢复，任务结束后回到会话原模式。两种自动模式都批准 Pi 扩展、sudo、子 Shell 和明确的跨主机操作。切换时一并批准同一请求中等待审批的工具。自动批准不会为后续请求保存新的主机授权。目标不明确时不执行，密码和验证码仍由用户提供。
 
 绑定终端时，当前目标的命令只通过 `Terminal` 发往原会话。`resolveTerminalRuntime` 按保存的 ID 及实际地址和端口拦截同目标 `ssh_exec`，拒绝混合选机请求。独立 SSH 命令必须明确指定其他主机，并在本轮首次使用该目标时确认。主机授权和独立工作目录仍按原会话保存，不能代替本轮目标确认。审批及写入前会复核终端和用户输入，接管、拒绝或执行结果未知后禁止本轮替代执行。未绑定终端的主机对话和本机聊天继续使用各自原有工具。
 
@@ -665,6 +670,8 @@ Bash 的 DEBUG 钩子可能只返回首段。仅在单行输入摘要与该段�
 **终端状态与接管**　`terminalControl.cjs` 统一处理 SSH 和本机 PTY。每次连接给 Shell 提示符附加随机会话标记，用于区分迟到或无关的输出，不作为权限凭据。`terminal_context(mode="status")` 可查询当前状态。普通执行、智能审批和继续排障都在写入前检查就绪状态，本机另查前台进程。未收到本次 Shell 的提示符、有未提交输入、正在执行、进入备用屏幕、等待密码或中断后尚未恢复时，禁止 Pi 向交互终端写入命令。手动操作和屏幕排障仍可用。
 
 **SSH 子 Shell**　用户在已启用命令识别的登录 Shell 中执行 `sudo su`、`su -`、`sudo -i` 或 `sudo -s` 后，主进程等待密码交互结束和提示符稳定。它通过同一连接上的只读 SSH 通道，用 `ps` 和 `awk` 核对前台 Bash 或 Zsh 是否由该登录 Shell 经 su 或 sudo 启动。确认后自动向原终端发送一次临时初始化命令，不修改远程 Shell 配置。收到匹配的子 Shell 标记后，Pi 才能逐条申请执行命令。退出后原 Shell 的标记恢复生效。无法确认前台进程、用户已开始输入或初始化超时时保留手动控制，不自动重发初始化命令。
+
+同批工具调用中包含 `Terminal` 时，Pi 按顺序执行，避免多条命令抢占同一交互终端。普通对话中，终端正在执行其他命令时拒绝本次写入，收到可信提示符后本轮仍可继续。
 
 识别到常见密码或验证码提示时暂停命令计时，用户点击「前往终端输入」后在原终端输入，回车后继续计时。点击「接管」按窗口、标签、会话和命令 ID 校验后停止本轮 Pi 请求，保留前台进程。用户直接按 Ctrl+C 会把按键转交前台程序。工具取消或超时只对已发送的命令请求中断，不补写探测命令。中断后需重新收到对应提示符才能继续执行。
 

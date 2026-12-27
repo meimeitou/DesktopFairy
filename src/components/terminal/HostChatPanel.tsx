@@ -28,6 +28,7 @@ import {
   buildAgentApiMessages,
 } from "../../shared/chatMessages";
 import {
+  attachLiveRequest,
   clearMessages as clearSessionMessages,
   emptyAgentSessionState,
   genSessionId,
@@ -65,6 +66,7 @@ import { getSettingsSnapshot, setSettings, useSettings, flushSettingsSave } from
 import { stashKnowledgeReveal } from "../../shared/panelHandoff";
 import type { SshHost } from "../../shared/terminalSettings";
 
+import { saveChatMode } from "../../services/saveChatMode";
 import type { ChatMode } from "../../shared/chatMode";
 import type { ReasoningEffort } from "../../shared/reasoningEffort";
 import "../../pages/ChatPage.css";
@@ -265,7 +267,7 @@ export default function HostChatPanel({
       if (cancelled) return;
       await attachManually(topicId, topicId, (attached) => {
         if (!cancelled && attached.attached && attached.status === "streaming" && attached.requestId) {
-          patchState((s) => ({ ...s, streaming: true, requestId: attached.requestId! }));
+          patchState((s) => attachLiveRequest(s, attached.requestId!, attached.taskAuto));
         }
       });
     })();
@@ -298,17 +300,16 @@ export default function HostChatPanel({
     }
   }, [topic.knowledgeBaseIds, agent?.knowledgeBaseIds, kbIdsOverride]);
   const handleChatModeChange = useCallback(
-    (mode: ChatMode) => {
+    async (mode: ChatMode) => {
+      if (!await saveChatMode(topicId, mode)) {
+        error("权限模式切换失败，请核对当前模式后重试。");
+        return;
+      }
       propChatModeRef.current = mode;
       setChatMode(mode);
-      void api.invoke("chat:topics:updateMeta", {
-        topicId,
-        chatMode: mode,
-      });
     },
     [topicId],
   );
-
 
   const {
     submittingApprovalId,
@@ -782,7 +783,7 @@ export default function HostChatPanel({
         <ChatInputBar
         mcp={agent ? { topicId, defaultServerIds: agent.mcpServerIds, streaming } : undefined}
           awaitingInteraction={getPendingInteractions(messages).length > 0}
-          interactionPanel={<AgentInteractionPanel sessionId={`host:${topicId}`} messages={messages} active={isActive}
+          interactionPanel={<AgentInteractionPanel sessionId={`host:${topicId}`} messages={messages} visible={visible}
             submittingApprovalId={submittingApprovalId} onApprove={handleApproveTool}
             onDeny={handleDenyTool} onAllowForTask={(chatMode === "normal" || chatMode === "smart") && !state.taskAuto ? handleAllowForTask : undefined} onAnswer={submitToolAnswer} />}
           selectedHosts={state.selectedHosts} hostErrors={state.hostErrors}

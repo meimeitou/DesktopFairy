@@ -46,6 +46,8 @@ function toolDefinitionsForPi(sdk, definitions, deps, contextWindow, displayResu
   });
   return Object.entries(tools).map(([name, tool]) => ({
     ...nativeTools.get(name),
+    // One interactive shell has a single input stream and command capture.
+    ...(name === 'Terminal' ? { executionMode: 'sequential' } : {}),
     name,
     label: name,
     description: tool.description,
@@ -180,7 +182,7 @@ async function createPiAgentStream({
         runSignal.addEventListener('abort', stop, { once: true });
         await session.bindExtensions({
           onError: ({ error }) => push({ type: 'error', errorText: String(error) }),
-          ...(!compact && toolDeps.agentConfig?.chatMode !== 'full-auto' && {
+          ...(!compact && {
             uiContext: bindPiExtensionUi(session.extensionRunner.getUIContext(), toolDeps, runSignal),
           }),
         });
@@ -283,8 +285,8 @@ async function createPiAgentStream({
         if (!abort.signal.aborted) controller.close();
         try {
           session?.dispose();
-          releaseSession();
         } finally {
+          releaseSession();
           if (scratch) await rm(scratch, { recursive: true, force: true });
         }
       }

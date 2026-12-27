@@ -370,7 +370,7 @@ function resolveHostTarget(args, deps) {
     : rt.hostId;
   if (hostId === rt.defaultHostId && !hostId) return { error: '请明确指定已保存主机' };
   if (hostId !== rt.defaultHostId) {
-    if (!rt.isGranted(hostId)) {
+    if (deps.autoApprovedHostId !== hostId && !rt.isGranted(hostId)) {
       return { error: `尚未授权在主机 ${hostId} 上执行操作，请先征得用户确认` };
     }
   }
@@ -847,7 +847,7 @@ async function toolSshExec(args, deps = {}) {
         deps.hostRuntime.assertOperation(hostOperation);
         if (hostOperation.hostId !== hostId) return fail('SSH 操作目标与已确认主机不一致，请重新确认');
       }
-      if (hostId !== deps.hostRuntime.defaultHostId && !deps.hostRuntime.isGranted(hostId)) {
+      if (hostId !== deps.hostRuntime.defaultHostId && deps.autoApprovedHostId !== hostId && !deps.hostRuntime.isGranted(hostId)) {
         return fail(`尚未授权在主机 ${hostId} 上执行操作，请先征得用户确认`);
       }
       target = sshService.resolveSshConnection(settings, { hostId });

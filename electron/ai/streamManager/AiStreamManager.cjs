@@ -35,7 +35,10 @@ class IdleTimeoutController {
 }
 
 function withIdleTimeout(source, controller, timeoutMs) {
+  // Do not start a long-lived timer if the source is already locked.
+  const reader = source.getReader();
   const idle = new IdleTimeoutController(timeoutMs);
+  let finished = false;
   const onIdleAbort = () => {
     if (!controller.signal.aborted) {
       controller.abort(new DOMException('Stream idle timeout exceeded', 'TimeoutError'));
@@ -44,15 +47,18 @@ function withIdleTimeout(source, controller, timeoutMs) {
   idle.signal.addEventListener('abort', onIdleAbort, { once: true });
 
   const cleanup = () => {
+    if (finished) return;
+    finished = true;
     idle.cleanup();
     idle.signal.removeEventListener('abort', onIdleAbort);
+    reader.releaseLock();
   };
 
-  const reader = source.getReader();
   const stream = new ReadableStream({
     async pull(dest) {
       try {
         const { done, value } = await reader.read();
+        if (finished) return;
         if (done) {
           cleanup();
           dest.close();
@@ -66,8 +72,9 @@ function withIdleTimeout(source, controller, timeoutMs) {
       }
     },
     cancel(reason) {
+      const cancelled = reader.cancel(reason);
       cleanup();
-      return reader.cancel(reason);
+      return cancelled;
     },
   });
 
@@ -234,16 +241,17 @@ class AiStreamManager {
   scheduleGrace(topicId) {
     const entry = this.activeStreams.get(topicId);
     if (!entry || entry.status === 'streaming') return;
-    if (entry.graceTimer) clearTimeout(entry.graceTimer);
+    // The replay lifetime starts at completion. Reopening a tab must not
+    // cancel or indefinitely extend it. Queue subscriptions survive expiry.
+    if (entry.graceTimer) return;
     entry.graceTimer = setTimeout(() => {
       const cur = this.activeStreams.get(topicId);
       if (cur !== entry || cur.status === 'streaming') return;
       // Queue subscriptions outlive the completed stream's replay buffer.
-      if (cur.listeners.size) {
+      for (const listener of cur.listeners) {
+        if (listener.isDestroyed()) continue;
         if (!this.pendingListeners.has(topicId)) this.pendingListeners.set(topicId, new Set());
-        for (const listener of cur.listeners) {
-          if (!listener.isDestroyed()) this.pendingListeners.get(topicId).add(listener);
-        }
+        this.pendingListeners.get(topicId).add(listener);
       }
       this.activeStreams.delete(topicId);
     }, GRACE_MS);
@@ -261,10 +269,6 @@ class AiStreamManager {
 
     const legacyEvents = unseenLegacyEvents(entry, webContents);
     entry.listeners.add(webContents);
-    if (entry.graceTimer) {
-      clearTimeout(entry.graceTimer);
-      entry.graceTimer = null;
-    }
     markLegacyCursor(entry, webContents);
     return {
       attached: true,
@@ -287,7 +291,17 @@ class AiStreamManager {
     }
 
     const pending = this.pendingListeners.get(topicId);
-    if (pending) pending.delete(webContents);
+    if (pending?.delete(webContents) && !pending.size) this.pendingListeners.delete(topicId);
+  }
+
+  detachWindow(webContents) {
+    for (const entry of this.activeStreams.values()) {
+      entry.listeners.delete(webContents);
+    }
+    for (const [topicId, pending] of this.pendingListeners) {
+      pending.delete(webContents);
+      if (!pending.size) this.pendingListeners.delete(topicId);
+    }
   }
 
   abortTerminal(sessionId) {

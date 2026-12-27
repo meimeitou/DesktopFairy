@@ -38,7 +38,7 @@ export default function ChatModeSelector({ mode, onChange, disabled = false, tas
     if (next === mode || (next === "smart" && !smartAvailable)) return;
     if (next === "full-auto" && mode !== "full-auto") {
       const ok = window.confirm(
-        "自动模式会直接执行已授权范围内的工具，包括执行命令和修改文件。\n继续开启？"
+        "自动模式会批准所有已启用工具的操作，包括修改文件、执行 sudo 命令、访问其他已保存主机和运行扩展。\n继续开启？"
       );
       if (!ok) return;
     }

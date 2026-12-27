@@ -2,8 +2,9 @@ const { randomUUID } = require('node:crypto');
 const { askUserInStream } = require('../agentToolApproval.cjs');
 
 function bindPiExtensionUi(baseUi, deps, runSignal) {
+  const automatic = () => deps.agentConfig?.chatMode === 'full-auto' || deps.getBypassApproval?.();
   async function ask(title, { options = [], placeholder } = {}, dialog = {}) {
-    if (deps.getBypassApproval?.()) return undefined;
+    if (automatic()) return undefined;
     const question = title.trim() || 'Pi 扩展需要你的输入';
     const choiceValues = new Map(options.map((option) => [option.trim(), option]).filter(([label]) => label));
     const signals = [runSignal];
@@ -36,6 +37,7 @@ function bindPiExtensionUi(baseUi, deps, runSignal) {
     ...baseUi,
     select: (title, options, dialog) => options.length ? ask(title, { options }, dialog) : Promise.resolve(undefined),
     async confirm(title, message, dialog) {
+      if (automatic()) return !runSignal.aborted && !dialog?.signal?.aborted;
       const prompt = [title, message].filter(Boolean).join('\n');
       return await ask(prompt, { options: ['确认', '拒绝'] }, dialog) === '确认';
     },

@@ -237,12 +237,14 @@ export function useAgentChatSession(options: UseAgentChatSessionOptions) {
     if (result.requestId && !requests.current.has(result.requestId)) {
       registerRequest(key, result.requestId, false);
     }
-    beforeReplay?.(result);
-    if (result.taskAuto) {
-      optionsRef.current.patchState(key, (state) =>
-        state.requestId === result.requestId && state.streaming ? { ...state, taskAuto: true } : state);
+    try {
+      beforeReplay?.(result);
+      replayLegacyStreamEvents(result.legacyEvents, handlersRef.current);
+    } finally {
+      // The prior document may have consumed the done event. A completed
+      // replay will never send another one to unregister this request.
+      if (result.requestId && result.status !== "streaming") requests.current.delete(result.requestId);
     }
-    replayLegacyStreamEvents(result.legacyEvents, handlersRef.current);
     return result;
   }, [registerRequest]);
 

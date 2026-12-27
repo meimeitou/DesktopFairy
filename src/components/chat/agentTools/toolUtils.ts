@@ -8,6 +8,9 @@ const argsCache = new Map<string, Record<string, unknown>>();
 const outputCache = new Map<string, unknown>();
 
 function remember<T>(cache: Map<string, T>, key: string, value: T): T {
+  // Large command outputs otherwise stay alive twice (JSON + parsed tree)
+  // long after the user leaves the conversation.
+  if (key.length > 16 * 1024) return value;
   cache.set(key, value);
   if (cache.size > MAX_CACHE) {
     const first = cache.keys().next().value;

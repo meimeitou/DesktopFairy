@@ -15,11 +15,11 @@ beforeEach(() => {
 });
 afterEach(() => { globalSnapshot.setSnapshot(previous); approval.clearAllToolApprovals(); });
 const pick = (id) => projectHostSelection(settings.sshHosts.find((h) => h.id === id));
-async function tool(rt, args, answer) {
+async function tool(rt, args, answer, chatMode = 'full-auto') {
   const events = [];
   const result = await executeAgentTool({ id: 'call-test', function: { name: 'ssh_cwd', arguments: JSON.stringify(args) } }, {
     requestId: 'selected-host-test', context: 'host', hostRuntime: rt, assertEnvironment: rt.assertValid,
-    agentConfig: { chatMode: 'full-auto' }, bypassApproval: true, allowedToolNames: new Set(['ssh_cwd']),
+    agentConfig: { chatMode }, bypassApproval: true, allowedToolNames: new Set(['ssh_cwd']),
     safeSend: (_channel, event) => {
       events.push(event);
       if (answer && event.status === 'awaiting_input') queueMicrotask(() => {
@@ -71,11 +71,20 @@ it('requires explicit hostId for multi-host operations and does not choose the f
   rt.setCwd(rt.topicId, 'b', '/b');
   expect((await tool(rt, { hostId: 'b' })).data.cwd).toBe('/b');
 });
+it('auto-approves an exact SSH target without granting it to a later manual call', async () => {
+  const rt = svc.resolveSelectedHostsRuntime('topic', [pick('b')]);
+  const result = await tool(rt, {hostId:'c'});
+  expect(result.data.ok).toBe(true);
+  expect(result.events.some(e => e.status.startsWith('awaiting_'))).toBe(false);
+  expect(rt.isGranted('c')).toBe(false);
+  const manual = await tool(rt, {hostId:'c'}, 'C', 'normal');
+  expect(manual.events.some(e => e.status === 'awaiting_input')).toBe(true);
+});
 it('keeps all grants request-local and requires normal confirmation for an unselected host', async () => {
   const rt = svc.resolveSelectedHostsRuntime('topic', [pick('b')]);
   expect(rt.isGranted('b')).toBe(true);
   expect(rt.isGranted('c')).toBe(false);
-  const result = await tool(rt, { hostId: 'c' }, 'C');
+  const result = await tool(rt, { hostId: 'c' }, 'C', 'normal');
   expect(result.data.ok).toBe(true);
   expect(result.events.some((e) => e.status === 'awaiting_input')).toBe(true);
   expect(rt.isGranted('c')).toBe(true);

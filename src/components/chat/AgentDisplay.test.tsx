@@ -89,17 +89,19 @@ describe("compact agent display", () => {
     expect(html).not.toContain("agent-tool-permission-actions");
     const panel = renderToStaticMarkup(<AgentInteractionPanel sessionId="test" messages={[msg]} onApprove={() => {}} onDeny={() => {}} onAllowForTask={() => {}} onAnswer={() => {}} />);
     expect(panel).toContain("本次始终允许");
+    expect(panel).toContain('aria-expanded="true"');
     expect(panel).toContain("拒绝");
     expect(panel).toContain("npm test");
   });
 
-  it("keeps forced approvals explicit and inactive surfaces quiet", () => {
+  it("offers task approval on forced cards only when the active surface allows it", () => {
     const msg: ChatMsg = { ...tool, toolStatus: "awaiting_approval", toolApprovalId: "forced", toolForce: true };
     const props = { sessionId: "forced", messages: [msg], onApprove: () => {}, onDeny: () => {}, onAllowForTask: () => {}, onAnswer: () => {} };
     const html = renderToStaticMarkup(<AgentInteractionPanel {...props} />);
     expect(html).toContain("拒绝");
-    expect(html).not.toContain("本次始终允许");
-    expect(renderToStaticMarkup(<AgentInteractionPanel {...props} active={false} />)).toBe("");
+    expect(html).toContain("本次始终允许");
+    expect(renderToStaticMarkup(<AgentInteractionPanel {...props} onAllowForTask={undefined} />)).not.toContain("本次始终允许");
+    expect(renderToStaticMarkup(<AgentInteractionPanel {...props} visible={false} />)).toBe("");
   });
 
   it("shows questions and options immediately while awaiting an answer", () => {

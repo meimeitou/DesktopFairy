@@ -266,6 +266,7 @@ function resolveConnectionRequest(params) {
 
 // Keep only the endpoint and last ID between attempts, never connection parameters.
 const windows = new Map();
+const observedWindows = new WeakSet();
 function failureKind(error) {
   if (error?.level === 'client-authentication') return 'auth';
   if (error?.level === 'client-timeout' ||
@@ -287,7 +288,10 @@ function closeWindow(sender) {
 function windowSlots(sender) {
   if (!windows.has(sender)) {
     windows.set(sender, new Map());
-    sender.once?.('destroyed', () => closeWindow(sender));
+    if (!observedWindows.has(sender)) {
+      observedWindows.add(sender);
+      sender.once?.('destroyed', () => closeWindow(sender));
+    }
   }
   return windows.get(sender);
 }
@@ -896,6 +900,7 @@ module.exports = {
   registerSshHandlers,
   getOwnedSession,
   killAllSshSessions,
+  killSshSessionsForSender: closeWindow,
   runCommandInSshSession,
   stopSshActiveCapture,
   isSshSessionBusy,

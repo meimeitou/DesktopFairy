@@ -16,6 +16,13 @@ const reasons = {
   closed: '终端已断开',
 };
 
+// Thrown only before a write. The active command and its owner are unaffected.
+class TerminalBusyError extends Error {
+  constructor() {
+    super(reasons.running + '，未发送命令。Shell 就绪后可在本轮继续。');
+  }
+}
+
 function createTerminalControl(session) {
   let ready = false;
   let closed = false;
@@ -286,9 +293,11 @@ function createTerminalControl(session) {
       if (startupIssue() === 'missing') throw new Error('未收到 Shell 就绪提示符，未发送命令。请重新连接。');
       if (startupIssue() === 'timeout')
         throw new Error('SSH Shell 探测超时，未发送命令。请重新连接终端后重试。');
-      const reason = reasons[state()];
+      const current = state();
+      if (current === 'running') throw new TerminalBusyError();
+      const reason = reasons[current];
       if (reason) throw new Error('终端状态已变化，未发送命令。' + reason);
     },
   };
 }
-module.exports = { createTerminalControl };
+module.exports = { createTerminalControl, TerminalBusyError };

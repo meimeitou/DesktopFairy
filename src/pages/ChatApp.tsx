@@ -471,6 +471,7 @@ function ChatWindow() {
                       embedded
                       hideSidebar
                       isActive={primaryChatActive}
+                      visible={chatVisible && !nav.settingsOpen}
                       splitActive={splitActive}
                       paneTopicId={splitActive ? chatPaneTopics[0] ?? null : null}
                     />
@@ -491,6 +492,7 @@ function ChatWindow() {
                       hideSidebar
                       owner={false}
                       isActive={focusedTab?.kind === "chat" && focusedTab.refId === chatPaneTopics[1] && !nav.settingsOpen}
+                      visible={!nav.settingsOpen}
                       splitActive={splitActive}
                       paneTopicId={chatPaneTopics[1]}
                     />

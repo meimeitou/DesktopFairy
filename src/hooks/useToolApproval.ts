@@ -13,7 +13,7 @@ export function useToolApproval(topicId: string | null, requestId: string | null
       setSubmittingApprovalId(approvalId);
       try {
         const ok = (await api.invoke("agent:tool:approve", {
-          approvalId,
+          topicId, requestId, approvalId,
           approved,
         })) as boolean;
         if (!ok) {
@@ -27,7 +27,7 @@ export function useToolApproval(topicId: string | null, requestId: string | null
         setSubmittingApprovalId(null);
       }
     },
-    [],
+    [topicId, requestId],
   );
 
   const submitToolAnswer = useCallback(
@@ -35,7 +35,7 @@ export function useToolApproval(topicId: string | null, requestId: string | null
       setSubmittingApprovalId(answerId);
       try {
         const ok = (await api.invoke("agent:tool:answer", {
-          answerId,
+          topicId, requestId, answerId,
           answers,
         })) as boolean;
         if (!ok) {
@@ -50,7 +50,7 @@ export function useToolApproval(topicId: string | null, requestId: string | null
         setSubmittingApprovalId(null);
       }
     },
-    [],
+    [topicId, requestId],
   );
 
   const handleApproveTool = useCallback(

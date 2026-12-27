@@ -365,7 +365,8 @@ function setupShellIntegration(shell, promptToken) {
 }
 
 function cleanupSessionDir(session) {
-  terminal.disposeSession(session);
+  session.cancelPendingOutput();
+  terminal.disposeSession(session, session.onDisconnected);
   if (session.integrationDir) {
     try { fs.rmSync(session.integrationDir, { recursive: true, force: true }); } catch { /* ignore */ }
     session.integrationDir = null;
@@ -376,7 +377,7 @@ function stopActiveCapture(sessionId) {
   return terminal.interrupt(sessions.get(sessionId));
 }
 
-function registerPtyHandlers({ ipcMain }) {
+function registerPtyHandlers({ ipcMain, onDisconnected }) {
   ipcMain.handle('pty:create', async (event, { cols, rows, shell, cwd, initialCommand, tabId }) => {
     const sessionId = `pty_${Date.now()}_${Math.random().toString(36).slice(2)}`;
     const shellName = firstExistingFile(shell, process.env.SHELL, '/bin/zsh', '/bin/bash', '/bin/sh');
@@ -418,6 +419,7 @@ function registerPtyHandlers({ ipcMain }) {
 
     const session = {
       ptyProcess,
+      onDisconnected,
       sender,
       sessionId,
       capture: null,
@@ -477,7 +479,13 @@ function registerPtyHandlers({ ipcMain }) {
       if (frame.data || frame.boundaries) safeSend('pty:output', { tabId, sessionId, ...frame });
     };
 
+    session.cancelPendingOutput = () => {
+      clearTimeout(initialFallbackTimer);
+      clearTimeout(flushTimer);
+      batchBuffer.length = 0;
+    };
     ptyProcess.onData((data) => {
+      if (session.disposed) return;
       // First output from the shell = it's ready. Flush the initial command
       // (if any) now so it runs against a live prompt.
       flushInitial();
@@ -491,6 +499,7 @@ function registerPtyHandlers({ ipcMain }) {
     });
 
     ptyProcess.onExit(({ exitCode }) => {
+      if (session.disposed) return;
       if (flushTimer) {
         clearTimeout(flushTimer);
         flushTimer = null;

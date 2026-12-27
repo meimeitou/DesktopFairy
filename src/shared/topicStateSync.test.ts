@@ -1,5 +1,25 @@
 import { describe, it, expect } from 'vitest'
-import { mergeRefTopicStates } from './topicStateSync'
+import { coldTopicEntries, mergeRefTopicStates } from './topicStateSync'
+import { emptyAgentSessionState } from './agentSession'
+
+it('only releases old saved snapshots while retaining live, modified and pending conversations', () => {
+  const clean = () => ({ ...emptyAgentSessionState(), sessionReady: true, attachments: [] })
+  const states: Record<string, ReturnType<typeof clean>> = {
+    active: clean(), live: { ...clean(), streaming: true }, draft: { ...clean(), input: 'draft' },
+    edited: clean(), pending: { ...clean(), messages: [
+      { id: 'm', type: 'tool', role: 'assistant', content: '', toolStatus: 'awaiting_approval' },
+    ] },
+  }
+  const saved = new WeakMap<ReturnType<typeof clean>, number>()
+  for (const state of Object.values(states)) saved.set(state, 0)
+  states.edited = { ...states.edited }
+  for (let i = 1; i <= 10; i++) {
+    const state = clean()
+    states['idle-' + i] = state
+    saved.set(state, i)
+  }
+  expect(coldTopicEntries(states, saved, 'active').map(([id]) => id)).toEqual(['idle-2', 'idle-1'])
+})
 
 type St = { streaming: boolean; messages: { content: string }[] }
 

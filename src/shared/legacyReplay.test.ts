@@ -21,6 +21,23 @@ const {
 };
 
 describe("legacyReplay cursor", () => {
+  it("keeps the latest argument snapshot across a cursor without repeating earlier events", () => {
+    const entry = { status: "streaming" };
+    const wc = {};
+    const args = (toolArgs: string) => ({
+      channel: "agent:stream:tool",
+      data: { toolCallId: "t", toolName: "Terminal", status: "streaming", toolArgs },
+    });
+    pushLegacyEvent(entry, { channel: "chat:stream:chunk", data: { reasoning: "first" } });
+    pushLegacyEvent(entry, args("a"));
+    markLegacyCursor(entry, wc);
+    for (let i = 2; i <= 500; i++) pushLegacyEvent(entry, args("a".repeat(i)));
+    expect(unseenLegacyEvents(entry, wc)).toEqual([{
+      channel: "agent:stream:tool", data: { ...args("a".repeat(500)).data, restoredActive: true },
+    }]);
+    expect(unseenLegacyEvents(entry, {})).toHaveLength(2);
+  });
+
   it("returns the full buffer to a window that has never received events", () => {
     const entry: Record<string, unknown> = {};
     pushLegacyEvent(entry, { channel: "chat:stream:chunk", data: { n: 1 } });
@@ -75,6 +92,16 @@ describe("legacyReplay cursor", () => {
     expect(unseenLegacyEvents(entry, wc)).toEqual([settled]);
     markLegacyCursor(entry, wc);
     expect(unseenLegacyEvents(entry, wc)).toEqual([]);
+  });
+
+  it.each(["awaiting_approval", "awaiting_input"])("keeps %s available after late argument chunks", (status) => {
+    const entry = { status: "streaming" };
+    const wc = {};
+    const card = { channel: "agent:stream:tool", data: { toolCallId: "t", status, approvalId: "r::t" } };
+    pushLegacyEvent(entry, card);
+    pushLegacyEvent(entry, { channel: card.channel, data: { toolCallId: "t", status: "streaming" } });
+    markLegacyCursor(entry, wc);
+    expect(unseenLegacyEvents(entry, wc)).toEqual([{ ...card, data: { ...card.data, restoredActive: true } }]);
   });
 
   it("adjusts the base when the buffer is capped", () => {

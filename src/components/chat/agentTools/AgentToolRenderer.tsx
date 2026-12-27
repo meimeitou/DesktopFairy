@@ -1,6 +1,6 @@
 import { Button } from "@cherrystudio/ui";
 
-import { memo, useContext, useState } from "react";
+import { memo, useContext, useRef, useState } from "react";
 import type { ChatMsg } from "../../../shared/chatMessages";
 import {
   extractFilePath,
@@ -432,12 +432,18 @@ function AgentToolRenderer({ msg }: { msg: ChatMsg }) {
   const label = cancelled ? "已取消" : STATUS_LABEL[status] || status;
   const [expanded, setExpanded] = useState(false);
   const [storedResult, setStoredResult] = useState<{ ref: string; preview: string }>();
+  const readGeneration = useRef(0);
   const toggleExpanded = () => {
+    const generation = ++readGeneration.current;
     setExpanded(!expanded);
     const ref = msg.toolResultRef;
-    if (expanded || !ref || storedResult?.ref === ref) return;
+    if (expanded) {
+      setStoredResult(undefined);
+      return;
+    }
+    if (!ref) return;
     void window.electronAPI.invoke('chat:tool-result:read', { ref }).then((preview) => {
-      if (typeof preview === "string") setStoredResult({ ref, preview });
+      if (generation === readGeneration.current && typeof preview === "string") setStoredResult({ ref, preview });
     }).catch(() => { /* Use the saved preview if the complete result is unavailable. */ });
   };
   const isRunning = status === "running" || status === "streaming";

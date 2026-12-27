@@ -16,7 +16,8 @@ type ApprovalAction = (approvalId: string) => boolean | void | Promise<boolean |
 interface Props {
   sessionId: string;
   messages: ChatMsg[];
-  active?: boolean;
+  /** A visible split pane can receive requests while the terminal has focus. */
+  visible?: boolean;
   submittingApprovalId?: string | null;
   onApprove: ApprovalAction;
   onDeny: ApprovalAction;
@@ -25,11 +26,10 @@ interface Props {
 }
 
 export default function AgentInteractionPanel({
-  sessionId, messages, active = true, submittingApprovalId,
+  sessionId, messages, visible = true, submittingApprovalId,
   onApprove, onDeny, onAllowForTask, onAnswer,
 }: Props) {
-  // Use a render-trigger counter instead of React state for the completed Set so
-  // that completed items survive component remounts (the Set lives in the module).
+  // Completed items live outside React so they survive composer remounts.
   const [, forceUpdate] = useState(0);
   const [collapsedKey, setCollapsedKey] = useState<string | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
@@ -38,9 +38,9 @@ export default function AgentInteractionPanel({
   const contentId = useId();
 
   const pending = getPendingInteractions(messages);
-  const queue = pending.filter((msg) => !isInteractionCompleted(sessionId, msg.id));
+  const queue = pending.filter((msg) => !isInteractionCompleted(sessionId, msg.id, msg.toolApprovalId));
   const current = queue[0];
-  const currentKey = current ? JSON.stringify([sessionId, current.id]) : "";
+  const currentKey = current ? JSON.stringify([sessionId, current.id, current.toolApprovalId]) : "";
   const collapsed = collapsedKey === currentKey;
 
   useEffect(() => {
@@ -61,7 +61,7 @@ export default function AgentInteractionPanel({
         return false;
       }
       // Module-level tracking — survives remounts.
-      markInteractionCompleted(sessionId, id);
+      markInteractionCompleted(sessionId, id, current.toolApprovalId);
       forceUpdate((n) => n + 1);
       return true;
     } catch {
@@ -73,7 +73,7 @@ export default function AgentInteractionPanel({
     }
   };
 
-  if (!current || !active) return null;
+  if (!current || !visible) return null;
   const isQuestion = current.toolName === "AskUserQuestion" || current.toolStatus === "awaiting_input";
   const ready = current.toolStatus === "awaiting_approval" || current.toolStatus === "awaiting_input";
   const title = ready ? (isQuestion ? "等待回答" : "等待审批") : "正在准备问题";

@@ -6,6 +6,7 @@ function getApp() {
   if (_app === null) _app = require('electron').app;
   return _app;
 }
+const { TerminalBusyError } = require('./terminalControl.cjs');
 const { resolveBashTimeoutSec } = require('./bashTimeout.cjs');
 
 const { executeWebSearch, executeWebFetch } = require('./ai/piWebTools.cjs');
@@ -397,7 +398,11 @@ async function toolTerminal(args, deps = {}) {
       ...(structuredContent.truncated || terminalResult.truncated ? { truncated: true } : {}),
     });
   } catch (error) {
-    if (!Number.isInteger(terminalResult?.exitCode)) deps.hostRuntime?.commands?.stop();
+    const commands = deps.hostRuntime?.commands;
+    const busyBeforeSend = error instanceof TerminalBusyError && !deps.diagnosisGuard;
+    if (!busyBeforeSend && !Number.isInteger(terminalResult?.exitCode) && !commands?.isRecovering?.(deps.toolCallId)) {
+      commands?.stop();
+    }
     return fail(String(error?.message || error));
   }
 }

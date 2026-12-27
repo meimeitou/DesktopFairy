@@ -102,6 +102,17 @@ describe("buildToolSet execute (via agentTools.executeAgentTool)", () => {
     });
   });
 
+  it("stops a pending tool when the request aborts even with a separate SDK signal", async () => {
+    const request = new AbortController();
+    const sdk = new AbortController();
+    const result = buildToolSet(DEFS, { signal: request.signal }).T.execute(
+      {}, { toolCallId: "separate", abortSignal: sdk.signal },
+    );
+    request.abort();
+    await expect(result).rejects.toMatchObject({ name: "AbortError" });
+    expect(sdk.signal.aborted).toBe(false);
+  });
+
   it("mid-flight stream abort stays AbortError", async () => {
     const sc = new AbortController();
     const p = buildToolSet(DEFS, {}).T.execute(

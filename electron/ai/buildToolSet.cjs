@@ -31,20 +31,7 @@ const {
 function mergeSignals(streamSignal, toolSignal) {
   if (!streamSignal) return toolSignal;
   if (!toolSignal) return streamSignal;
-  const controller = new AbortController();
-  const forward = (signal) => () => controller.abort(signal?.reason);
-  for (const signal of [streamSignal, toolSignal]) {
-    if (signal.aborted) {
-      // Already-aborted sources never fire a listener — propagate synchronously.
-      controller.abort(signal.reason);
-      return controller.signal;
-    }
-  }
-  const onStreamAbort = forward(streamSignal);
-  const onToolAbort = forward(toolSignal);
-  streamSignal.addEventListener('abort', onStreamAbort, { once: true });
-  toolSignal.addEventListener('abort', onToolAbort, { once: true });
-  return controller.signal;
+  return AbortSignal.any([streamSignal, toolSignal]);
 }
 
 /**
@@ -69,11 +56,12 @@ function buildToolSet(definitions, deps) {
         // Per-tool cancel (renderer 取消按钮): aborting this controller fires
         // the merged signal; executors return an aborted result and we throw
         // below — the agent loop continues, only this call dies.
-        const streamSignal = abortSignal || deps.signal;
+        const streamSignal = mergeSignals(deps.signal, abortSignal);
         const toolController = registerToolAbort(toolCallId);
         const mergedSignal = mergeSignals(streamSignal, toolController?.signal);
         try {
           // Cancel may have landed before we registered — check first.
+          streamSignal?.throwIfAborted();
           if (toolController?.signal.aborted) {
             throw new Error('工具调用已被用户取消');
           }

@@ -7,6 +7,7 @@ import {
   applyKnowledgeError,
   applySendFail,
   applyToolEvent,
+  attachLiveRequest,
   beginContinue,
   beginSend,
   clearMessages,
@@ -27,6 +28,20 @@ function assistantMsg(content: string, overrides: Partial<ChatMsg> = {}): ChatMs
 function seeded(messages: ChatMsg[]): AgentSessionState {
   return { ...emptyAgentSessionState(), messages, sessionReady: true };
 }
+
+it("restores only the attached request's approval state and closes obsolete cards", () => {
+  const active = attachLiveRequest(seeded([]), "first", true);
+  const pending = applyToolEvent(active, {
+    requestId: "first", toolCallId: "card", toolName: "AskUserQuestion", status: "awaiting_input",
+  });
+  const same = attachLiveRequest(pending, "first", true);
+  expect(same.taskAuto).toBe(true);
+  expect(same.messages).toBe(pending.messages);
+  const next = attachLiveRequest(same, "second");
+  expect(next.taskAuto).toBe(false);
+  expect(next.messages[0].toolStatus).toBe("error");
+  expect(next.requestId).toBe("second");
+});
 
 describe("beginSend", () => {
   it("appends user message + empty assistant placeholder and enters streaming", () => {

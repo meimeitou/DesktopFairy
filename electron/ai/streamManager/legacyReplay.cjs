@@ -23,8 +23,19 @@ function pushLegacyEvent(entry, event) {
   if (event.channel === 'agent:stream:tool' && event.data?.toolCallId) {
     entry.activeLegacyTools ??= new Map();
     const { toolCallId, status } = event.data;
-    if (ACTIVE_TOOL_STATUSES.has(status)) entry.activeLegacyTools.set(toolCallId, event);
-    else entry.activeLegacyTools.delete(toolCallId);
+    const current = entry.activeLegacyTools.get(toolCallId);
+    // Tool argument updates are cumulative. Keep the latest snapshot only,
+    // leaving the cursor positions of already delivered events intact.
+    if (status === 'streaming' && typeof event.data.toolArgs === 'string' &&
+        current?.data.status === 'streaming' && current.data.toolArgs &&
+        entry.legacyBuffer.at(-1) === current) {
+      entry.legacyBuffer[entry.legacyBuffer.length - 1] = null;
+    }
+    // Late argument chunks must not replace an actionable card in the replay snapshot.
+    if (!ACTIVE_TOOL_STATUSES.has(status)) entry.activeLegacyTools.delete(toolCallId);
+    else if (status !== 'streaming' || !['awaiting_approval', 'awaiting_input'].includes(current?.data.status)) {
+      entry.activeLegacyTools.set(toolCallId, event);
+    }
   }
   const partId = textPartId(event);
   if (partId) {
@@ -54,7 +65,7 @@ function unseenLegacyEvents(entry, webContents) {
   const cursor = entry.legacyCursors.get(webContents);
   const fromAbs = cursor == null ? entry.legacyBase : cursor;
   const start = Math.max(0, fromAbs - entry.legacyBase);
-  const replay = entry.legacyBuffer.slice(start);
+  const replay = entry.legacyBuffer.slice(start).filter(Boolean);
   const restored = (event) => ({ ...event, data: { ...event.data, restoredActive: true } });
   const buffered = new Set(replay);
   const active = entry.status === 'streaming' ? [...(entry.activeLegacyTools?.values() ?? [])] : [];

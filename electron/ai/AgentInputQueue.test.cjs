@@ -6,6 +6,26 @@ let dir;
 beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-inputs-')); });
 afterEach(() => { fs.rmSync(dir, { force: true, recursive: true }); });
 const input = (id) => ({ message: { id, content: id, attachments: [{ path: '/tmp/a.png', name: 'a.png', kind: 'image' }] }, apiMessage: { role: 'user', content: [{ type: 'image_url', image_url: { url: 'data:image/png;base64,YQ==' } }] } });
+it('drops idle entries and evicts only recoverable ledgers without losing inputs or deduplication', () => {
+  const q = new AgentInputQueue(dir);
+  for (let i = 0; i < 100; i++) q.snapshot('empty-' + i);
+  expect(q.topics.size).toBe(0);
+  q.enqueue('done', input('saved'));
+  q.consume('done', 'r');
+  q.acknowledge('done', ['saved']);
+  const memory = new AgentInputQueue();
+  for (let i = 0; i < 50; i++) {
+    q.enqueue(String(i), input('queued'));
+    memory.enqueue(String(i), input('queued'));
+  }
+  expect(q.topics.size).toBeLessThanOrEqual(16);
+  expect(q.topics.has('0')).toBe(false);
+  expect(q.withdraw('0', 'queued').id).toBe('queued');
+  expect(memory.withdraw('0', 'queued').id).toBe('queued');
+  q.enqueue('done', input('saved'));
+  expect(q.pending('done')).toEqual([]);
+});
+
 it('persists FIFO inputs and prepared attachments across restarts, without automatically consuming', () => {
   const q = new AgentInputQueue(dir);
   q.enqueue('terminal:t', input('a'));

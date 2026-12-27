@@ -1,3 +1,19 @@
+import type { AgentSessionState } from "./agentSession";
+
+// Only evict exact, confirmed disk snapshots. An edit creates a new object
+// and automatically invalidates the WeakMap entry without retaining history.
+export function coldTopicEntries<T extends AgentSessionState & { attachments: unknown[] }>(
+  states: Record<string, T>, saved: WeakMap<T, number>, activeId: string | null,
+): [string, T][] {
+  const inactive = Object.entries(states).filter(([id, state]) =>
+    id && id !== activeId && saved.has(state) && state.sessionReady &&
+    !state.streaming && !state.requestId && !state.input && !state.attachments.length &&
+    !state.selectedHosts?.length && !state.selectedSkillIds?.length &&
+    !state.skillErrors && !state.hostErrors &&
+    !state.messages.some(m => m.toolStatus === "awaiting_approval" || m.toolStatus === "awaiting_input"));
+  return inactive.sort((a, b) => saved.get(b[1])! - saved.get(a[1])!).slice(8);
+}
+
 /**
  * Merge committed React topic states back into the ref map without
  * clobbering live stream progress.

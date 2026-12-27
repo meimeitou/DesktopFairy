@@ -43,6 +43,7 @@ import {
   findLastAssistantReplyIndex,
 } from "../shared/chatMessages";
 import {
+  attachLiveRequest,
   clearMessages as clearSessionMessages,
   emptyAgentSessionState,
   genSessionId,
@@ -93,6 +94,7 @@ import DiagnosisActions from "../components/chat/DiagnosisActions";
 import { type Verification, listenForDiagnosis, assertDiagnosisTarget, type DiagnosisInput } from "../shared/terminalDiagnosis";
 import { subscribeTerminalSessions, getTerminalSessionId } from "../shared/terminalSessionRegistry";
 import { boundTerminalHostInfo, formatBoundTerminalHost } from "../shared/hostWorkspace";
+import { saveChatMode } from "../services/saveChatMode";
 import type { ChatMode } from "../shared/chatMode";
 import type { ReasoningEffort } from "../shared/reasoningEffort";
 import type { AgentSkillDescriptor } from "../shared/agent";
@@ -107,7 +109,7 @@ import {
   detachTopicStream,
   abortTopicStream,
 } from "../services/aiTransport/IpcChatTransport";
-import { mergeRefTopicStates } from "../shared/topicStateSync";
+import { coldTopicEntries, mergeRefTopicStates } from "../shared/topicStateSync";
 
 import { prepareSkillInvocation, type SkillResendOptions } from "../shared/skillInvocation";
 
@@ -166,6 +168,7 @@ let chatTopicCreateInFlight: Promise<string | null> | null = null;
 export default function ChatPage({
   embedded = false,
   isActive = true,
+  visible = isActive,
   hideSidebar = false,
   splitActive = false,
   paneTopicId,
@@ -175,6 +178,7 @@ export default function ChatPage({
 }: {
   embedded?: boolean;
   isActive?: boolean;
+  visible?: boolean;
   hideSidebar?: boolean;
   splitActive?: boolean;
   paneTopicId?: string | null;
@@ -215,6 +219,7 @@ export default function ChatPage({
   }, []);
   const activeTopicIdRef = useRef<string | null>(null);
   const topicStatesRef = useRef(topicStates);
+  const savedTopics = useRef(new WeakMap<TopicPageState, number>());
   const saveTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
     new Map(),
   );
@@ -395,7 +400,22 @@ export default function ChatPage({
         state.selectedSkillIds,
       ),
     );
-    await api.invoke("chat:session:save", { topicId: tid, session });
+    const saved = await api.invoke("chat:session:save", { topicId: tid, session }) as { ok?: boolean };
+    // A trimmed save is not a complete replacement for the live conversation.
+    if (!saved?.ok || state.streaming || session.messages.length !== state.messages.length ||
+        session.messages.some((message, i) => message !== state.messages[i])) return;
+    savedTopics.current.set(state, Date.now());
+    const cold = coldTopicEntries(topicStatesRef.current, savedTopics.current, activeTopicIdRef.current);
+    if (cold.length) {
+      setTopicStates(prev => {
+        const next = { ...prev };
+        for (const [id, snapshot] of cold) {
+          if (next[id] === snapshot && id !== activeTopicIdRef.current &&
+              !agentSendLockRef.current.has(id) && !saveTimersRef.current.has(id)) delete next[id];
+        }
+        return next;
+      });
+    }
   }, []);
 
   const scheduleTopicSave = useCallback(
@@ -899,11 +919,8 @@ export default function ChatPage({
     void (async () => {
       const result = await attachManually(activeTopicId, activeTopicId, (attached) => {
         if (attached.attached && attached.status === "streaming" && attached.requestId) {
-          patchTopicState(activeTopicId, (state) => ({
-            ...state,
-            streaming: true,
-            requestId: attached.requestId!,
-          }), { forceReact: true });
+          patchTopicState(activeTopicId, (state) =>
+            attachLiveRequest(state, attached.requestId!, attached.taskAuto), { forceReact: true });
         }
       });
       if (
@@ -940,17 +957,16 @@ export default function ChatPage({
   }, [activeTopicId, scrollToBottom]);
 
   /** Session-level chat mode: persisted on the topic. */
-  const handleChatModeChange = useCallback((mode: ChatMode) => {
-    const topicId = activeTopicIdRef.current;
-    if (!topicId) return;
+  const handleChatModeChange = useCallback(async (mode: ChatMode) => {
+    const topicId = activeTopicIdRef.current ?? await handleCreateTopic();
+    if (!topicId || !await saveChatMode(topicId, mode)) {
+      error("权限模式切换失败，请核对当前模式后重试。");
+      return;
+    }
     setTopics((prev) =>
       prev.map((t) => (t.id === topicId ? { ...t, chatMode: mode } : t)),
     );
-    void api.invoke("chat:topics:updateMeta", {
-      topicId,
-      chatMode: mode,
-    });
-  }, []);
+  }, [handleCreateTopic]);
 
   const handleReasoningEffortChange = useCallback((value: ReasoningEffort) => {
     const current = getSettingsSnapshot();
@@ -1883,6 +1899,7 @@ export default function ChatPage({
         <TerminalTopicContext.Provider value={activeTopic}>
         <ToolCancelContext.Provider value={handleCancelTool}>
           <MessageList
+            key={activeTopicId}
             ref={messageListRef}
             topics={topics}
             pendingContent={<AgentPendingInputs pending={pendingInputs} streaming={streaming} withdraw={agentInputs.withdraw}
@@ -1981,9 +1998,9 @@ export default function ChatPage({
           }} /> : <ChatInputBar key={activeTopicId}
           mcp={activeTopicId && topicAgent ? { topicId: activeTopicId, defaultServerIds: topicAgent.mcpServerIds, streaming } : undefined}
           awaitingInteraction={getPendingInteractions(messages).length > 0}
-          interactionPanel={<AgentInteractionPanel sessionId={`chat:${activeTopicId}`} messages={messages} active={isActive}
+          interactionPanel={<AgentInteractionPanel sessionId={`chat:${activeTopicId}`} messages={messages} visible={visible}
             submittingApprovalId={submittingApprovalId} onApprove={handleApproveTool}
-            onDeny={handleDenyTool} onAllowForTask={activeChatMode === "normal" && !activeState.taskAuto ? handleAllowForTask : undefined} onAnswer={submitToolAnswer} />}
+            onDeny={handleDenyTool} onAllowForTask={(activeChatMode === "normal" || activeChatMode === "smart") && !activeState.taskAuto ? handleAllowForTask : undefined} onAnswer={submitToolAnswer} />}
           selectedSkillIds={activeState.selectedSkillIds} skillErrors={activeState.skillErrors}
           onSelectedSkillIdsChange={(ids) => {
             if (!activeTopicId) return;

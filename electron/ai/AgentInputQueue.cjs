@@ -11,8 +11,19 @@ class AgentInputQueue {
   file(topicId) {
     return this.directory && path.join(this.directory, createHash('sha256').update(topicId).digest('hex') + '.json');
   }
+  remember(topicId, ledger) {
+    this.topics.delete(topicId);
+    if (!ledger.rows.length && !ledger.acknowledgedIds.size) return;
+    this.topics.set(topicId, ledger);
+    // Only durable entries can be evicted. Prepared inputs can include images.
+    if (this.directory && this.topics.size > 16) this.topics.delete(this.topics.keys().next().value);
+  }
   ledger(topicId) {
-    if (this.topics.has(topicId)) return this.topics.get(topicId);
+    const cached = this.topics.get(topicId);
+    if (cached) {
+      this.remember(topicId, cached);
+      return cached;
+    }
 
     let rows = [];
     const acknowledgedIds = new Set();
@@ -37,7 +48,7 @@ class AgentInputQueue {
       return false;
     });
     const ledger = { rows: pendingRows, acknowledgedIds };
-    this.topics.set(topicId, ledger);
+    this.remember(topicId, ledger);
     if (pendingRows.length !== rows.length) {
       try {
         this.commit(topicId, pendingRows, acknowledgedIds);
@@ -58,7 +69,7 @@ class AgentInputQueue {
       fs.writeFileSync(file + '.tmp', JSON.stringify({ topicId, rows, acknowledgedIds: [...acknowledgedIds] }));
       fs.renameSync(file + '.tmp', file);
     }
-    this.topics.set(topicId, { rows, acknowledgedIds });
+    this.remember(topicId, { rows, acknowledgedIds });
   }
   enqueue(topicId, input, terminalSessionId) {
     const { rows, acknowledgedIds } = this.ledger(topicId);

@@ -46,7 +46,7 @@ describe('environment capabilities', () => {
 
   const contexts: AgentEnvironment[] = ['local', 'terminal', 'terminal-remote', 'terminal-local', 'host'];
   for (const context of contexts) {
-    for (const chatMode of ['normal', 'plan', 'full-auto'] as const) {
+    for (const chatMode of ['normal', 'smart', 'plan', 'full-auto'] as const) {
       it(`${context}/${chatMode}: UI and main expose the same tools including preference overrides`, () => {
         const agent = createPersonalAssistantDefaults({ chatMode, toolOverrides: { bash: true, Terminal: true, ssh_read: true, WebSearch: false, AskUserQuestion: false } });
         const ui = getEnabledAgentBuiltinTools(agent, context).map((t) => t.id).sort();

@@ -7,20 +7,28 @@ function makeApprovalId(requestId, toolCallId) {
 
 const makeAnswerId = makeApprovalId;
 
-function registerToolApprovalHandlers(ipcMain) {
-  ipcMain.handle('agent:tool:approve', async (_event, payload) => {
+// Only a window attached to the live request may answer one of its cards.
+function liveInteraction(manager, sender, { topicId, requestId }, id) {
+  if (typeof topicId !== 'string' || typeof requestId !== 'string' || !requestId ||
+      typeof id !== 'string' || !id.startsWith(`${requestId}::`)) return null;
+  const entry = manager.activeStreams.get(topicId);
+  if (entry?.requestId !== requestId || entry.status !== 'streaming' ||
+      entry.controller.signal.aborted || !entry.listeners.has(sender)) return null;
+  return entry;
+}
+
+function registerToolApprovalHandlers(ipcMain, manager) {
+  ipcMain.handle('agent:tool:approve', async ({ sender }, payload) => {
     const { approvalId, approved } = payload || {};
-    if (!approvalId) throw new Error('approvalId required');
-    return dispatchToolApproval(String(approvalId), approved !== false);
+    if (typeof approved !== 'boolean' || !liveInteraction(manager, sender, payload, approvalId)) return false;
+    return dispatchToolApproval(approvalId, approved);
   });
 
-  ipcMain.handle('agent:tool:answer', async (_event, payload) => {
+  ipcMain.handle('agent:tool:answer', async ({ sender }, payload) => {
     const { answerId, answers } = payload || {};
-    if (!answerId) throw new Error('answerId required');
-    if (!answers || typeof answers !== 'object' || Array.isArray(answers)) {
-      throw new Error('answers object required');
-    }
-    return dispatchUserAnswer(String(answerId), answers);
+    if (!answers || typeof answers !== 'object' || Array.isArray(answers) ||
+        !liveInteraction(manager, sender, payload, answerId)) return false;
+    return dispatchUserAnswer(answerId, answers);
   });
 }
 
@@ -87,26 +95,25 @@ function dispatchUserAnswer(answerId, answers) {
   return true;
 }
 
-function isPendingRequestApproval(requestId, approvalId) {
-  return typeof approvalId === 'string' && approvalId.startsWith(`${requestId}::`) &&
-    pending.get(approvalId)?.force === false;
+function pendingTaskApproval(manager, sender, payload) {
+  if (!pending.has(payload?.approvalId)) return null;
+  return liveInteraction(manager, sender, payload, payload.approvalId);
 }
 
 /**
  * Approve every tool still waiting on this request.
  * Used by task-scoped approval so parallel tools that already entered
  * waitForToolApproval (UI may still show 准备中) are not left hanging.
- * Force entries (cross-host grants, ssh_hosts writes) are skipped — only an
- * explicit per-card decision (or abort) can resolve them.
+ * Only switching the entire task to auto includes forced approvals.
  * Does not touch AskUserQuestion answer waits.
  */
-function approveRequestApprovals(requestId) {
+function approveRequestApprovals(requestId, { includeForced = false } = {}) {
   if (!requestId) return 0;
   const prefix = `${requestId}::`;
   let count = 0;
   for (const [id, entry] of [...pending.entries()]) {
     if (!id.startsWith(prefix)) continue;
-    if (entry.force) continue; // force items need an explicit per-card decision
+    if (entry.force && !includeForced) continue;
     entry.resolve('approved');
     count += 1;
   }
@@ -183,7 +190,7 @@ module.exports = {
   dispatchToolApproval,
   dispatchUserAnswer,
   approveRequestApprovals,
-  isPendingRequestApproval,
+  pendingTaskApproval,
   abortRequestApprovals,
   clearAllToolApprovals,
 };

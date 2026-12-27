@@ -108,7 +108,10 @@ function connectTransport(entry, transports) {
           }
         }
         await opening?.catch(() => {});
-      })();
+      })().finally(() => {
+        scope.disable();
+        for (const group of Object.values(listeners)) group.clear();
+      });
       return closing;
     },
   };

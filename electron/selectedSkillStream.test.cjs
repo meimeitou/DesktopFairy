@@ -15,6 +15,7 @@ let restore;
 let mcpOverride;
 let activeMcpIds;
 let activeStreams;
+let topic;
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'skill-stream-'));
   handlers = {};
@@ -25,6 +26,7 @@ beforeEach(() => {
   mcpOverride = undefined;
   activeMcpIds = new Set(['default', 'dns', 'logs']);
   activeStreams = new Map();
+  topic = null;
   const diskConfig = { id: 'agent', enabledSkillIds: ['automatic'], mcpServerIds: ['default'], maxTurns: 4 };
   const originalLoad = Module._load;
   const entry = require.resolve('./aiStreamService.cjs');
@@ -54,7 +56,7 @@ beforeEach(() => {
   try {
     const { registerAiStreamHandlers } = require(entry);
     registerAiStreamHandlers({ handle: (channel, fn) => { handlers[channel] = fn; } }, {
-      getWindows: () => [], getTopicMcpServerIds: () => mcpOverride,
+      getWindows: () => [], hostConversationService: { getTopic: () => topic }, getTopicMcpServerIds: () => mcpOverride,
     });
   } catch (e) {
     Module._load = originalLoad;
@@ -132,5 +134,22 @@ it('preserves an active stream if another request starts during skill preflight'
   activeStreams.set('terminal:preview', { status: 'streaming', requestId: 'winner' });
   loaded.resolve({ ids: ['manual'], errors: {}, prompt: 'Instructions' });
   expect(await result).toEqual({ mode: 'blocked', requestId: 'winner' });
+  expect(starts).toHaveLength(0);
+});
+
+it('rejects a stale mode and uses the saved mode when the client omits it', async () => {
+  topic = { chatMode: 'plan' };
+  await expect(handlers['ai:stream_open']({ sender: {} }, {
+    topicId: 'saved', requestId: 'stale', messages: [], agentConfig: { chatMode: 'full-auto' },
+  })).rejects.toThrow('权限模式已变化');
+  expect(starts).toHaveLength(0);
+  await send(undefined, undefined, 'saved');
+  expect(starts[0].chatMode).toBe('plan');
+  expect(contexts[0].agentConfig.chatMode).toBe('plan');
+});
+
+it('rejects reuse of another topic request id before starting tools', async () => {
+  activeStreams.set('other-topic', { requestId: 'r0', status: 'streaming' });
+  await expect(send()).rejects.toThrow('请求标识已使用');
   expect(starts).toHaveLength(0);
 });

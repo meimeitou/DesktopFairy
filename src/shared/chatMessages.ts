@@ -56,7 +56,7 @@ export interface ChatMsg {
   /** Relative path under chat_tool_results/{topicId}/ */
   toolResultRef?: string;
   toolResultBytes?: number;
-  /** Force approval card: never bulk-approved by "always allow". */
+  /** Requires explicit approval unless the user enables automatic mode for the task. */
   toolForce?: boolean;
   /** Display-only knowledge citations for plain-chat RAG. Not replayed to the model. */
   knowledgeCitations?: KnowledgeCitation[];

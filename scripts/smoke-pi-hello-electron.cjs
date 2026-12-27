@@ -142,7 +142,7 @@ function fixtureMcpReply(message, label) {
 }
 
 const sftpCases = {
-  'ssh-file-write-approve': { name: 'ssh_write', args: { path: 'nested/settings.txt', content: '1: keep\nneedle\nend\n' }, expected: /Successfully wrote.*workspace\/nested\/settings.txt/, approval: true, force: true },
+  'ssh-file-write-approve': { name: 'ssh_write', args: { path: 'nested/settings.txt', content: '1: keep\nneedle\nend\n' }, expected: /Successfully wrote.*workspace\/nested\/settings.txt/, approval: true },
   'ssh-file-edit-approve': { name: 'ssh_edit', args: { path: 'nested/settings.txt', edits: [{ oldText: 'needle', newText: 'updated' }] }, expected: /Successfully replaced/, approval: true },
   'ssh-file-link-edit-approve': { name: 'ssh_edit', args: { path: 'link.txt', edits: [{ oldText: 'original', newText: 'edited through link' }] }, expected: /Successfully replaced/, approval: true },
   'ssh-file-read': { name: 'ssh_read', args: { path: 'nested/settings.txt', offset: 2, limit: 1 }, expected: /updated/ },
@@ -183,6 +183,11 @@ function startSshFixture() {
   const { Server, utils } = require(path.join(codeRoot, 'node_modules/ssh2'));
   const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const key = privateKey.export({ type: 'pkcs1', format: 'pem' });
+  const expectedKey = utils.parseKey(key).getPublicSSH();
+  require(path.join(codeRoot, 'electron/sshService.cjs')).configureSshHostVerifier(async ({ host, key: received }) => {
+    assert.equal(host, '127.0.0.1');
+    assert.deepEqual(received, expectedKey);
+  });
   return new Server({ hostKeys: [key] }, (client) => {
     let sessionRoot = sftpRoot;
     client.on('authentication', (ctx) => {
@@ -331,10 +336,13 @@ async function respond(req, res) {
     res.write(`data: ${JSON.stringify(payload)}\n\n`);
   };
   if (!result && hasTool) {
-    send({ role: 'assistant', tool_calls: [{
-      index: 0, id: `call_${requests.length}`, type: 'function',
-      function: { name, arguments: JSON.stringify(toolArguments) },
-    }] });
+    const calls = name === 'Terminal' && user.includes('batch-fixture')
+      ? [{ command: 'sleep 0.3 && printf first-ok' }, { command: 'printf second-ok' }]
+      : [toolArguments];
+    send({ role: 'assistant', tool_calls: calls.map((args, index) => ({
+      index, id: `call_${requests.length}_${index}`, type: 'function',
+      function: { name, arguments: JSON.stringify(args) },
+    })) });
     send({}, 'tool_calls');
   } else {
     send({ role: 'assistant', content: result?.content || 'Fixture summary' });
@@ -385,7 +393,7 @@ async function check(win, decision, { terminalSessionId, beforeApprove } = {}) {
           ? ${terminalTest ? JSON.stringify('只调用一次 Terminal 工具执行 printf pi-pty-ok，获批后原样输出命令结果，若审批拒绝就停止调用。') : JSON.stringify('只调用一次 ssh_exec 工具，在 hostId 为 fixture-host 的测试机执行 printf pi-ssh-ok，获批后原样输出命令结果，若审批拒绝就停止调用。')}
           : ${dialogMode ? JSON.stringify('Pi dialog fixture ' + dialogMode) : replacement ? JSON.stringify('Replacement fixture ' + decision) : native ? JSON.stringify('Native fixture ' + decision) : 'null'} ?? (decision === 'overflow'
           ? 'Overflow fixture. Use pi_hello to greet DesktopFairy.'
-          : ${terminalTest ? JSON.stringify(terminalRequest + (decision === 'terminal-nonzero-approve' ? ' nonzero' : '')) : hostTest ? JSON.stringify(remoteRequest) : '"Use " + toolName + " to greet DesktopFairy."'}),
+          : ${terminalTest ? JSON.stringify(terminalRequest + (decision === 'terminal-nonzero-approve' ? ' nonzero' : decision === 'terminal-batch' ? ' batch-fixture' : '')) : hostTest ? JSON.stringify(remoteRequest) : '"Use " + toolName + " to greet DesktopFairy."'}),
       }];
       if (decision === 'image') messages[0].content = [
         { type: 'text', text: messages[0].content },
@@ -417,7 +425,7 @@ async function check(win, decision, { terminalSessionId, beforeApprove } = {}) {
           }
           const value = question.question.startsWith('Confirm') ? '拒绝' : question.options.length ? 'Beta' : '  typed answer  ';
           void electronAPI.invoke('agent:tool:answer', {
-            answerId: event.approvalId, answers: decision.endsWith('-skip') ? {} : { [question.question]: value },
+            topicId, requestId, answerId: event.approvalId, answers: decision.endsWith('-skip') ? {} : { [question.question]: value },
           }).then(ok => { if (!ok) reject(new Error('Pi dialog answer was rejected')); }, reject);
           return;
         }
@@ -428,10 +436,11 @@ async function check(win, decision, { terminalSessionId, beforeApprove } = {}) {
           if (!option) return reject(new Error('Cross-host question did not include the selected host'));
           selectedCrossHost = true;
           void electronAPI.invoke('agent:tool:answer', {
-            answerId: event.approvalId, answers: { [question.question]: option.label },
+            topicId, requestId, answerId: event.approvalId, answers: { [question.question]: option.label },
           }).then(ok => { if (!ok) reject(new Error('Cross-host answer rejected')); }, reject);
           return;
         }
+        if (event.status === 'awaiting_input') return reject(new Error('Unexpected question for ' + decision + ' (' + event.toolName + ')'));
         if (${!!realProvider} && event.toolName !== toolName && event.status !== 'awaiting_approval') return;
         statuses.push(event.status);
         if (['local-bash-cancel-running', 'mcp-http-cancel-running', 'ssh-file-read-cancel-running', 'ssh-file-grep-cancel-running'].includes(decision) && event.status === 'running') {
@@ -441,7 +450,7 @@ async function check(win, decision, { terminalSessionId, beforeApprove } = {}) {
           return;
         }
         if (event.status !== 'awaiting_approval') return;
-        if (event.toolName !== toolName || Boolean(event.force) !== ${sftp ? Boolean(sftp.force) : !(terminalTest || Boolean(native) || Boolean(mcp) || Boolean(marketplace))}) return reject(new Error('Unexpected approval card for ' + event.toolName));
+        if (event.toolName !== toolName || Boolean(event.force) !== ${sftp ? Boolean(sftp.force) : !(terminalTest || hostTest || Boolean(native) || Boolean(mcp) || Boolean(marketplace))}) return reject(new Error('Unexpected approval card for ' + event.toolName));
         if (${!!realProvider}) {
           const args = JSON.parse(event.toolArgs);
           const expected = ${terminalTest} ? 'printf pi-pty-ok' : 'printf pi-ssh-ok';
@@ -450,10 +459,14 @@ async function check(win, decision, { terminalSessionId, beforeApprove } = {}) {
           }
         }
         if (decision.startsWith('mcp-') && !JSON.parse(event.toolArgs).targetLabel?.includes('Fixture MCP')) return reject(new Error('MCP target missing from approval'));
+        if (decision === 'task-auto') {
+          response = electronAPI.invoke('ai:tool:allow_for_task', { topicId, requestId, approvalId: event.approvalId });
+          return;
+        }
         if (decision.endsWith('-stale')) {
           response = new Promise(resolve => {
             window.approvePiFixture = () => resolve(electronAPI.invoke('agent:tool:approve', {
-              approvalId: event.approvalId, approved: true,
+              topicId, requestId, approvalId: event.approvalId, approved: true,
             }));
           });
           return;
@@ -465,7 +478,7 @@ async function check(win, decision, { terminalSessionId, beforeApprove } = {}) {
         response = decision === 'abort' || decision.endsWith('-abort')
           ? electronAPI.invoke('ai:stream_abort', { requestId, topicId })
           : electronAPI.invoke('agent:tool:approve', {
-            approvalId: event.approvalId,
+            topicId, requestId, approvalId: event.approvalId,
             approved: ${Boolean(dialogMode)} || ['approve', 'rewind', 'clear', 'extension', 'extension-package', 'overflow', 'ollama', 'reasoning', 'image', 'turn-limit', 'local-bash-cancel-running', 'mcp-http-cancel-running'].includes(decision) || decision.endsWith('-approve'),
           });
       }));
@@ -490,9 +503,13 @@ async function check(win, decision, { terminalSessionId, beforeApprove } = {}) {
         contextEpoch: decision === 'clear' ? 'smoke-clear' : '',
         agentConfig: decision === 'ollama' ? { id: 'smoke-ollama' } : {
           id: decision.startsWith('mcp-') ? 'smoke-mcp' : 'smoke', reasoningEffort: decision === 'reasoning' ? 'low' : undefined,
+          ...(decision === 'terminal-batch' ? { chatMode: 'full-auto' } : {}),
+          ...(['full-auto', 'plan'].includes(decision) ? { chatMode: decision } : {}),
           ...(decision === 'turn-limit' ? { maxTurns: 1 } : {}),
         },
-      }).catch(reject);
+      }).then(result => {
+        if (result.mode !== 'started') reject(new Error('Stream failed to start for ' + decision + ': ' + result.mode));
+      }, reject);
     }))()
   `);
   if (beforeApprove) {
@@ -592,6 +609,21 @@ async function check(win, decision, { terminalSessionId, beforeApprove } = {}) {
       assert.equal(output.aborted, true);
       assert.deepEqual(statuses, ['awaiting_approval', 'error']);
     }
+  } else if (decision === 'terminal-batch') {
+    const results = requests[before + 1].messages.filter(message => message.role === 'tool');
+    assert.equal(results.length, 2);
+    assert.match(results[0].content, /first-ok/);
+    assert.match(results[1].content, /second-ok/);
+    assert.deepEqual(output.statuses.filter(status => status !== 'streaming'), ['running', 'done', 'running', 'done']);
+  } else if (decision === 'plan') {
+    const names = requests[before].tools.map(tool => tool.function.name);
+    assert(names.includes('read') && !names.some(name => ['pi_hello', 'bash', 'write', 'edit'].includes(name)));
+    assert.deepEqual(output.statuses, []);
+  } else if (decision === 'full-auto' || decision === 'task-auto') {
+    const expected = decision === 'task-auto' ? ['awaiting_approval', 'running', 'done'] : ['running', 'done'];
+    assert.deepEqual(output.statuses.filter(status => status !== 'streaming'), expected);
+    if (decision === 'task-auto') assert.equal(output.response, true);
+    assert.match(output.text, /Hello, DesktopFairy!/);
   } else if (decision === 'resume') {
     assert.match(output.text, /Hello, DesktopFairy!/);
     assert.deepEqual(output.statuses, []);
@@ -623,7 +655,11 @@ async function check(win, decision, { terminalSessionId, beforeApprove } = {}) {
     else assert.equal(output.response, true);
     const tools = requests[before].tools.map((tool) => tool.function.name);
     assert(tools.includes(terminalTest ? 'Terminal' : hostTest ? 'ssh_exec' : 'pi_hello'));
-    if (terminalTest || hostTest) assert(!tools.some((name) => ['read', 'write', 'edit', 'bash', 'grep', 'find', 'ls'].includes(name)));
+    if (terminalTest) {
+      assert(!tools.includes('bash'));
+      assert(['read', 'write', 'edit', 'grep', 'find', 'ls'].every(name => tools.includes(name)));
+    }
+    if (hostTest) assert(!tools.some((name) => ['read', 'write', 'edit', 'bash', 'grep', 'find', 'ls'].includes(name)));
     if (hostTest) assert(!tools.includes('Terminal'));
     const statuses = output.statuses.filter((status) => status !== 'streaming');
     if (['approve', 'rewind', 'clear', 'extension', 'extension-package', 'ollama', 'reasoning', 'image'].includes(decision) || decision.endsWith('-approve')) {
@@ -803,8 +839,9 @@ app.whenReady().then(async () => {
   const { registerToolAbortHandlers } = require(path.join(codeRoot, 'electron/agentToolAbort.cjs'));
   const { registerAiStreamHandlers, manager } = require(path.join(codeRoot, 'electron/aiStreamService.cjs'));
   const { createHostConversationService } = require(path.join(codeRoot, 'electron/hostConversationService.cjs'));
-  const { registerPtyHandlers, killAllSessions } = require(path.join(codeRoot, 'electron/ptyService.cjs'));
-  registerToolApprovalHandlers(ipcMain);
+  const { registerPtyHandlers, killAllSessions, getOwnedSession, killSessionsForSender } = require(path.join(codeRoot, 'electron/ptyService.cjs'));
+  const { installChatRendererRecovery } = require(path.join(codeRoot, 'electron/chatRendererRecovery.cjs'));
+  registerToolApprovalHandlers(ipcMain, manager);
   registerToolAbortHandlers(ipcMain);
   const win = new BrowserWindow({
     show: false,
@@ -829,7 +866,12 @@ app.whenReady().then(async () => {
     settingsSnapshot, manager, getWindows: () => [win],
   });
   assert(hostConversationService.setCwd('pi-smoke-ssh-file', 'fixture-host', '/workspace'));
-  registerPtyHandlers({ ipcMain });
+  registerPtyHandlers({ ipcMain, onDisconnected: sessionId => manager.abortTerminal(sessionId) });
+  const contents = win.webContents;
+  installChatRendererRecovery(contents, () => false, () => {
+    manager.detachWindow(contents);
+    killSessionsForSender(contents);
+  });
   registerAiStreamHandlers(ipcMain, { getWindows: () => [win], getParentWindow: () => win, hostConversationService, protectedDir: () => path.join(scratch, 'protected') });
   try {
     await win.loadURL('data:text/html,<title>Pi approval smoke</title>');
@@ -846,7 +888,7 @@ app.whenReady().then(async () => {
     }
     const decisions = realProvider || marketplaceOnly ? [] : [
       'approve', 'resume', 'rewind', 'clear', 'compact', 'compact-large', 'deny', 'abort',
-      'extension', 'extension-ui-answer', 'extension-ui-skip', 'extension-ui-timeout', 'extension-ui-stop',
+      'plan', 'full-auto', 'task-auto', 'extension', 'extension-ui-answer', 'extension-ui-skip', 'extension-ui-timeout', 'extension-ui-stop',
       'overflow', 'ollama', 'reasoning', 'image', 'turn-limit',
       'extension-package', ...Object.keys(nativeCases), ...Object.keys(replacementCases),
     ];
@@ -899,12 +941,21 @@ app.whenReady().then(async () => {
     const { sessionId } = await win.webContents.executeJavaScript(`electronAPI.invoke('pty:create', {
       shell: '/bin/zsh', cwd: ${JSON.stringify(scratch)}
     })`);
+    const terminal = getOwnedSession(sessionId, win.webContents);
+    const promptDeadline = Date.now() + 10000;
+    while (terminal.control.state() !== 'ready') {
+      assert(Date.now() < promptDeadline, 'PTY did not return its first trusted prompt');
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
     if (realProvider) console.log('real model:', realProvider.model);
     for (const decision of realProvider ? ['approve', 'deny', 'abort'] : ['approve', 'deny', 'abort', 'cancel']) {
       await check(win, `terminal-${decision}`, { terminalSessionId: sessionId });
       await check(win, `ssh-${decision}`);
     }
-    if (!realProvider) await check(win, 'terminal-nonzero-approve', { terminalSessionId: sessionId });
+    if (!realProvider) {
+      await check(win, 'terminal-nonzero-approve', { terminalSessionId: sessionId });
+      await check(win, 'terminal-batch', { terminalSessionId: sessionId });
+    }
     if (!realProvider) {
       const savedSettings = settingsSnapshot.getSnapshot();
       try {
@@ -950,6 +1001,14 @@ app.whenReady().then(async () => {
       assert.equal(readFileSync(path.join(remote, 'target.txt'), 'utf8'), 'edited through link');
     }
     assert.equal(sshCommands.filter((command) => command.includes('printf pi-ssh-ok')).length, 1);
+    manager.attach('idle-reload-test', contents);
+    const loaded = require('node:events').once(contents, 'did-finish-load');
+    contents.reload();
+    await loaded;
+    assert(terminal.disposed, 'Reload left the old PTY alive');
+    assert.throws(() => getOwnedSession(sessionId, contents));
+    assert(!manager.pendingListeners.has('idle-reload-test'));
+    console.log('PASS PTY and topic cleanup on document reload');
   } finally {
     killAllSessions();
     await require(path.join(codeRoot, 'electron/ai/piMcp.cjs')).closeAllTopicMcp();

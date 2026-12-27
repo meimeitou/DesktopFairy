@@ -2,7 +2,7 @@ const { randomUUID } = require('node:crypto');
 const { stripVTControlCharacters } = require('node:util');
 const { createTerminalCommandHistory } = require('./terminalCommandHistory.cjs');
 
-const { createTerminalControl } = require('./terminalControl.cjs');
+const { createTerminalControl, TerminalBusyError } = require('./terminalControl.cjs');
 const tabs = new WeakMap();
 const limit = 1024 * 1024;
 
@@ -163,8 +163,8 @@ async function runCommand(session, command, timeout, signal, guard, toolCallId, 
   }
   return new Promise((resolve, reject) => {
     if (!session) throw new Error('终端会话不存在或已关闭');
-    if (session.capture) throw new Error('上一条命令仍在执行中');
     signal?.throwIfAborted();
+    if (session.capture) throw new TerminalBusyError();
     session.control.assertReady();
     const cap = {
       resolve, reject, signal, control,

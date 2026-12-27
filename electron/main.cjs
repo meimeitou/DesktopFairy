@@ -32,7 +32,7 @@ const {
 const { registerChatSessionHandlers } = require('./chatSessionService.cjs');
 const { classifyCatalog } = require('./modelKind.cjs');
 const { registerPtyHandlers, killAllSessions, killSessionsForSender } = require('./ptyService.cjs');
-const { registerSshHandlers, killAllSshSessions, configureSshHostVerifier } = require('./sshService.cjs');
+const { registerSshHandlers, killAllSshSessions, killSshSessionsForSender, configureSshHostVerifier } = require('./sshService.cjs');
 const { registerAgentSkillHandlers } = require('./agentSkillService.cjs');
 const { registerDecisionModelHandlers } = require('./decisionModelService.cjs');
 const { registerAgentHandlers } = require('./agentService.cjs');
@@ -61,6 +61,7 @@ const {
   writeChatBounds,
   clampChatBounds,
 } = require('./chatWindowBounds.cjs');
+const { installChatRendererRecovery } = require('./chatRendererRecovery.cjs');
 const {
   attachWindowOpenHandler,
   registerBrowserHandlers,
@@ -384,6 +385,12 @@ const createChatWindow = (options = {}) => {
         ? 'view=terminal'
         : '';
   const query = viewSuffix ? `?window=chat&${viewSuffix}` : '?window=chat';
+  const contents = chatWindow.webContents;
+  installChatRendererRecovery(contents, () => isQuitting, () => {
+    aiStreamManager.detachWindow(contents);
+    killSessionsForSender(contents);
+    killSshSessionsForSender(contents);
+  });
   loadURL(chatWindow, query);
   openDevToolsForWindow(chatWindow);
 
@@ -457,11 +464,6 @@ const createChatWindow = (options = {}) => {
   chatWindow.on('move', persistChatBounds);
 
   chatWindow.on('closed', () => {
-    // It's possible for the 'closed' event to fire after the reference has been nulled
-    // out by another part of the shutdown sequence.
-    if (chatWindow && !chatWindow.isDestroyed()) {
-      killSessionsForSender(chatWindow.webContents);
-    }
     chatWindow = null;
   });
 
@@ -776,7 +778,7 @@ const setupIPC = () => {
     settingsPath: SETTINGS_PATH,
   });
 
-  registerPtyHandlers({ ipcMain });
+  registerPtyHandlers({ ipcMain, onDisconnected: sessionId => aiStreamManager.abortTerminal(sessionId) });
 
   const { createSshHostVerifier } = require('./sshHostTrust.cjs');
   configureSshHostVerifier(createSshHostVerifier(
@@ -804,7 +806,7 @@ const setupIPC = () => {
   registerMcpRuntimeHandlers(ipcMain);
   registerAgentAvatarHandlers(ipcMain);
   registerToolAbortHandlers(ipcMain);
-  registerToolApprovalHandlers(ipcMain);
+  registerToolApprovalHandlers(ipcMain, aiStreamManager);
   registerDecisionModelHandlers(ipcMain);
   ipcMain.handle('model:test', (_event, config) => require('./modelTestService.cjs').testProviderModel(config));
   registerAgentHandlers(ipcMain);

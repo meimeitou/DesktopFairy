@@ -26,9 +26,18 @@ function emitToolEvent(deps, patch) {
   });
 }
 
+function isAutomatic(deps) {
+  return resolveToolApprovalMode(deps.agentConfig) === 'bypass' || deps.getBypassApproval?.() === true;
+}
+
 async function requestInlineToolApproval(toolCall, deps, args, rawArgs, { force = false, message } = {}) {
   const toolCallId = toolCall?.id || deps.toolCallId || 'unknown';
   const toolName = toolCall?.function?.name || 'unknown';
+  if (deps.signal?.aborted) return 'aborted';
+  if (isAutomatic(deps)) {
+    emitToolEvent(deps, { toolCallId, toolName, toolArgs: rawArgs, status: 'running' });
+    return 'approved';
+  }
   const approvalId = makeApprovalId(deps.requestId, toolCallId);
 
   emitToolEvent(deps, {
@@ -38,8 +47,7 @@ async function requestInlineToolApproval(toolCall, deps, args, rawArgs, { force 
     approvalId,
     status: 'awaiting_approval',
     ...(message ? { message } : {}),
-    // Force entries cannot be bulk-approved by "always allow" — the renderer
-    // must exclude them from its per-card approval loop.
+    // A task-wide switch to automatic mode also covers forced approvals.
     force: force === true,
   });
   deps.onApprovalWaitStart?.();
@@ -50,7 +58,7 @@ async function requestInlineToolApproval(toolCall, deps, args, rawArgs, { force 
     force,
   });
 
-  if (approvalResult === 'aborted') {
+  if (approvalResult === 'aborted' || deps.signal?.aborted) {
     emitToolEvent(deps, {
       toolCallId,
       toolName,
@@ -275,6 +283,15 @@ async function confirmSavedSshHost(deps, args, toolCallId, commands) {
     delete args.host;
     return { asked: false };
   }
+  if (isAutomatic(deps)) {
+    if (conflicting || exact.length !== 1) {
+      return { error: '自动模式无法唯一确定 SSH 目标，未执行操作。请核对 ssh_hosts 列表并指定准确的 hostId。' };
+    }
+    args.hostId = exact[0].id;
+    delete args.host;
+    commands?.confirm(args.hostId);
+    return { asked: false };
+  }
   const shown = matches.slice(0, 4);
   const extra = matches.length - shown.length;
   const fingerprintAtAsk = new Map(matches.map((h) => [
@@ -484,14 +501,11 @@ async function executeAgentTool(toolCall, deps) {
   const smartMode = deps.agentConfig?.chatMode === 'smart';
   const explicitSudo = smartMode && commandTool && /\bsudo\b/.test(args.command);
   const sensitiveOperation = hostForce || Boolean(sudoTarget) || explicitSudo;
-  // Task approval can cover sudo in the terminal assistant, but smart-mode
-  // host grants and host settings changes still require individual approval.
   const childShell = name === 'Terminal' && commands?.inChild;
   const force = childShell || (sensitiveOperation && !terminalAssistant) || (smartMode && hostForce);
   const approvalMode = resolveToolApprovalMode(deps.agentConfig);
   const smart = deps.agentConfig?.chatMode === 'smart' && !deps.smartApproval?.fallback;
-  const taskAllowed = (!smartMode || terminalAssistant) && deps.getBypassApproval?.();
-  const automatic = approvalMode === 'bypass' || taskAllowed || (!smartMode && deps.bypassApproval);
+  const automatic = isAutomatic(deps) || (!smartMode && deps.bypassApproval && !force);
   const smartBrowserPrompt = smart && (
     name === 'browser_navigate' || (name === 'browser_tabs' && args.action !== 'list') ||
     (name === 'browser_snapshot' && args.screenshot)
@@ -516,7 +530,7 @@ async function executeAgentTool(toolCall, deps) {
     }
   }
   if (deps.signal?.aborted) return { resultText: '', aborted: true };
-  if (force || (needsApproval && !smartAllowed)) {
+  if (!automatic && (force || (needsApproval && !smartAllowed))) {
     const approvalResult = await requestInlineToolApproval(toolCall, deps, args, rawArgs, {
       force,
       message: deps.smartApproval?.fallback ? '决策模型不可用，本次任务已回退到审批模式。' : approvalMessage,
@@ -547,7 +561,7 @@ async function executeAgentTool(toolCall, deps) {
     }
     // Approved force card for a cross-host call → persist the grant.
     if (
-      hostForce &&
+      hostForce && !isAutomatic(deps) &&
       name !== 'ssh_hosts' &&
       (args?.hostId || deps.hostRuntime.defaultHostId)
     ) {
@@ -562,6 +576,7 @@ async function executeAgentTool(toolCall, deps) {
     });
   }
 
+  if (deps.signal?.aborted) return { aborted: true };
   if (commands) {
     try {
       if (name === 'ssh_exec') commands.assertConfirmed(args.hostId);
@@ -612,7 +627,8 @@ async function executeAgentTool(toolCall, deps) {
       ...(checkInput ? { checkInput } : {}),
       ...(name === 'Terminal' && smartAllowed ? { requireIdleTerminal: true } : {}),
       ...(sudoTarget ? { approvedSudoTarget: sudoTarget } : {}),
-      ...(hostOperation ? { hostOperation } : {}),
+      // Auto approval applies only to this captured target, never to future requests.
+      ...(hostOperation ? { hostOperation, autoApprovedHostId: isAutomatic(deps) ? args.hostId : undefined } : {}),
     }),
   );
 }
