@@ -1,4 +1,4 @@
-import type { KeyboardEvent, ReactNode } from "react";
+import { createElement, type KeyboardEvent, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import {
   getToolDisplayName,
@@ -22,8 +22,6 @@ export default function ToolHeader({
   expanded = true,
   onToggle,
 }: Props) {
-  const Icon = getToolIcon(toolName);
-
   const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!collapsible || !onToggle) return;
     if (e.key === "Enter" || e.key === " ") {
@@ -42,7 +40,7 @@ export default function ToolHeader({
       aria-expanded={collapsible ? expanded : undefined}
     >
       <span className="agent-tool-header-icon" aria-hidden>
-        <Icon size={14} />
+        {createElement(getToolIcon(toolName), { size: 14 })}
       </span>
       <div className="agent-tool-header-main">
         <strong>{getToolDisplayName(toolName)}</strong>

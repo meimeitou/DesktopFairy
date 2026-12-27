@@ -1,5 +1,5 @@
 import { Button, Input } from "@cherrystudio/ui";
-import { Checkbox, Radio } from "../Choice";
+import { Radio } from "../Choice";
 import { RefreshCw } from "lucide-react";
 import { useMemo, useState } from "react";
 

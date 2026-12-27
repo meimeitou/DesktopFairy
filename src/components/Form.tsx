@@ -84,7 +84,7 @@ const RulesContext = createContext<{
 });
 const ErrorContext = createContext<Record<string, string>>({});
 
-export function useForm(): [FormStore] {
+function useForm(): [FormStore] {
   const store = useMemo(() => createStore(), []);
   useSyncExternalStore(store.subscribe, store.get, store.get);
   return [store];

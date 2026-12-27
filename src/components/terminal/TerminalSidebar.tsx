@@ -2,7 +2,7 @@ import { Button } from "@cherrystudio/ui";
 import { NamedIcon } from "../NamedIcon";
 import { Bot, ChevronRight, MessageSquare, PanelLeftClose, PanelLeftOpen, Pencil, Settings, SquareTerminal, Trash2 } from "lucide-react";
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { SidebarGroup, SidebarItem } from "./terminalSidebarGroups";
 
 export interface TerminalSidebarProps {

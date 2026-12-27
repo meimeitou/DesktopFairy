@@ -32,7 +32,7 @@ export function extractWebCitations(
     const name = tool.toolName || "";
     const source = name === "WebFetch" ? "WebFetch" : name === "WebSearch" ? "WebSearch" : null;
     if (!source) continue;
-    let parsed: WebToolResult | null = null;
+    let parsed: WebToolResult | null;
     try {
       parsed = JSON.parse(tool.resultPreview || "");
     } catch {

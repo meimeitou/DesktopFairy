@@ -1,6 +1,6 @@
 import { flushSettingsSave, getSettingsSnapshot } from "../../shared/settingsStore";
 import { Button, Dialog, DialogContent, DialogHeader, DialogTitle, Input, warning } from "@cherrystudio/ui";
-import { Form, FormItem, useForm } from "../Form";
+import { Form, FormItem } from "../Form";
 import { Copy, Eye, Pencil, Trash2 } from "lucide-react";
 import Select from "../Select";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -129,8 +129,8 @@ export default function TerminalSettingsTab({
   // 弹窗中密码显示/隐藏
   const [showCredPassword, setShowCredPassword] = useState(false);
   // 库 Form 实例：主机 / 凭据 / 分组 三张表单（选文件等命令式写入走 setFieldValue）
-  const [hostFormApi] = useForm();
-  const [credFormApi] = useForm();
+  const [hostFormApi] = Form.useForm();
+  const [credFormApi] = Form.useForm();
 
   const { terminal, sshHosts, sshGroups, sshCredentials } = settings;
 

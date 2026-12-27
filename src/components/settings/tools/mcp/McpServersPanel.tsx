@@ -1,9 +1,8 @@
-import { Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, Switch } from "@cherrystudio/ui";
+import { Button, Dialog, DialogContent, DialogHeader, DialogTitle, Switch } from "@cherrystudio/ui";
 
 import { useCallback, useEffect, useState } from "react";
 import HintTip from "../../../HintTip";
 import type { AppSettings } from "../../../../shared/settings";
-import type { AgentConfig } from "../../../../shared/agent";
 import type {
   McpServer,
   McpRuntimeStatus,
@@ -27,7 +26,6 @@ export default function McpServersPanel({ settings }: Props) {
   const [servers, setServers] = useState<McpServer[]>([]);
   const [statuses, setStatuses] = useState<Record<string, McpRuntimeStatus>>({});
   const [loading, setLoading] = useState(true);
-  const [loaded, setLoaded] = useState(false);
   /** null=关闭；"create"=新建弹窗；McpServer 对象=编辑该服务器 */
   const [editorTarget, setEditorTarget] = useState<"create" | McpServer | null>(null);
   const [importOpen, setImportOpen] = useState(false);
@@ -42,7 +40,6 @@ export default function McpServersPanel({ settings }: Props) {
       const list = (await api.invoke("mcp:servers:list")) as McpServer[];
       const next = Array.isArray(list) ? list : [];
       setServers(next);
-      setLoaded(true);
       try {
         const st = (await api.invoke("mcp:servers:status", {})) as Record<
           string,
@@ -55,7 +52,6 @@ export default function McpServersPanel({ settings }: Props) {
     } catch {
       setServers([]);
       setStatuses({});
-      setLoaded(false);
     } finally {
       setLoading(false);
     }

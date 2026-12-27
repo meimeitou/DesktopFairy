@@ -3,7 +3,7 @@ import { Button, Input } from "@cherrystudio/ui";
 import { useCallback, useEffect, useState } from "react";
 import HintTip from "../../../HintTip";
 import type { AppSettings } from "../../../../shared/settings";
-import type { AgentConfig, AgentSkillDescriptor } from "../../../../shared/agent";
+import type { AgentSkillDescriptor } from "../../../../shared/agent";
 
 const api = window.electronAPI;
 
@@ -14,7 +14,6 @@ interface Props {
 export default function SkillsPanel({ settings }: Props) {
   const [skills, setSkills] = useState<AgentSkillDescriptor[]>([]);
   const [loading, setLoading] = useState(true);
-  const [loaded, setLoaded] = useState(false);
   const [search, setSearch] = useState("");
   const [importingSkill, setImportingSkill] = useState(false);
   const [skillImportError, setSkillImportError] = useState<string | null>(null);
@@ -25,10 +24,8 @@ export default function SkillsPanel({ settings }: Props) {
     try {
       const list = (await api.invoke("agent:skills:scan")) as AgentSkillDescriptor[];
       setSkills(Array.isArray(list) ? list : []);
-      setLoaded(true);
     } catch {
       setSkills([]);
-      setLoaded(false);
     } finally {
       setLoading(false);
     }
