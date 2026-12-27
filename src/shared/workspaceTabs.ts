@@ -397,10 +397,12 @@ export function syncWorkspaceTabs(nav: WorkspaceNavState, browser: BrowserState)
   holdSync = false;
   closedKey = "";
 
+  const selectedTerminal = chatById.get(nav.chat.activeTopicId ?? "")?.terminalTabId;
+  const closedHostChat = selectedTerminal && terminalReady && !hostIds.has(selectedTerminal);
   const chatDraft = nav.surface === "chat" && Boolean(nav.chat.ready) && !nav.chat.activeTopicId;
   if (chatDraft) {
     activeTabId = null;
-  } else if (nav.surface === "chat" && nav.chat.activeTopicId) {
+  } else if (nav.surface === "chat" && nav.chat.activeTopicId && !closedHostChat) {
     const id = tabId("chat", nav.chat.activeTopicId);
     if (!suppressedTabIds.has(id) && !tabs.some((tab) => tab.id === id)) {
       tabs = sortPinned([...tabs, { id, kind: "chat", refId: nav.chat.activeTopicId }]);
@@ -483,8 +485,8 @@ function requestBoundHostSplit(tab: WorkspaceTab) {
   if (typeof window === "undefined") return;
   const live = liveTerminalIds();
   if (tab.kind === "terminal" && live.has(tab.refId)) {
-    const topic = getWorkspaceNav().chat.topics.find((item) => item.terminalTabId === tab.refId);
-    if (topic && alreadyBoundSplit(tab.refId, topic.id)) return;
+    if (state.splits.some(split => split.rightTabId === tab.id &&
+      getWorkspaceNav().chat.topics.some(t => t.terminalTabId === tab.refId && split.leftTabId === "chat:" + t.id))) return;
     window.dispatchEvent(new CustomEvent("host:open-bound", { detail: { tabId: tab.refId, focus: "right" } }));
     return;
   }
@@ -492,7 +494,7 @@ function requestBoundHostSplit(tab: WorkspaceTab) {
   const topic = getWorkspaceNav().chat.topics.find((item) => item.id === tab.refId);
   if (topic?.terminalTabId && live.has(topic.terminalTabId)) {
     if (alreadyBoundSplit(topic.terminalTabId, topic.id)) return;
-    window.dispatchEvent(new CustomEvent("host:open-bound", { detail: { tabId: topic.terminalTabId, focus: "left" } }));
+    window.dispatchEvent(new CustomEvent("host:open-bound", { detail: { tabId: topic.terminalTabId, topicId: topic.id, focus: "left" } }));
   }
 }
 

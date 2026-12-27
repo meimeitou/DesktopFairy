@@ -56,6 +56,7 @@ interface Props {
   showModeSelector?: boolean;
   reasoningEffort: ReasoningEffort;
   onReasoningEffortChange: (value: ReasoningEffort) => void;
+  terminalOffline?: boolean;
   onSend: () => void;
   onStop: () => void;
   /** 基于当前智能体新建对话；终端侧不传 */
@@ -100,6 +101,7 @@ function ChatInputBar({
   showModeSelector = true,
   reasoningEffort,
   onReasoningEffortChange,
+  terminalOffline,
   onSend,
   onStop,
   onNewConversation,
@@ -328,14 +330,14 @@ function ChatInputBar({
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      if (!draftDisabled) onSend();
+      if (!terminalOffline && !draftDisabled) onSend();
     }
   };
 
   const canSend =
-    !draftDisabled && (input.trim().length > 0 || (attachments.length > 0 && !selectedSkillIds?.length && !selectedHosts?.length));
+    !terminalOffline && !draftDisabled && (input.trim().length > 0 || (attachments.length > 0 && !selectedSkillIds?.length && !selectedHosts?.length));
 
-  const placeholder = editingMessage
+  const placeholder = terminalOffline ? "终端未连接，连接后可发送…" : editingMessage
     ? "正在编辑上方消息…"
     : streaming
       ? "输入补充，下一步生效…"

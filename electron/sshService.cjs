@@ -317,6 +317,9 @@ function startInteractive(sender, params, onDisconnected) {
   if (!host || !user) return failure('target-changed', '缺少 host 或 user 参数');
   const { hostFingerprint } = require('./chatSessionService.cjs');
   const endpoint = hostFingerprint(connectParams);
+  if (params.expectedFingerprint && params.expectedFingerprint !== endpoint) {
+    return failure('target-changed','主机配置已变化，请重新关联');
+  }
   if (prior && (prior.endpoint !== endpoint || prior.savedHostId !== savedHostId)) {
     return failure('target-changed','目标主机或跳板已变化，请重新选择主机');
   }
@@ -397,7 +400,7 @@ function startInteractive(sender, params, onDisconnected) {
         session = { conn, stream, sender, promptToken, sshStartup, jumpConn, capture:null, commandRunning:false,
           editorIdentity:JSON.stringify([endpoint,dial.keys || sessionId]),
           savedHostId:savedHostId || null, savedHostFingerprint:savedHostId ? endpoint : null,
-          remoteHost:host, remotePort:connectParams.port || 22, remoteUser:user, sessionId, tabId, attemptId, reconnected:!!prior, finish };
+          remoteHost:host, remotePort:connectParams.port || 22, remoteUser:user, sessionId, tabId, attemptId, reconnected:!!prior || !!params.expectedFingerprint, finish };
         if (prior && dial.keys && JSON.stringify(dial.keys) === JSON.stringify(prior.keys)) {
           if (prior.transfers?.length) session.files = { jobs:prior.transfers, picks:new Map() };
           session.forwardDrafts = prior.forwardDrafts;

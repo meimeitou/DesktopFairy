@@ -1,10 +1,14 @@
-import type { ChatTopic } from "../../shared/chatSession";
+import type { ChatTopic, TerminalBinding } from "../../shared/chatSession";
+import type { SshState } from "./sshReconnect";
 import type { SshHost } from "../../shared/terminalSettings";
 
 export interface Tab {
   id: string;
   title: string;
   kind: "terminal" | "settings" | "ssh" | "host-chat";
+  offline?: boolean;
+  phase?: SshState["phase"];
+  expectedFingerprint?: string;
   cwd?: string;
   launchCommand?: string;
   sshHostId?: string;
@@ -20,6 +24,10 @@ export interface SidebarItem {
   title: string;
   /** 已打开的标签；历史对话（未打开）没有该字段 */
   tabId?: string;
+  boundTabId?: string;
+  connectionFailed?: boolean;
+  offline?: boolean;
+  updatedAt?: number;
   topicId?: string;
 }
 
@@ -42,6 +50,26 @@ export interface SidebarGroup {
 
 function describeHost(h: { user: string; host: string; port: number }): string {
   return h.port === 22 ? `${h.user}@${h.host}` : `${h.user}@${h.host}:${h.port}`;
+}
+
+export function offlineTab(topic: ChatTopic): Tab {
+  return { id: topic.terminalTabId!, title: topic.name || "主机对话",
+    kind: topic.terminalBinding?.kind === "local" ? "terminal" : "ssh", offline: true };
+}
+
+export function hostFingerprint(h: SshHost) {
+  return `${h.user}@${h.host}:${h.port || 22}${h.proxyJump ? "?jump=" + h.proxyJump : ""}`;
+}
+
+export function matchingHost(binding: TerminalBinding | undefined, hosts: SshHost[]) {
+  if (binding?.kind !== "ssh") return;
+  const h = hosts.find(host => host.id === binding.hostId);
+  if (h && binding.hostFingerprint === hostFingerprint(h)) return h;
+}
+
+export function quickHost(binding: Extract<TerminalBinding, { kind: "quick" }>): SshHost {
+  const { user, host, port } = binding;
+  return { id: "", user, host, port, name: describeHost(binding), authMethod: "auto" };
 }
 
 const LOCAL_GROUP = { key: "local", kind: "local", label: "本机", meta: "" } as const;
@@ -78,6 +106,29 @@ export function buildSidebarGroups(
     meta: host ? describeHost(host) : "",
   });
 
+  const tabById = new Map(tabs.map(tab => [tab.id, tab]));
+  const boundIds = new Set<string>();
+  for (const topic of topics) {
+    const id = topic.terminalTabId;
+    if (!id) continue;
+    const tab = tabById.get(id);
+    if (!tab && !topic.hasHistory) continue;
+    boundIds.add(id);
+    const binding = topic.terminalBinding;
+    const saved = matchingHost(binding, sshHosts);
+    const quick = binding?.kind === "quick" ? quickHost(binding) : undefined;
+    const local = binding?.kind === "local";
+    const at = Math.max(topic.updatedAt, activityAt[id] || 0);
+    const group = local ? LOCAL_GROUP : saved ? hostGroup(saved.id, saved)
+      : quick ? { key: `quick:${quick.name}`, kind: "quick" as const, quickHost: quick, label: quick.name, meta: "" }
+      : { key: "unassigned", kind: "quick" as const, label: "未关联主机", meta: "" };
+    push(group, {
+      key: `topic:${topic.id}`, topicId: topic.id, boundTabId: id, tabId: tab?.id,
+      kind: local ? "terminal" : "ssh", title: topic.name || "主机对话",
+      updatedAt: topic.updatedAt, offline: !tab || tab.offline, connectionFailed: tab?.phase === "offline",
+    }, at);
+  }
+
   const openedTopics = new Set<string>();
   // 无 host 的 topic 只有终端页创建的（origin === "terminal"）才进「本机」组；
   // 聊天页/智能体列表里的会话不属于终端侧栏。
@@ -85,7 +136,7 @@ export function buildSidebarGroups(
     !t.host && t.origin === "terminal";
 
   for (const tab of tabs) {
-    if (tab.kind === "settings") continue;
+    if (tab.kind === "settings" || boundIds.has(tab.id)) continue;
     const item: SidebarItem = {
       key: `tab:${tab.id}`,
       kind: tab.kind,
@@ -130,7 +181,7 @@ export function buildSidebarGroups(
   // 未打开的历史对话也列出来，点一下即打开。与聊天页列表一致按 orderKey 倒序，
   // 否则新建的对话会沉到本机组/主机组底部。
   for (const topic of [...topics].sort((a, b) => b.orderKey - a.orderKey)) {
-    if (openedTopics.has(topic.id)) continue;
+    if (topic.terminalTabId || openedTopics.has(topic.id)) continue;
     const hostId = topic.host?.hostId;
     if (hostId && !hostById.has(hostId)) continue;
     // 既不是主机对话、也不是终端页创建的会话 → 属于聊天页，不在这里列。
@@ -147,6 +198,9 @@ export function buildSidebarGroups(
     );
   }
 
+  for (const group of byKey.values()) {
+    group.items.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  }
   return Array.from(byKey.values()).sort((a, b) => {
     if (a.key === "local") return -1;
     if (b.key === "local") return 1;

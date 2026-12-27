@@ -16,6 +16,14 @@ export type HostConnectTarget =
   | { kind: "host"; hostId: string }
   | { kind: "quick"; host: SshHost };
 
+export function publicTerminalTarget(target?: HostConnectTarget) {
+  if (target?.kind !== "quick") return target;
+  const { host, user, port, proxyJump } = target.host;
+  // A direct connection must never silently replace a jump host.
+  if (proxyJump) throw new Error("请先保存带跳板的 SSH 主机");
+  return { kind: "quick", host: { host, user, port } };
+}
+
 export interface OpenedTerminalSession {
   tabId: string;
   title: string;
@@ -89,11 +97,13 @@ function connectionAgent(agentId?: string) {
 
 export async function connectHostWorkspace(target: HostConnectTarget, options: { agentId?: string } = {}) {
   const agentId = connectionAgent(options.agentId).id;
+  // Validate the route before opening a live terminal.
+  publicTerminalTarget(target);
   const opened = await requestOpenTerminalSession(target);
-  return createBoundTopic(opened, { agentId });
+  return createBoundTopic(opened, { agentId, target });
 }
 
-async function createBoundTopic(opened: OpenedTerminalSession, options: { agentId?: string; forDiagnosis?: boolean }) {
+async function createBoundTopic(opened: OpenedTerminalSession, options: { agentId?: string; target?: HostConnectTarget; forDiagnosis?: boolean }) {
   const agent = connectionAgent(options.agentId);
   const result = (await window.electronAPI.invoke("chat:topics:create", {
     name: opened.title,
@@ -102,6 +112,7 @@ async function createBoundTopic(opened: OpenedTerminalSession, options: { agentI
     knowledgeBaseIds: agent.knowledgeBaseIds,
     origin: "terminal",
     terminalTabId: opened.tabId,
+    terminalTarget: publicTerminalTarget(options.target),
   })) as { ok?: boolean; topic?: ChatTopic; error?: string };
   if (!result?.ok || !result.topic) {
     throw new Error(result?.error || "创建对话失败");
@@ -125,7 +136,11 @@ export async function ensureBoundTopic(tabId: string) {
   if (current && current !== `terminal:${tabId}` && current !== `chat:${topic?.id}`) throw new Error("终端已切换");
   if (!topic) {
     if (matches.length) throw new Error("请先打开要使用的绑定对话");
-    return createBoundTopic({ tabId, title: "终端排障" }, { forDiagnosis: true });
+    const group = getWorkspaceNav().terminal.groups.find(g => g.items.some(item => item.tabId === tabId));
+    const target: HostConnectTarget | undefined = group?.hostId ? { kind: "host", hostId: group.hostId }
+      : group?.quickHost ? { kind: "quick", host: group.quickHost }
+      : group?.kind === "local" ? { kind: "local" } : undefined;
+    return createBoundTopic({ tabId, title: "终端排障" }, { forDiagnosis: true, target });
   }
   openWorkspaceTab("terminal", tabId, false);
   openWorkspaceTab("chat", topic.id, false);
@@ -138,6 +153,10 @@ export async function openBoundHostSession(tabId: string, focus: "left" | "right
   const store = (await window.electronAPI.invoke("chat:topics:list")) as { topics?: ChatTopic[] };
   const topic = (store.topics || []).find((item) => item.terminalTabId === tabId && (!expectedTopicId || item.id === expectedTopicId));
   if (expectedTopicId && !topic) throw new Error("绑定对话已变化，请重新选择");
+  if (topic && !getWorkspaceNav().terminal.groups.some(g => g.items.some(i => i.tabId === tabId))) {
+    window.dispatchEvent(new CustomEvent("terminal:restore-topic", { detail: topic }));
+    await waitForTerminalTab(tabId);
+  }
   openWorkspaceTab("terminal", tabId, false);
   window.dispatchEvent(new CustomEvent("terminal:select", { detail: tabId }));
   if (!topic) {

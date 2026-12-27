@@ -289,6 +289,46 @@ function registerChatSessionHandlers({
   const PERSONAL_ASSISTANT_ID = 'personal-assistant';
   const LEGACY_ASSISTANT_IDS = new Set(['terminal-assistant', 'host-assistant']);
   const CHAT_MODES = new Set(['normal', 'smart', 'plan', 'full-auto']);
+  // Old tab IDs distinguish local shells from SSH, but do not identify an
+  // SSH endpoint. A title is editable and is never a connection identity.
+  function bindingFor(target, tabId) {
+    if (!target) return { kind: /^tab_\d+_/.test(tabId) ? 'local' : 'unassigned' };
+    if (target.kind === 'local') return { kind: 'local' };
+    if (target.kind === 'host') {
+      const host = getSshHosts?.()?.find(h => h.id === target.hostId);
+      if (!host) throw Error('主机已删除，请重新选择');
+      return { kind: 'ssh', hostId: host.id, hostName: host.name || host.host, hostFingerprint: hostFingerprint(host) };
+    }
+    if (target.kind === 'quick') {
+      const { host, port = 22, user } = target.host || {};
+      if (typeof host !== 'string' || !host || typeof user !== 'string' || !user ||
+          !Number.isInteger(port) || port < 1 || port > 65535 || target.host.proxyJump) {
+        throw Error('快速连接信息无效，请选择已保存的主机');
+      }
+      return { kind: 'quick', host, port, user };
+    }
+    throw Error('无效的终端绑定');
+  }
+
+  // Read legacy views once, retaining only their presence and modification
+  // time. Opening the history list must not hydrate every conversation.
+  const history = new Map();
+  const hasContent = view => Boolean(view?.messages?.length || (typeof view?.draftInput === 'string' && view.draftInput.trim()) ||
+    view?.draftAttachments?.length || view?.draftSelectedSkillIds?.length || view?.draftSelectedHosts?.length);
+  function describeBoundTopic(topic) {
+    if (!topic.terminalTabId || !topicIdPattern.test(topic.id)) return topic;
+    const file = getSessionFilePath(topic.id);
+    let mtime;
+    try { mtime = fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs; }
+    catch { return { ...topic, hasHistory: true, terminalBinding: topic.terminalBinding || bindingFor(null, topic.terminalTabId) }; }
+    let info = history.get(topic.id);
+    if (!info || info.mtime !== mtime) {
+      info = { mtime, present: !!mtime && hasContent(readJsonOrEmpty(file, emptySession)) };
+      history.set(topic.id, info);
+    }
+    return { ...topic, terminalBinding: topic.terminalBinding || bindingFor(null, topic.terminalTabId),
+      hasHistory: info.present, updatedAt: Math.max(topic.updatedAt || 0, mtime || 0) };
+  }
 
   function resolveTopicAgentId(agentId) {
     if (typeof agentId === 'string' && agentId.trim() && !LEGACY_ASSISTANT_IDS.has(agentId)) {
@@ -354,6 +394,7 @@ function registerChatSessionHandlers({
 
   /** Abort any live stream for a topic and drop its session/tool-result/log files. */
   function deleteTopicFiles(topicId) {
+    history.delete(topicId);
     require('./sudoPasswordCache.cjs').clearTopic(topicId);
     require('./ai/agentInputRuntime.cjs').queue.clear(topicId);
     try {
@@ -489,6 +530,12 @@ function registerChatSessionHandlers({
       return { ok: false };
     }
     acknowledgeSavedInputs(topicId, processed.messages.map((m) => m.id));
+    if (store?.topics?.some(t => t.id === topicId && t.terminalTabId)) {
+      const present = hasContent(processed);
+      const changed = present !== Boolean(history.get(topicId)?.present);
+      history.set(topicId, { mtime: fs.statSync(filePath, { throwIfNoEntry: false })?.mtimeMs, present });
+      if (changed) return { ok: true, historyChanged: true };
+    }
     return { ok: true };
   });
 
@@ -546,10 +593,26 @@ function registerChatSessionHandlers({
             : (hostTopics[0]?.id ?? null),
       };
     }
-    return store;
+    return { ...store, topics: store.topics.map(describeBoundTopic) };
   });
 
-  ipcMain.handle('chat:topics:create', async (_event, { name, agentId, chatMode, knowledgeBaseIds, hostId, origin, terminalTabId }) => {
+  ipcMain.handle('chat:topics:bindTerminal', (_event, { topicId, tabId, target, expectedFingerprint }) => {
+    const store = readJsonOrEmpty(topicsIndexPath(), emptyTopicsStore);
+    const topic = store.topics.find(t => t.id === topicId);
+    if (!topic || !tabId || topic.terminalTabId !== tabId || !target) throw Error('原对话绑定已变化，请重新打开');
+    const binding = bindingFor(target, tabId);
+    if (binding.kind === 'ssh' && binding.hostFingerprint !== expectedFingerprint) {
+      throw Error('主机配置已变化，请重新确认');
+    }
+    // Forked topics can share this logical terminal. Keep their targets consistent.
+    for (const row of store.topics) {
+      if (row.terminalTabId === tabId) row.terminalBinding = binding;
+    }
+    atomicWrite(topicsIndexPath(), store);
+    return binding;
+  });
+
+  ipcMain.handle('chat:topics:create', async (_event, { name, agentId, chatMode, knowledgeBaseIds, hostId, origin, terminalTabId, terminalTarget }) => {
     migrateLegacySessionIfNeeded();
     const store = readJsonOrEmpty(topicsIndexPath(), emptyTopicsStore);
     const now = Date.now();
@@ -588,6 +651,7 @@ function registerChatSessionHandlers({
     if (!newTopic.host && typeof terminalTabId === 'string' && terminalTabId.trim()) {
       newTopic.origin = 'terminal';
       newTopic.terminalTabId = terminalTabId.trim();
+      newTopic.terminalBinding = bindingFor(terminalTarget, newTopic.terminalTabId);
     }
     store.topics.push(newTopic);
     if (newTopic.host) {
@@ -652,6 +716,7 @@ function registerChatSessionHandlers({
     if (!newTopic.host && typeof sourceTopic.terminalTabId === 'string' && sourceTopic.terminalTabId.trim()) {
       newTopic.origin = 'terminal';
       newTopic.terminalTabId = sourceTopic.terminalTabId.trim();
+      newTopic.terminalBinding = sourceTopic.terminalBinding || bindingFor(null, newTopic.terminalTabId);
     }
 
     // 复制被引用的工具结果文件到新话题目录并重写 ref，与源话题彻底解耦

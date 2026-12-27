@@ -238,10 +238,10 @@ function ChatWindow() {
 
   useEffect(() => {
     const onBound = (event: Event) => {
-      const detail = (event as CustomEvent<string | { tabId?: string; focus?: "left" | "right" }>).detail;
+      const detail = (event as CustomEvent<string | { tabId?: string; topicId?: string; focus?: "left" | "right" }>).detail;
       const tabId = typeof detail === "string" ? detail : detail?.tabId;
       const focus = typeof detail === "object" && detail?.focus === "left" ? "left" : "right";
-      if (tabId) void openBoundHostSession(tabId, focus);
+      if (tabId) void openBoundHostSession(tabId, focus, typeof detail === "object" ? detail.topicId : undefined);
     };
     window.addEventListener("host:open-bound", onBound);
     return () => window.removeEventListener("host:open-bound", onBound);
@@ -261,14 +261,14 @@ function ChatWindow() {
   const openPalette = useCallback(async () => {
     const items: CommandItem[] = [];
     try {
-      const topics = await api.invoke("chat:topics:list") as { topics?: Array<{ id: string; name?: string; origin?: string; host?: unknown; terminalTabId?: string }> };
+      const topics = await api.invoke("chat:topics:list") as { topics?: Array<{ id: string; name?: string; origin?: string; host?: unknown; hasHistory?: boolean; terminalTabId?: string }> };
       const liveTerminalIds = new Set([
         ...getWorkspaceNav().terminal.groups.flatMap((group) => group.items.map((item) => item.tabId).filter(Boolean)),
         ...(((window as Window & { __dfTerminals?: Array<{ id: string }> }).__dfTerminals || []).map((item) => item.id)),
       ]);
       for (const topic of topics.topics || []) {
         if (topic.terminalTabId) {
-          if (!liveTerminalIds.has(topic.terminalTabId)) continue;
+          if (!topic.hasHistory && !liveTerminalIds.has(topic.terminalTabId)) continue;
           items.push({ id: `bound-topic:${topic.id}:${topic.terminalTabId}`, kind: "terminal", title: topic.name || "主机", detail: "主机" });
           continue;
         }
@@ -351,7 +351,7 @@ function ChatWindow() {
       showSurface("terminal");
       if (item.id.startsWith("bound-topic:")) {
         const tabId = item.id.split(":")[2];
-        if (tabId) void openBoundHostSession(tabId, "left");
+        if (tabId) void openBoundHostSession(tabId, "left", item.id.split(":")[1]);
       } else if (item.id.startsWith("host-topic:")) {
         window.dispatchEvent(new CustomEvent("terminal:open-topic", { detail: item.id.slice("host-topic:".length) }));
       } else {

@@ -41,6 +41,12 @@ export interface HostTopicState {
   cwdByHost: Record<string, { identity: string; path: string }>;
 }
 
+export type TerminalBinding =
+  | { kind: "local" }
+  | { kind: "unassigned" }
+  | { kind: "ssh"; hostId: string; hostName: string; hostFingerprint: string }
+  | { kind: "quick"; user: string; host: string; port: number };
+
 export interface ChatTopic {
   id: string;
   name: string;
@@ -63,6 +69,8 @@ export interface ChatTopic {
   origin?: "terminal";
   /** 绑定的终端标签。连接主机后，左侧对话用它找到右侧终端会话。 */
   terminalTabId?: string;
+  terminalBinding?: TerminalBinding;
+  hasHistory?: boolean;
 }
 
 export function isBoundTerminalTopic(topic: Pick<ChatTopic, "terminalTabId">) {

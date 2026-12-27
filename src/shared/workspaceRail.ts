@@ -6,10 +6,10 @@ export interface HostRailGroup extends SidebarGroup {
 }
 
 function sessionItems(group: SidebarGroup | undefined) {
-  return (group?.items ?? []).filter((item) => item.kind !== "host-chat" && item.tabId);
+  return (group?.items ?? []).filter((item) => item.kind !== "host-chat" && (item.tabId || item.boundTabId));
 }
 
-/** 左栏主机区只列当前已打开的会话。本机和已保存主机都从连接入口打开。 */
+/** 左栏主机区合并已打开终端和可离线查看的绑定对话。 */
 export function mergeHostRailGroups(groups: SidebarGroup[], sshHosts: SshHost[]): HostRailGroup[] {
   const byKey = new Map(groups.map((group) => [group.key, group]));
   const merged: HostRailGroup[] = [];

@@ -13,8 +13,8 @@ import "@xterm/xterm/css/xterm.css";
 import "./TerminalPage.css";
 import { publishWorkspaceStatus } from "../shared/workspaceStatus";
 import { openWorkspaceSettings, publishTerminalRail } from "../shared/workspaceNav";
-import { activateWorkspaceTab } from "../shared/workspaceTabs";
-import { connectHostWorkspace, openBoundHostSession } from "../shared/hostWorkspace";
+import { activateWorkspaceTab, getWorkspaceTabs } from "../shared/workspaceTabs";
+import { connectHostWorkspace, openBoundHostSession, publicTerminalTarget, type HostConnectTarget } from "../shared/hostWorkspace";
 import { chooseReferenceTarget } from "../shared/conversationReference";
 import { setTerminalSession } from "../shared/terminalSessionRegistry";
 import AgentSettingsModal from "../components/agents/AgentSettingsModal";
@@ -41,7 +41,7 @@ import HostChatPanel from "../components/terminal/HostChatPanel";
 import TerminalSidebar from "../components/terminal/TerminalSidebar";
 import TerminalHostPicker from "../components/terminal/TerminalHostPicker";
 import {
-  buildSidebarGroups,
+  buildSidebarGroups, hostFingerprint, matchingHost, offlineTab, quickHost,
   type SidebarGroup,
   type SidebarItem,
   type Tab,
@@ -67,7 +67,7 @@ import {
 } from "../shared/terminalSettings";
 import type { CursorStyle } from "../shared/terminalSettings";
 import TerminalEmptyState from "../components/terminal/TerminalEmptyState";
-import type { ChatTopic } from "../shared/chatSession";
+import type { ChatTopic, TerminalBinding } from "../shared/chatSession";
 import { takeTerminalCommands } from "../shared/panelHandoff";
 import { abortTopicStream } from "../services/aiTransport/IpcChatTransport";
 import { pasteTerminalText } from "../shared/terminalPaste";
@@ -116,9 +116,11 @@ function TerminalInstance({
   cwd,
   launchCommand,
   sshHost,
+  expectedFingerprint,
   savedHostId,
   terminalSettings,
   onSessionReady,
+  onConnectionPhase,
   onSessionEnd,
   onSessionExit,
   onSelectionChange,
@@ -141,9 +143,11 @@ function TerminalInstance({
   cwd?: string;
   launchCommand?: string;
   sshHost?: SshHost;
+  expectedFingerprint?: string;
   savedHostId?: string;
   terminalSettings: TerminalSettings;
   onSessionReady?: (tabId: string, sessionId: string, kind: "terminal" | "ssh") => void;
+  onConnectionPhase: (id: string, phase: SshState["phase"]) => void;
   onSessionEnd?: (tabId: string, sessionId: string) => void;
   onSessionExit?: (tabId: string) => void;
   onSelectionChange?: (tabId: string, text: string, x: number, y: number) => void;
@@ -514,11 +518,14 @@ function TerminalInstance({
           const {cols,rows} = sizeForCreate();
           return api.invoke("ssh:create", {
             ...(!savedHostId && buildSshConnectionParams(host,settings.sshCredentials)),
-            ...dial,savedHostId,cols,rows,tabId,
+            ...dial,savedHostId,expectedFingerprint,cols,rows,tabId,
           });
         },
         kill: args => { void api.invoke("ssh:kill",{...args,tabId}).catch(() => {}); },
-        ready:attach, output, end, change:setConnection,
+        ready:attach, output, end, change: state => {
+          setConnection(state);
+          onConnectionPhase(tabId, state.phase);
+        },
       });
       reconnect.current = driver;
       offOutput = api.onSshOutput?.(frame => driver.output(frame), tabId);
@@ -529,7 +536,7 @@ function TerminalInstance({
       offExit = api.onPtyExit?.(({sessionId}) => {
         if (sessionId !== sessionIdRef.current) return;
         if (!launchCommand) xtermRef.current?.write("\r\n[进程已退出]\r\n");
-        end(sessionId,!!launchCommand);
+        end(sessionId,true);
       }, tabId);
       const {cols,rows} = sizeForCreate();
       void api.invoke("pty:create",{tabId,cols,rows,cwd:cwd || undefined,
@@ -553,7 +560,7 @@ function TerminalInstance({
       if (id) onSessionEnd?.(tabId,id);
       releaseView();
     };
-  }, [cwd, launchCommand, savedHostId, sshHost, onSessionEnd, onSessionExit, onSessionReady, onSelectionChange, onTitleChange, tabId, onSearchAddonReady, onSearchAddonDispose, onContextMenu, requestPasteConfirm]);
+  }, [cwd, launchCommand, expectedFingerprint, savedHostId, sshHost, onConnectionPhase, onSessionEnd, onSessionExit, onSessionReady, onSelectionChange, onTitleChange, tabId, onSearchAddonReady, onSearchAddonDispose, onContextMenu, requestPasteConfirm]);
 
   // Apply terminal settings live without recreating the terminal.
   // xterm.js 6.0 supports runtime mutation of these options.
@@ -765,6 +772,9 @@ export default function TerminalPage({
     hostId: "",
     nonce: 0,
   });
+  const restored = useRef(false);
+  const [historyReady, setHistoryReady] = useState(false);
+  const [bindingTopic, setBindingTopic] = useState<ChatTopic | null>(null);
   const [topics, setTopics] = useState<ChatTopic[]>([]);
   /** 建会话期间忽略重复触发：双击「新建对话」会留下两个空 topic。 */
   const creatingTopicRef = useRef(false);
@@ -811,7 +821,8 @@ export default function TerminalPage({
     const session = sessionMapRef.current.get(tabId);
     if (expectedId && expectedId !== session?.sessionId) return false;
     if (!session) {
-      if (tabsRef.current.find(t => t.id === tabId)?.kind !== "terminal") return false;
+      const tab = tabsRef.current.find(t => t.id === tabId);
+      if (tab?.kind !== "terminal" || tab.offline) return false;
       const queue = pendingCommandMapRef.current.get(tabId) ?? [];
       queue.push(command);
       pendingCommandMapRef.current.set(tabId, queue);
@@ -835,6 +846,11 @@ export default function TerminalPage({
     for (const command of queue) {
       api.invoke(channel, { sessionId: session.sessionId, data: command });
     }
+  }, []);
+
+  const handleConnectionPhase = useCallback((id: string, phase: SshState["phase"]) => {
+    setTabs(prev => prev.map(tab => tab.id === id && !tab.offline && tab.phase !== phase
+      ? { ...tab, phase } : tab));
   }, []);
 
   const handleSessionReady = useCallback(
@@ -881,6 +897,7 @@ export default function TerminalPage({
     if (idx < 0) return;
     const nextTabs = prev.filter((t) => t.id !== id);
     const closed = prev[idx];
+    pendingCommandMapRef.current.delete(id);
     discardDiagnosisText(id);
     forgetTerminalAgent(id);
     recoveredTabIds.current.delete(id);
@@ -930,7 +947,19 @@ export default function TerminalPage({
     if (activeTabIdRef.current === id) {
       activateTab(nextTabs[Math.max(0, idx - 1)].id);
     }
-  }, [activateTab]);
+  }, [activateTab, removeTabFromList]);
+
+  const topicsRef = useRef(topics);
+  useEffect(() => { topicsRef.current = topics; }, [topics]);
+  const disconnectBound = useCallback((tabId: string) => {
+    const topic = topicsRef.current.find(t => t.terminalTabId === tabId);
+    if (!topic) return false;
+    pendingCommandMapRef.current.delete(tabId);
+    if (activeTabIdRef.current === tabId) setSearchEntry(null);
+    void api.invoke("ai:terminal:clear_sudo", { tabId });
+    setTabs(prev => prev.map(tab => tab.id === tabId ? offlineTab(topic) : tab));
+    return true;
+  }, []);
 
   const handleSessionExit = useCallback((tabId: string) => {
     const tab = tabsRef.current.find((t) => t.id === tabId);
@@ -940,10 +969,11 @@ export default function TerminalPage({
       setAwaitingReconnect((prev) => new Set([...prev, tabId]));
       return;
     }
+    if (disconnectBound(tabId)) return;
     const autoClose = tab.kind === "ssh" || Boolean(tab.launchCommand);
     if (!autoClose) return;
     closeTabById(tabId);
-  }, [closeTabById]);
+  }, [closeTabById, disconnectBound]);
 
   useEffect(() => window.electronAPI.onTerminalContextRequest?.(({ id, tabId, sessionId, mode }) => {
     const terminal = searchRegistryRef.current.get(tabId)?.xterm;
@@ -1021,15 +1051,34 @@ export default function TerminalPage({
       // 响应结构不对时不要当成「没有任何对话」——清理 effect 会据此把已打开的
       // 对话标签全部关掉。返回 null 表示本次结果不可信，调用方保持现状。
       if (!Array.isArray(store?.topics)) return null;
-      setTopics(store.topics);
-      return store.topics;
+      // Publish readiness only after restoring the persisted terminal panes.
+      // An earlier empty snapshot makes syncWorkspaceTabs prune both split tabs.
+      const rows = store.topics;
+      if (!restored.current) {
+        restored.current = true;
+        const workspace = getWorkspaceTabs();
+        const open = workspace.tabs.filter(t => t.kind === "terminal");
+        const placeholders = open.flatMap(t => {
+          const topic = rows.find(row => row.terminalTabId === t.refId && row.hasHistory);
+          return topic ? [offlineTab(topic)] : [];
+        });
+        if (placeholders.length) {
+          setTabs(prev => [...prev, ...placeholders.filter(t => !prev.some(p => p.id === t.id))]);
+          const split = workspace.split;
+          const selected = placeholders.find(t => [workspace.activeTabId, split?.leftTabId, split?.rightTabId].includes("terminal:" + t.id));
+          setActiveTabId(prev => prev || (selected ?? placeholders[0]).id);
+        }
+        setHistoryReady(true);
+      }
+      setTopics(rows);
+      return rows;
     } catch {
       // 读失败同样保持现状，避免清空列表后连带关掉标签。
       return null;
     }
   }, []);
 
-  // 主机增删后重新拉取对话列表（主进程会级联删除该主机的对话）。
+  // 旧版独立主机对话会被级联删除，绑定终端的历史仍保留。
   const sshHostsKey = settings.sshHosts.map((h) => h.id).join(",");
   useEffect(() => {
     void refreshTopics();
@@ -1135,12 +1184,19 @@ export default function TerminalPage({
       });
       if (!ok) return;
       abortTopicStream(topic.id);
-      await api.invoke("chat:topics:delete", topic.id);
+      const deleted = await api.invoke("chat:topics:delete", topic.id) as { ok?: boolean; error?: string };
+      if (!deleted?.ok) {
+        warning(deleted?.error || "删除对话失败");
+        return;
+      }
       const tab = tabsRef.current.find(
         (t) => t.kind === "host-chat" && t.topicId === topic.id,
       );
       if (tab) closeTabById(tab.id);
-      await refreshTopics();
+      const remaining = await refreshTopics();
+      const id = topic.terminalTabId;
+      if (id && remaining && !remaining.some(t => t.terminalTabId === id) &&
+          tabsRef.current.some(t => t.id === id && t.offline)) closeTabById(id);
       window.dispatchEvent(new CustomEvent("chat:topics-changed"));
     },
     [closeTabById, confirm, refreshTopics],
@@ -1286,7 +1342,7 @@ export default function TerminalPage({
     return { tabId: newId, title: newTitle };
   }, [activateTab]);
 
-  const requestCloseTab = useCallback(async (id: string) => {
+  const requestCloseTab = useCallback(async (id: string, disconnectOnly = false) => {
     const tab = tabsRef.current.find((t) => t.id === id);
     if (!tab) return;
     if (tab.kind === "host-chat") {
@@ -1321,8 +1377,9 @@ export default function TerminalPage({
     if (remoteDrafts.has(id)) detail += "关闭后会丢失未保存的远程文件草稿。";
     if (hasReportDraft(id)) detail += "关闭后会丢失未保存的排障报告。";
     if (detail && !(await confirm({title:"关闭终端",content:detail+"确定关闭此标签页吗？"}))) return;
+    if (disconnectOnly && disconnectBound(id)) return;
     closeTabById(id);
-  }, [closeTabById, confirm]);
+  }, [closeTabById, confirm, disconnectBound]);
 
   const handleNewTerminalForGroup = useCallback(
     (group: SidebarGroup) => {
@@ -1347,6 +1404,10 @@ export default function TerminalPage({
 
   const handleSelectSidebarItem = useCallback(
     (item: SidebarItem) => {
+      if (item.boundTabId) {
+        void openBoundHostSession(item.boundTabId, "left", item.topicId).catch(e => warning(e.message));
+        return;
+      }
       if (item.tabId) {
         activateTab(item.tabId);
         const tab = tabsRef.current.find((entry) => entry.id === item.tabId);
@@ -1466,6 +1527,7 @@ export default function TerminalPage({
     () => buildSidebarGroups(tabs, topics, settings.sshHosts, activityAt).map((group) => ({
       ...group,
       items: group.items.map((item) => {
+        if (item.boundTabId) return item;
         if (item.kind === "terminal") return { ...item, title: "本机" };
         if (item.kind === "ssh") return { ...item, title: group.label };
         return item;
@@ -1473,6 +1535,43 @@ export default function TerminalPage({
     })),
     [tabs, topics, settings.sshHosts, activityAt],
   );
+
+  const resume = async (topic: ChatTopic, target?: HostConnectTarget) => {
+    const id = topic.terminalTabId!;
+    let binding = topic.terminalBinding;
+    try {
+      if (target) {
+        const host = target.kind === "host" ? settings.sshHosts.find(h => h.id === target.hostId)
+          : target.kind === "quick" ? target.host : undefined;
+        if (!host && target.kind !== "local") throw new Error("主机不存在");
+        const label = host ? hostFingerprint(host) : "本机";
+        const ok = await confirm({
+          title: "确认关联主机",
+          content: `将「${topic.name}」及共用该终端的分支关联到 ${label} 并连接？请确认历史内容适用于此主机。`,
+          okText: "关联并连接",
+        });
+        if (!ok || !tabsRef.current.some(t => t.id === id && t.offline)) return;
+        await flushSettingsSave();
+        binding = await api.invoke("chat:topics:bindTerminal", {
+          topicId: topic.id, tabId: id, target: publicTerminalTarget(target),
+          expectedFingerprint: host ? label : undefined,
+        }) as TerminalBinding;
+        window.dispatchEvent(new CustomEvent("chat:topics-changed"));
+      }
+      let next: Tab;
+      if (binding?.kind === "local") next = { id, title: "本机", kind: "terminal" };
+      else if (binding?.kind === "quick") {
+        const host = target?.kind === "quick" ? target.host : quickHost(binding);
+        next = { id, title: host.name, kind: "ssh", sshHost: host, expectedFingerprint: `${binding.user}@${binding.host}:${binding.port}` };
+      } else if (binding?.kind === "ssh" && matchingHost(binding, settings.sshHosts)) {
+        next = { id, title: binding.hostName, kind: "ssh", sshHostId: binding.hostId, expectedFingerprint: binding.hostFingerprint };
+      } else throw new Error("主机配置已变化，请重新关联");
+      pendingCommandMapRef.current.delete(id);
+      setTabs(prev => prev.map(t => t.id === id && t.offline ? next : t));
+    } catch (err) {
+      warning(err instanceof Error ? err.message : "恢复终端失败");
+    }
+  };
 
   const settingsActive = tabs.some(
     (t) => t.kind === "settings" && t.id === activeTabId,
@@ -1511,8 +1610,24 @@ export default function TerminalPage({
   };
 
   useEffect(() => {
-    publishTerminalRail({ groups, activeTabId, topicStatus, ready: true });
-  }, [groups, activeTabId, topicStatus]);
+    if (historyReady) publishTerminalRail({ groups, activeTabId, topicStatus, ready: true });
+  }, [groups, activeTabId, topicStatus, historyReady]);
+
+  useEffect(() => {
+    const restore = (event: Event) => {
+      const topic = (event as CustomEvent<ChatTopic>).detail;
+      if (!topic?.terminalTabId) return;
+      setTabs(prev => prev.some(t => t.id === topic.terminalTabId) ? prev : [...prev, offlineTab(topic)]);
+      activateTab(topic.terminalTabId);
+    };
+    const disconnect = (event: Event) => void requestCloseTab((event as CustomEvent<string>).detail, true);
+    window.addEventListener("terminal:restore-topic", restore);
+    window.addEventListener("terminal:disconnect", disconnect);
+    return () => {
+      window.removeEventListener("terminal:restore-topic", restore);
+      window.removeEventListener("terminal:disconnect", disconnect);
+    };
+  }, [activateTab, requestCloseTab]);
 
   useEffect(() => {
     const onSelectItem = (event: Event) => {
@@ -1696,6 +1811,25 @@ export default function TerminalPage({
                 />
               );
             }
+            if (tab.offline) {
+              if (!paneVisible(tab.id)) return null;
+              const topic = topics.find(t => t.terminalTabId === tab.id);
+              if (!topic) return null;
+              const binding = topic.terminalBinding;
+              const host = matchingHost(binding, settings.sshHosts);
+              const endpoint = binding?.kind === "local" ? "本机" : binding?.kind === "quick"
+                ? quickHost(binding).name : host && binding?.kind === "ssh" ? binding.hostFingerprint : "";
+              return <div key={tab.id} className={`terminal-instance active${paneFocused(tab.id) ? " focused" : ""}`}
+                data-split-side={paneOrder(tab.id) == null ? undefined : paneOrder(tab.id) === 0 ? "left" : "right"}
+                style={{ order: paneOrder(tab.id) }} onMouseDown={() => focusPaneTab(tab.id)}>
+                <div className="terminal-agent-recovery">
+                  <strong>终端已断开</strong>
+                  <p>{endpoint || (binding?.kind === "ssh" ? "原主机已删除或连接信息已更改，请重新确认目标。" : "历史对话未记录主机，请先选择连接目标。")}</p>
+                  {endpoint && <Button onClick={() => void resume(topic)}>重新连接</Button>}
+                  {(!endpoint || binding?.kind === "quick") && <Button onClick={() => setBindingTopic(topic)}>选择主机关联</Button>}
+                </div>
+              </div>;
+            }
             if (awaitingReconnect.has(tab.id)) {
               return <div key={tab.id} className={`terminal-instance${paneVisible(tab.id) ? " active" : ""}${paneFocused(tab.id) ? " focused" : ""}`} data-split-side={paneOrder(tab.id) == null ? undefined : paneOrder(tab.id) === 0 ? "left" : "right"} style={paneOrder(tab.id) == null ? undefined : { order: paneOrder(tab.id) }} onMouseDown={() => focusPaneTab(tab.id)}>
                 <div className="terminal-agent-recovery">
@@ -1718,9 +1852,11 @@ export default function TerminalPage({
                 onMouseDown={() => focusPaneTab(tab.id)}
                 cwd={tab.cwd}
                 launchCommand={tab.launchCommand}
+                expectedFingerprint={tab.expectedFingerprint}
                 savedHostId={tab.sshHostId}
                 sshHost={tab.sshHost}
                 terminalSettings={settings.terminal}
+                onConnectionPhase={handleConnectionPhase}
                 onSessionReady={handleSessionReady}
                 onSessionEnd={handleSessionEnd}
                 onSessionExit={handleSessionExit}
@@ -1791,6 +1927,15 @@ export default function TerminalPage({
         </div>
       </div>
 
+      {bindingTopic && <TerminalHostPicker
+        mode="terminal" style={{ top: "20%", left: "50%", transform: "translateX(-50%)" }}
+        sshHosts={settings.sshHosts}
+        onPickLocal={() => void resume(bindingTopic, { kind: "local" })}
+        onPickHost={hostId => void resume(bindingTopic, { kind: "host", hostId })}
+        onQuickConnect={host => void resume(bindingTopic, { kind: "quick", host })}
+        onNewConversation={() => {}} onNewLocalConversation={() => {}}
+        onClose={() => setBindingTopic(null)}
+      />}
       {picker && (
         <TerminalHostPicker
           mode={picker.mode}

@@ -1,3 +1,4 @@
+import { getTerminalSessionId, subscribeTerminalSessions } from "../shared/terminalSessionRegistry";
 import { Button, warning } from "@cherrystudio/ui";
 import {
   ChevronDown,
@@ -328,6 +329,7 @@ export default function AppRail({
                 group={group}
                 open={open}
                 query={query}
+                activeTopicId={nav.chat.activeTopicId}
                 activeTabId={nav.terminal.activeTabId}
                 surface={nav.surface}
                 topicStatus={nav.terminal.topicStatus}
@@ -407,6 +409,10 @@ export default function AppRail({
 
 function openHost(group: SidebarGroup & { hostId?: string }) {
   const first = group.items[0];
+  if (first?.boundTabId) {
+    void openBoundHostSession(first.boundTabId, "left", first.topicId).catch(e => warning(e.message));
+    return;
+  }
   if (first?.tabId) {
     void openBoundHostSession(first.tabId);
     return;
@@ -427,6 +433,7 @@ function HostGroup({
   open,
   query,
   activeTabId,
+  activeTopicId,
   surface,
   topicStatus,
   onToggle,
@@ -436,6 +443,7 @@ function HostGroup({
   open: boolean;
   query: string;
   activeTabId: string;
+  activeTopicId: string | null;
   surface: string;
   topicStatus: Record<string, { streaming: boolean; awaiting: boolean }>;
   onToggle: () => void;
@@ -460,7 +468,11 @@ function HostGroup({
             <strong>{group.label}</strong>
           </span>
         </button>
-        <span className="app-rail-host-actions">
+        {group.key !== "unassigned" && <span className="app-rail-host-actions">
+          {group.kind !== "quick" && <button type="button" title="新建主机对话" onClick={() => {
+            onOpen();
+            window.dispatchEvent(new CustomEvent("terminal:new-conversation", { detail: group.key }));
+          }}><Plus size={13} /></button>}
           <button
             type="button"
             title="再开一个终端"
@@ -472,7 +484,7 @@ function HostGroup({
           >
             <SquareTerminal size={13} />
           </button>
-        </span>
+        </span>}
         <button
           type="button"
           className="app-rail-caret-btn"
@@ -488,7 +500,8 @@ function HostGroup({
             <HostItem
               key={item.key}
               item={item}
-              active={surface === "terminal" && Boolean(item.tabId && item.tabId === activeTabId)}
+              active={surface === "chat" ? !!item.tabId && item.topicId === activeTopicId
+                : surface === "terminal" && Boolean(item.tabId && item.tabId === activeTabId)}
               status={item.topicId ? topicStatus[item.topicId] : undefined}
             />
           ))}
@@ -507,6 +520,36 @@ function HostItem({
   active: boolean;
   status?: { streaming: boolean; awaiting: boolean };
 }) {
+  const session = useSyncExternalStore(subscribeTerminalSessions, () => getTerminalSessionId(item.tabId));
+  const [actions, setActions] = useState(false);
+  if (item.boundTabId) {
+    const connected = !!session;
+    const state = connected ? "已连接" : item.offline || item.connectionFailed ? "离线" : "连接中";
+    const date = item.updatedAt ? new Date(item.updatedAt).toLocaleString("zh-CN", {
+      month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit",
+    }) : "";
+    const action = (name: string, detail: unknown) => {
+      setActions(false);
+      window.dispatchEvent(new CustomEvent(name, { detail }));
+    };
+    return <div className="app-rail-history" onBlur={e => {
+      if (!e.currentTarget.contains(e.relatedTarget as Node)) setActions(false);
+    }}>
+      <div className={`app-rail-child${active ? " active" : ""}`}>
+        <button type="button" className="app-rail-history-open" title={item.title}
+          onClick={() => void openBoundHostSession(item.boundTabId!, "left", item.topicId).catch(e => warning(e.message))}>
+          <span>{item.title}</span>
+          <small>{state} · {date}</small>
+        </button>
+        <button type="button" title="会话操作" aria-expanded={actions} onClick={() => setActions(!actions)}>⋯</button>
+      </div>
+      {actions && <div className="app-rail-history-actions">
+        {item.tabId && !item.offline && <button onClick={() => action("terminal:disconnect", item.tabId)}>断开</button>}
+        {item.tabId && <button onClick={() => action("terminal:delete-item", item)}>关闭</button>}
+        <button onClick={() => action("terminal:delete-item", { ...item, kind: "host-chat" })}>删除对话</button>
+      </div>}
+    </div>;
+  }
   return (
     <button
       type="button"

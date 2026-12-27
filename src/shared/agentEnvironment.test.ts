@@ -83,6 +83,21 @@ describe('runtime bindings and execution boundary', () => {
     expect(() => resolveAgentEnvironment({ topicId: 'chat-1', terminalSessionId: 'ssh_test', hostConversationService: bound })).toThrow(/终端对话标识/);
   });
 
+  it('rejects a replacement connection to another endpoint even when the logical tab matches', () => {
+    const binding = { kind: 'ssh', hostId: 'saved', hostFingerprint: 'ops@box:22' };
+    const session = { tabId: 'tab', savedHostId: 'saved', savedHostFingerprint: binding.hostFingerprint };
+    const env = resolveAgentEnvironment({
+      topicId: 'bound', terminalSessionId: 'ssh_live',
+      getSessionService: () => ({ getOwnedSession: () => session }),
+      hostConversationService: {
+        getTopic: () => ({terminalTabId:'tab', terminalBinding:binding}),
+        resolveTerminalRuntime: () => ({ assertValid: () => {} }),
+      },
+    });
+    session.savedHostFingerprint = 'ops@new:22';
+    expect(() => env.assertValid()).toThrow(/不匹配/);
+  });
+
   it('validates terminal ownership and rechecks liveness before each tool', async () => {
     const sender = {}; let alive = true;
     const session = { savedHostId: 'h1' };

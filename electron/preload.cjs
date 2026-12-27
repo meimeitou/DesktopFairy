@@ -50,6 +50,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       'chat:log:load',
       'chat:topics:list',
       'chat:topics:create',
+      'chat:topics:bindTerminal',
       'chat:topics:fork',
       'chat:topics:delete',
       'chat:topics:rename',

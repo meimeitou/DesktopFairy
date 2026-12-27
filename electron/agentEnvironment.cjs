@@ -26,8 +26,18 @@ function resolveAgentEnvironment({
     const assertValid = () => {
       const current = service.getOwnedSession(terminalSessionId, sender);
       if (current.tabId && !drawerTopic) {
-        const bound = hostConversationService.getTopic(topicId)?.terminalTabId;
-        require('./terminalSessionState.cjs').assertTab(current, bound);
+        const bound = hostConversationService.getTopic(topicId);
+        require('./terminalSessionState.cjs').assertTab(current, bound?.terminalTabId);
+        const binding = bound?.terminalBinding;
+        if (binding) {
+          const remote = terminalSessionId.startsWith('ssh_');
+          const matches = binding.kind === 'local' ? !remote :
+            binding.kind === 'ssh' ? remote && current.savedHostId === binding.hostId &&
+              current.savedHostFingerprint === binding.hostFingerprint :
+            binding.kind === 'quick' && remote && !current.savedHostId &&
+              current.remoteUser === binding.user && current.remoteHost === binding.host && current.remotePort === binding.port;
+          if (!matches) throw new Error('终端连接与对话主机不匹配，请重新连接');
+        }
       }
       return current;
     };

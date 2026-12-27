@@ -400,7 +400,8 @@ export default function ChatPage({
         state.selectedSkillIds,
       ),
     );
-    const saved = await api.invoke("chat:session:save", { topicId: tid, session }) as { ok?: boolean };
+    const saved = await api.invoke("chat:session:save", { topicId: tid, session }) as { ok?: boolean; historyChanged?: boolean };
+    if (saved?.historyChanged) window.dispatchEvent(new CustomEvent("chat:topics-changed"));
     // A trimmed save is not a complete replacement for the live conversation.
     if (!saved?.ok || state.streaming || session.messages.length !== state.messages.length ||
         session.messages.some((message, i) => message !== state.messages[i])) return;
@@ -511,7 +512,7 @@ export default function ChatPage({
         ? paneId
         : sorted.some((t) => t.id === store.activeId)
           ? store.activeId
-          : (sorted[0]?.id ?? null);
+          : (sorted.find(isAgentRailTopic)?.id ?? null);
       setActiveTopicId(activeId);
       if (activeId) {
         await loadSessionForTopic(activeId);
@@ -555,7 +556,7 @@ export default function ChatPage({
       if (current && sorted.some((t) => t.id === current)) return;
       const nextId = sorted.some((t) => t.id === store.activeId)
         ? store.activeId
-        : (sorted[0]?.id ?? null);
+        : (sorted.find(isAgentRailTopic)?.id ?? null);
       setActiveTopicId(nextId);
       if (nextId && !topicStatesRef.current[nextId]) await loadSessionForTopic(nextId);
     } catch {
@@ -1458,6 +1459,7 @@ export default function ChatPage({
         if (state.messages.length === 0) {
           const autoTitle = generateTopicTitle(text);
           void api.invoke("chat:topics:rename", { topicId, name: autoTitle }).then(() => {
+            if (topic?.terminalTabId) window.dispatchEvent(new CustomEvent("chat:topics-changed"));
             setTopics((prev) => prev.map((t) => t.id === topicId
               ? { ...t, name: autoTitle, updatedAt: Date.now() }
               : t));
@@ -1996,6 +1998,7 @@ export default function ChatPage({
             void submitTerminalDiagnosis({ ...draft, label: draft.label + "\n" + draft.question.trim() })
               .catch((e) => warning(e.message));
           }} /> : <ChatInputBar key={activeTopicId}
+          terminalOffline={Boolean(activeTopic?.terminalTabId && !activeSession)}
           mcp={activeTopicId && topicAgent ? { topicId: activeTopicId, defaultServerIds: topicAgent.mcpServerIds, streaming } : undefined}
           awaitingInteraction={getPendingInteractions(messages).length > 0}
           interactionPanel={<AgentInteractionPanel sessionId={`chat:${activeTopicId}`} messages={messages} visible={visible}
