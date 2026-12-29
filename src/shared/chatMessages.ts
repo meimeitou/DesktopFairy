@@ -378,7 +378,7 @@ function isTerminalToolStatus(status: ChatMsg["toolStatus"] | undefined): boolea
  */
 export function buildAgentHistoryMessages(messages: ChatMsg[]): ApiMessage[] {
   const filtered = filterAfterContextClear(messages).filter(
-    (m) => m.type !== "clear" && !m.error,
+    (m) => m.type !== "clear" && !m.error && !m.toolCallId?.startsWith("df-memory-"),
   );
   const result: ApiMessage[] = [];
   let i = 0;

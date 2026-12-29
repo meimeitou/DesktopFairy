@@ -88,7 +88,7 @@ function approvalExtension(toolDeps, signal, appTools, extensionTools) {
 
 async function createPiAgentStream({
   messages, topicId, compact, continueRun, contextEpoch, rewindMessageId, userMessageId,
-  extensionSettings, queuedInitialInput, inputs, systemPrompt, apiConfig,
+  extensionSettings, memoryContext, queuedInitialInput, inputs, systemPrompt, apiConfig,
   toolDefinitions, terminalContextTool, toolDeps, mcpServers = [], maxTurns, reasoningEffort, signal,
 }) {
   const sdk = await import('@earendil-works/pi-coding-agent');
@@ -128,7 +128,15 @@ async function createPiAgentStream({
         const appTools = new Set(customTools.map((tool) => tool.name));
         const extensionTools = new Set();
         const todoEnabled = toolDefinitions.some((tool) => tool.function.name === 'TodoWrite');
-        const selectedExtensions = (Array.isArray(extensionSettings) ? extensionSettings : [])
+        const entries = Array.isArray(extensionSettings) ? extensionSettings : [];
+        const extensionFactories = [approvalExtension(toolDeps, runSignal, appTools, extensionTools)];
+        if (memoryContext && !compact && !toolDeps.diagnostic && !toolDeps.diagnosisGuard) {
+          const { loadMemory, createMemoryExtension } = require('./plugins/piMemory.cjs');
+          const directory = path.join(scratch, 'memory');
+          const library = await loadMemory(sdk, directory);
+          extensionFactories.push(createMemoryExtension({ library, directory, context: memoryContext, deps: toolDeps, signal: runSignal }));
+        }
+        const selectedExtensions = entries
           .filter((entry) => entry?.enabled === true && typeof entry.path === 'string' && path.isAbsolute(entry.path))
           .map((entry) => entry.path);
         const settingsManager = sdk.SettingsManager.inMemory({
@@ -155,17 +163,17 @@ async function createPiAgentStream({
           noContextFiles: true, noSkills: true, noPromptTemplates: true, noThemes: true,
           additionalSkillPaths: skillResources.skills.map(({ filePath }) => filePath),
           additionalExtensionPaths: [...new Set([...(todoEnabled ? [TODO_PATH] : []), ...selectedExtensions])],
-          extensionFactories: [approvalExtension(toolDeps, runSignal, appTools, extensionTools)],
+          extensionFactories,
         });
         await resourceLoader.reload();
         const { extensions, errors } = resourceLoader.getExtensions();
-        if (errors.length) throw new Error(`Pi 扩展加载失败：${errors[0].error}`);
+        if (errors.length) throw new Error(`Pi 插件加载失败：${errors[0].error}`);
         const reserved = new Set([
           ...CLAUDE_CODE_BUILTIN_TOOLS.map(({ id }) => id), ...appTools, ...PI_LOCAL_TOOL_NAMES, 'powershell', 'terminal_context',
         ]);
         for (const extension of extensions) {
           for (const name of extension.tools.keys()) {
-            if (name.startsWith('mcp__') || (name === 'todo' && extension.resolvedPath !== TODO_PATH) || reserved.has(name) || extensionTools.has(name)) throw new Error(`Pi 扩展工具名称冲突：${name}`);
+            if (name.startsWith('mcp__') || (name === 'todo' && extension.resolvedPath !== TODO_PATH) || reserved.has(name) || extensionTools.has(name)) throw new Error(`Pi 插件工具名称冲突：${name}`);
             extensionTools.add(name);
           }
         }

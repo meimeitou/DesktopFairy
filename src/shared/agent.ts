@@ -36,8 +36,6 @@ export interface AgentConfig {
   modelName: string;
   /** SOUL.md — agent's purpose, personality and execution rules. */
   soul: string;
-  /** USER.md — user's profile, preferences and habits. */
-  user: string;
   /** Opt-out: disabled builtin tool ids (single set, context rules applied on top) */
   disabledToolIds: string[];
   /** Missing key uses environment default; true/false are explicit user preferences. */
@@ -143,36 +141,6 @@ export function upgradeDefaultPersonalSoul(soul: string): string {
     : soul;
 }
 
-export const DEFAULT_USER_TEMPLATE = `# 用户档案
-
-## 基本信息
-
-- **称呼**：（你的名字）
-- **时区**：（例如 UTC+8）
-- **语言**：中文
-
-## 偏好
-
-### 沟通风格
-- [ ] 随意自然
-- [ ] 专业正式
-- [ ] 偏技术
-
-### 回复长度
-- [ ] 简洁扼要
-- [ ] 详细解释
-- [ ] 视问题而定
-
-## 工作背景
-
-- **主要角色**：（你的身份，如开发者、设计师）
-- **正在做的项目**：
-- **常用工具**：
-
-## 特别说明
-
-（任何希望智能体记住的习惯或要求）`;
-
 export const BUILTIN_AGENT_TOOLS = getBuiltinToolCatalog("confirm");
 export const HOST_ASSISTANT_ID = "host-assistant";
 
@@ -194,7 +162,6 @@ export const TERMINAL_DEFAULT_DISABLED_TOOL_IDS = [
 export const LEGACY_TERMINAL_SOUL = environmentPolicy.legacyTerminalSoul;
 
 export const DEFAULT_TERMINAL_SOUL = environmentPolicy.terminalSoul;
-export const DEFAULT_TERMINAL_USER_TEMPLATE = environmentPolicy.terminalUserTemplate;
 
 /** Upgrade known defaults only; an edited SOUL belongs to the user. */
 export function upgradeDefaultTerminalSoul(soul: string): string {
@@ -227,7 +194,6 @@ export function createPersonalAssistantDefaults(
     providerId: "openai",
     modelName: "gpt-4o-mini",
     soul: DEFAULT_SOUL,
-    user: "",
     disabledToolIds: PERSONAL_DEFAULT_DISABLED_TOOL_IDS,
     toolOverrides: {},
     mcpServerIds: [],
@@ -253,7 +219,6 @@ export function createTerminalAssistantDefaults(
     providerId: "openai",
     modelName: "gpt-4o-mini",
     soul: DEFAULT_TERMINAL_SOUL,
-    user: "",
     disabledToolIds: [],
     toolOverrides: {},
     mcpServerIds: [],
@@ -318,7 +283,6 @@ export function createHostAssistantDefaults(
     providerId: "openai",
     modelName: "gpt-4o-mini",
     soul: DEFAULT_HOST_SOUL,
-    user: "",
     disabledToolIds: HOST_DEFAULT_DISABLED_TOOL_IDS,
     mcpServerIds: [],
     enabledSkillIds: [],
@@ -365,7 +329,6 @@ function pickTypedAgentFields(
     out.modelName = f.modelName;
   }
   if (typeof f.soul === "string" && f.soul.trim()) out.soul = f.soul;
-  if (typeof f.user === "string") out.user = f.user;
   if (f.toolOverrides && typeof f.toolOverrides === "object" && !Array.isArray(f.toolOverrides)) {
     out.toolOverrides = f.toolOverrides;
   }
@@ -468,7 +431,6 @@ export function normalizeAgentConfig(
       }
       return base.soul;
     })(),
-    user: typeof raw.user === "string" ? raw.user : base.user,
     disabledToolIds: normalizeDisabledToolIds(
       raw.disabledToolIds,
       base.disabledToolIds,

@@ -63,7 +63,7 @@ function getOpenAiToolParameters(toolId) {
       return {
         type: 'object',
         properties: {
-          field: { type: 'string', enum: ['soul', 'user'] },
+          field: { type: 'string', enum: ['soul'] },
           action: { type: 'string', enum: ['replace', 'append'] },
           content: { type: 'string' },
         },

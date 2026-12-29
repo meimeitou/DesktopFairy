@@ -1,3 +1,5 @@
+import { useViewportMenu } from "../../hooks/useViewportMenu";
+import { createPortal } from "react-dom";
 import { Button } from "@cherrystudio/ui";
 import { ChevronDown, MessageSquare, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 
@@ -55,6 +57,7 @@ export default function AgentChatSidebar({
   });
   const [agentMenu, setAgentMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [confirmDeleteTopic, setConfirmDeleteTopic] = useState<{ id: string; x: number; y: number } | null>(null);
+  const confirmRef = useViewportMenu(confirmDeleteTopic);
   const [confirmDeleteAgentId, setConfirmDeleteAgentId] = useState<string | null>(null);
 
   const agents = getChatAgents(settings);
@@ -283,10 +286,10 @@ export default function AgentChatSidebar({
         </>
       )}
 
-      {confirmDeleteTopic && (
+      {confirmDeleteTopic && createPortal(
         <div
           className="topic-confirm-anchor"
-          style={{ left: confirmDeleteTopic.x, top: confirmDeleteTopic.y }}
+          ref={confirmRef}
         >
           <div
             className="topic-menu-backdrop"
@@ -310,10 +313,11 @@ export default function AgentChatSidebar({
               </Button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
 
-      {confirmAgent && (
+      {confirmAgent && createPortal(
         <div
           className="topic-menu-backdrop"
           onClick={() => setConfirmDeleteAgentId(null)}
@@ -338,7 +342,8 @@ export default function AgentChatSidebar({
               </Button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </aside>
   );

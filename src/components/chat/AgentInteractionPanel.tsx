@@ -5,7 +5,8 @@ import type { ChatMsg } from "../../shared/chatMessages";
 import { getToolDisplayName } from "../../shared/toolCallDisplay";
 import AskUserQuestionCard from "./agentTools/AskUserQuestionCard";
 import ToolPermissionCard from "./agentTools/ToolPermissionCard";
-import { type AskUserAnswers } from "./agentTools/askUserQuestionParse";
+import MemoryQuestion from "./agentTools/MemoryQuestion";
+import { getMemoryQuestion, type AskUserAnswers } from "./agentTools/askUserQuestionParse";
 import {
   getPendingInteractions, isInteractionCompleted, markInteractionCompleted, pruneQuestionDrafts,
 } from "./agentTools/interactionState";
@@ -78,6 +79,18 @@ export default function AgentInteractionPanel({
   const ready = current.toolStatus === "awaiting_approval" || current.toolStatus === "awaiting_input";
   const title = ready ? (isQuestion ? "等待回答" : "等待审批") : "正在准备问题";
   const submitting = pendingId === currentKey || (!!current.toolApprovalId && submittingApprovalId === current.toolApprovalId);
+
+  const memory = getMemoryQuestion(current);
+  const approvalId = current.toolApprovalId;
+  if (memory && approvalId) {
+    return <>
+      <MemoryQuestion key={approvalId} {...memory} approvalId={approvalId} disabled={submitting}
+        onChoice={(choice, draft) => void respond(() => onAnswer(approvalId, {
+          [memory.question]: choice, ...(draft ? { draft: JSON.stringify(draft) } : {}),
+        }))} />
+      {failure?.key === currentKey && <p className="agent-interaction-error" role="alert">{failure.text}</p>}
+    </>;
+  }
 
   return (
     <section className="agent-interaction-panel" aria-label={title}>

@@ -1,6 +1,6 @@
 import type { SelectedHost } from "../../shared/hostSelection";
 import { Button, NormalTooltip, error, warning } from "@cherrystudio/ui";
-import { Camera, CircleStop, Eraser, MessageSquare, Send, Upload } from "lucide-react";
+import { Camera, CircleStop, Eraser, MessageSquare, ArrowUp, Upload } from "lucide-react";
 import {
   memo,
   useCallback,
@@ -454,7 +454,7 @@ function ChatInputBar({
             />
           )}
           {streaming && <NormalTooltip content="发送补充 (Enter)" side="top">
-            <Button variant="ghost" className="chat-send-btn" onClick={onSend} disabled={!canSend} aria-label="发送补充"><Send size={16} /></Button>
+            <Button variant="ghost" className="chat-send-btn" onClick={onSend} disabled={!canSend} aria-label="发送补充"><ArrowUp size={21} /></Button>
           </NormalTooltip>}
           {streaming ? (
             <NormalTooltip content="停止生成" side="top">
@@ -462,7 +462,7 @@ function ChatInputBar({
             </NormalTooltip>
           ) : (
             <NormalTooltip content="发送消息 (Enter)" side="top">
-              <Button variant="ghost" className="chat-send-btn" onClick={onSend} disabled={!canSend} aria-label="发送消息"><Send size={16} /></Button>
+              <Button variant="ghost" className="chat-send-btn" onClick={onSend} disabled={!canSend} aria-label="发送消息"><ArrowUp size={21} /></Button>
             </NormalTooltip>
           )}
         </div>

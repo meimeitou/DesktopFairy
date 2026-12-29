@@ -47,6 +47,16 @@ function resolveChatWindowPositionNearPoint(screen, chatWindow, refPoint) {
   return clampToWorkArea(x, y, chatW, chatH, workArea);
 }
 
+// Chat anchors to the model when it becomes ready. Center the pair on launch
+// so the always-on-top model doesn't cover the middle of the workspace.
+function resolveStartupModelPosition(workArea, model, chatWidth) {
+  const pairWidth = chatWidth + CHAT_GAP + model.width;
+  const right = workArea.x + workArea.width - model.width;
+  const x = right - Math.max(0, (workArea.width - pairWidth) / 2);
+  const y = workArea.y + (workArea.height - model.height) / 2;
+  return clampToWorkArea(x, y, model.width, model.height, workArea);
+}
+
 /** Place chat window beside the Live2D main window on the display the user is on. */
 function resolveChatWindowPosition(screen, mainWindow, chatWindow, refPoint, options = {}) {
   const { anchor = 'main' } = options;
@@ -150,6 +160,7 @@ function hideChatWindow(chatWindow) {
 }
 
 module.exports = {
+  resolveStartupModelPosition,
   resolveChatWindowPosition,
   resolveChatWindowPositionNearPoint,
   positionChatWindowNearMain,

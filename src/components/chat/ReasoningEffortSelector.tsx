@@ -1,3 +1,5 @@
+import { useAnchoredPanel } from "../../hooks/useAnchoredPanel";
+import { Brain, ChevronDown } from "lucide-react";
 import { Button } from "@cherrystudio/ui";
 
 import { useState, useRef, useEffect, useId } from "react";
@@ -17,37 +19,17 @@ const LABELS: Record<ReasoningEffort, string> = {
 
 export default function ReasoningEffortSelector({ value, onChange, disabled = false }: Props) {
   const [open, setOpen] = useState(false);
-  const hostRef = useRef<HTMLDivElement>(null);
   const sliderRef = useRef<HTMLInputElement>(null);
   const panelId = useId();
   const isDefault = value === "default";
   const index = LEVELS.indexOf(value);
   const visible = open && !disabled;
+  const panelRef = useAnchoredPanel(visible, {
+    align: "end", width: 200, gap: 8, onDismiss: () => setOpen(false),
+  });
 
   useEffect(() => {
-    if (!visible) return;
-    sliderRef.current?.focus();
-    const onDocClick = (event: MouseEvent) => {
-      if (hostRef.current && !hostRef.current.contains(event.target as Node)) setOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        setOpen(false);
-        hostRef.current?.querySelector<HTMLButtonElement>(".reasoning-effort-trigger")?.focus();
-      }
-    };
-    const onFocusOut = (event: FocusEvent) => {
-      if (hostRef.current && !hostRef.current.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", onDocClick);
-    document.addEventListener("keydown", onKeyDown);
-    document.addEventListener("focusin", onFocusOut);
-    return () => {
-      document.removeEventListener("mousedown", onDocClick);
-      document.removeEventListener("keydown", onKeyDown);
-      document.removeEventListener("focusin", onFocusOut);
-    };
+    if (visible) sliderRef.current?.focus({ preventScroll: true });
   }, [visible]);
 
   const selectLevel = (position: number) => {
@@ -55,12 +37,12 @@ export default function ReasoningEffortSelector({ value, onChange, disabled = fa
   };
 
   return (
-    <div className="reasoning-effort-selector" ref={hostRef}>
+    <div className="reasoning-effort-selector">
       <Button variant="ghost" size="sm" className={`reasoning-effort-trigger${visible ? " open" : ""}`} onClick={() => setOpen((previous) => !previous)} disabled={disabled} title={`思考强度：${LABELS[value]}`} aria-label={`思考强度：${LABELS[value]}`} aria-haspopup="dialog" aria-expanded={visible} aria-controls={visible ? panelId : undefined}>
-        {LABELS[value]}
+        <Brain size={15} /> {LABELS[value]} <ChevronDown size={12} />
       </Button>
       {visible && (
-        <div id={panelId} className="reasoning-effort-panel" role="dialog" aria-label="思考强度">
+        <div id={panelId} ref={panelRef} className="reasoning-effort-panel" role="dialog" aria-label="思考强度">
           <div className="reasoning-effort-panel-header">
             <span>思考强度</span>
           </div>

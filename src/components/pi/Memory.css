@@ -1,0 +1,163 @@
+:is(.memoryView,.memDialog,.pi-memory-card,.memory-history) { --mblue:#3565b3; --mbluebg:#eaf2ff; --mgold:#94611f; --mgoldbg:#fff3de; --mint:#187962; --mintbg:#e2f7f1; --m-danger:#c93d52 }
+.dark :is(.memoryView,.memDialog,.pi-memory-card,.memory-history),.dark:is(.memoryView,.memDialog,.pi-memory-card,.memory-history) { --mblue:#a4c6ff; --mbluebg:#293a5c; --mgold:#eac88e; --mgoldbg:#463929; --mint:#76ddc2; --mintbg:#203f3d; --m-danger:#ff9aae }
+.mGlyph.purple,.mBadge.purple { --mc:var(--iris); --mb:var(--iris-tint) }
+.mGlyph.mint,.mBadge.mint { --mc:var(--mint); --mb:var(--mintbg) }
+.mGlyph.blue,.mBadge.blue { --mc:var(--mblue); --mb:var(--mbluebg) }
+.mGlyph.gold,.mBadge.gold { --mc:var(--mgold); --mb:var(--mgoldbg) }
+.pi-detail.memoryView { padding-top:2px; padding-bottom:0; display:flex; flex-direction:column; overflow:hidden; container:mem / inline-size }
+.memoryView .pi-identity { flex:none; gap:14px; padding:1px 0 }
+.memoryView .pi-identity>div { line-height:1.45; min-width:80px }
+.memoryView .pi-identity h2 { font-size:21px; font-weight:640; letter-spacing:-.4px; margin:0 }
+.memoryView .pi-identity small { font-size:12.5px; color:var(--bone-400) }
+.memoryView>.pi-tabs.memTabs { gap:26px; margin:20px 0 0; overflow:auto; scrollbar-width:none; flex-shrink:0 }
+#memBody { display:flex; flex-direction:column; min-height:0; flex:1; overflow:auto; scrollbar-width:thin }
+#memBody>p { margin-bottom:2px }
+.memTools { flex:none; gap:10px; padding:18px 0 10px }
+.memTools .search { margin:0; flex:1; min-width:50px; display:flex; gap:6px; align-items:center }
+.memTools button,.memTools .search { height:35px; border-radius:9px; font-size:13px }
+.memTools button { gap:6px; padding:6px 12px }
+#mRows { flex:1; overflow:auto; scrollbar-width:thin; scrollbar-color:#9fa2bb4f transparent; min-height:128px }
+.mItem { gap:1px; border-bottom:1px solid var(--hairline); padding:0 3px 0 5px }
+.mItem:hover,.mMatch:hover { background:var(--surface-soft); border-radius:8px }
+.mItem:last-child { border:0 }
+.mOpen { background:none; flex:1; gap:13px; white-space:normal; align-items:center; padding:15px 12px 15px 0 }
+.mText { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; line-height:1.6; font-size:14px; font-weight:470 }
+.mSub,.mBadge,.mGlyph,.mSafety,.mDoc { display:flex; align-items:center }
+.mSub { margin-top:5px; gap:10px }
+.mSub small { font-size:11.8px }
+.mBadge,.mGlyph { flex-shrink:0; color:var(--mc); background:var(--mb); line-height:1.6; white-space:nowrap }
+.mBadge { padding:1px 7px; font-size:11.8px; gap:5px; font-weight:510; border-radius:6px; width:max-content }
+.mGlyph { height:37px; width:37px; justify-content:center; border-radius:11px }
+.mItem .i { color:var(--bone-500); padding:8px }
+.mItem .i:hover,.mItem .restore { color:var(--iris); background:var(--iris-tint) }
+.mItem .mDelete:hover,.mActions .mDelete { color:var(--m-danger); background:color-mix(in srgb,var(--m-danger) 9%,transparent) }
+.mFoot { border-top:1px solid var(--hairline); padding:12px 2px 2px; color:var(--bone-500); font-size:12px; gap:6px }
+.mNote { display:flex; gap:9px; align-items:flex-start; margin:14px 0 0; background:var(--surface-soft); color:var(--bone-400); border-radius:10px; padding:11px 14px; font-size:13px; line-height:1.65 }
+.mNote svg { margin-top:2px; color:var(--iris) }
+.memTools+.mNote { margin:0 0 6px }
+.mDoc { gap:5px; color:var(--iris); margin:15px 0; text-decoration:none; font-size:13px }
+.mSetting { gap:18px; padding:15px 1px; border-bottom:1px solid var(--hairline) }
+.mSetting b { font-size:14px; font-weight:560 }
+.mSetting small,.previewHint { display:block; margin-top:3px; color:var(--bone-400); font-size:12.5px }
+.mSelect { background:var(--content-bg); color:var(--bone-100); font:inherit; font-size:13px; border:1px solid var(--hairline-strong); height:34px; border-radius:8px; min-width:120px; padding:0 10px; cursor:pointer; outline-color:var(--iris) }
+.previewHeading { margin:21px 0 12px; gap:7px }
+.previewHeading svg { color:var(--iris) }
+.previewHeading h3 { font-size:15px; font-weight:600 }
+.picks { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px }
+.picks label { min-width:0 }
+.picks .mSelect { width:100%; min-width:0; margin-top:5px }
+.picks small { color:var(--bone-400) }
+.mMatches { border:1px solid var(--hairline); border-radius:12px; margin:14px 0 8px; overflow:hidden }
+.mMatch { width:100%; border-radius:0; min-height:44px; font-size:13px; gap:12px; padding:10px 14px; white-space:normal; line-height:1.65 }
+.mMatch+.mMatch { border-top:1px solid var(--hairline) }
+.mMatch .grow { overflow-wrap:anywhere }
+.mMatch>svg { color:var(--bone-500) }
+.previewHint { margin-bottom:20px }
+.previewEmpty { padding:22px; text-align:center; color:var(--bone-400); font-size:13px }
+
+.memDialog .mQuote { font-size:15px; line-height:1.8; overflow-wrap:anywhere; white-space:pre-wrap; border-radius:10px; background:var(--surface-soft); padding:15px 17px; margin:2px 0 16px; max-height:35vh; overflow:auto }
+.memDialog .mMove { margin:0 0 18px }
+.memDialog .deleteMeta { margin-bottom:15px }
+.mActions { margin-top:22px }
+.mRecall { color:var(--bone-400); font-size:13px }
+.memDialog .mForm label,.mField b { font-size:13px; font-weight:570; margin:0 }
+#memText { display:block; width:100%; border:1px solid var(--hairline-strong); resize:vertical; min-height:98px; padding:12px 14px; line-height:1.7; border-radius:10px; margin-top:8px; background:var(--content-bg); font-size:14px }
+#memText:focus { outline:none; border-color:var(--iris); box-shadow:0 0 0 3px var(--iris-tint) }
+.mField { margin:20px 0 10px }
+.mOptions { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:8px }
+.mOptions button { padding:9px 7px; border-radius:9px; border:1px solid var(--hairline); justify-content:center; gap:6px; color:var(--bone-400); font-size:13px }
+.mOptions [aria-pressed=true] { border-color:var(--iris); background:var(--iris-tint); color:var(--iris); font-weight:570 }
+.mTarget { margin-top:13px; padding:10px 12px; border:1px solid var(--hairline); border-radius:10px }
+.mTarget b { font-size:13px; font-weight:530 }
+.mTarget .mGlyph { width:30px; height:30px; border-radius:8px }
+.mTarget .mSelect { min-width:196px }
+.mSafety { font-size:12px; line-height:1.6; gap:6px; color:var(--bone-400); margin:17px 0 1px }
+.mSafety svg { flex:none }
+.memDialog button:disabled { opacity:.45; cursor:default }
+
+@media(max-height:830px) { .memoryView>.pi-tabs.memTabs { margin-top:12px }
+.memTools { padding:12px 0 5px }
+.mOpen { padding-block:11px }
+.mSetting { padding:11px 0 }
+ }
+@container mem (max-width:550px) { .memoryView .pi-identity .pi-state { display:none }
+.memoryView .pi-identity { gap:9px }
+.memoryView .pi-identity h2 { font-size:18px }
+.mOpen { gap:10px; padding-right:0 }
+.mSub { gap:6px }
+.mOpen>.mGlyph { display:none }
+.memTools { gap:6px }
+.memTools button { padding:5px 8px }
+.memoryView>.pi-tabs.memTabs { gap:17px }
+.memTabs>button { font-size:13px }
+.mItem .i { padding:6px }
+.mSetting small { font-size:12px }
+ }
+@container plugins (max-width:600px) { .pi-split { display:flex; height:auto; flex-direction:column }
+.pi-detail.memoryView { display:block; flex:none; overflow:visible }
+.memoryView #memBody { overflow:visible }
+.memoryView .pi-identity { margin-top:8px }
+.memTools { flex-wrap:wrap }
+.memTools .search { flex-basis:100% }
+.memTools .addMem { margin-left:auto }
+.mSelect { min-width:100px }
+.picks { gap:5px }
+.mMatch { padding:9px; gap:8px }
+.mFoot { padding-bottom:20px }
+ }
+@media(max-width:570px) { .mOptions { grid-template-columns:1fr 1fr }
+.mTarget .mSelect { min-width:120px }
+.mSafety { align-items:flex-start }
+ }
+.memoryPolicy .mSetting { padding:10px 1px; line-height:1.45 }
+.memoryPolicy .previewHeading { margin:14px 0 9px }
+.memoryPolicy .mMatches { margin:9px 0 5px }
+.memoryPolicy .mMatch { min-height:38px; padding-block:8px }
+.memoryPolicy .previewHint { font-size:12px; line-height:1.5; margin:0 }
+@container mem (min-width:570px) {
+.memoryPolicy { display:grid; grid-template-columns:1fr 1fr; column-gap:24px }
+.memoryPolicy .mSetting:nth-child(1),.memoryPolicy .mSetting:nth-child(2) { flex-direction:column; align-items:stretch; gap:9px }
+.memoryPolicy .mSetting:nth-child(n+3),.memoryPolicy #scopePreview { grid-column:span 2 }
+ }
+.mMatch .grow { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
+.memDialog .mQuote { overscroll-behavior:contain }
+
+.memoryView :is(.memTools,.mItem,.mOpen,.mFoot,.mSetting,.previewHeading),
+.memDialog :is(.mActions,.mOptions button,.mForm,.mTarget,.mMove,.deleteMeta,.mRecall),
+.mMatch { display:flex; align-items:center }
+.mForm,.mActions { justify-content:space-between }
+.mTarget,.mMove,.deleteMeta,.mRecall { gap:9px }
+.mTarget b { margin-right:auto }
+.mFoot span,.previewHeading span,.mRecall small { margin-left:auto; margin-right:0 }
+.previewHeading span { font-size:12px; color:var(--bone-400); background:var(--hover); border-radius:6px; padding:1px 7px }
+.memoryView .grow,.mMatches .grow { min-width:0; flex:1; text-align:left }
+.mItem .i { border-radius:8px }
+.mItem .i svg { display:block }
+.mSub small { white-space:nowrap }
+.mBadge { min-width:0; max-width:100% }
+.mBadge span,.mFilter { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.mSub .mBadge,.mMatch .mBadge { max-width:55% }
+.mMatch .mBadge { max-width:42% }
+.mFilter { max-width:110px }
+.mTarget .mSelect { max-width:60% }
+.mTarget .mSelect,.mSetting .mSelect { flex-shrink:1 }
+.memDialog .mDanger { background:var(--m-danger); color:var(--content-bg) }
+.memTools .search { border:1px solid var(--hairline); padding:0 10px; color:var(--bone-500) }
+.memTools .search:focus-within { border-color:var(--iris); box-shadow:var(--focus-ring) }
+.memTools .search input[type=search] { flex:1; width:0; border:0; background:none; outline:none; box-shadow:none; padding:0; color:var(--bone-100); font-size:13px }
+.memTools .search input::placeholder { color:var(--bone-500) }
+.memDialog textarea { color:var(--bone-100) }
+.memoryView .pi-identity button { margin-left:-8px }
+.memDialog .mRecall { margin-bottom:10px }
+@container mem (max-width:425px) {
+  .memTools { flex-wrap:wrap }
+  .memTools .search { flex-basis:100% }
+  .memTools .addMem { margin-left:auto }
+  .mSetting { flex-wrap:wrap; gap:5px }
+  .mSetting .grow:has(+select) { flex-basis:100% }
+  .picks { grid-template-columns:1fr }
+  .mSub { flex-wrap:wrap }
+  .mSub .mBadge { max-width:100% }
+  .memoryView>.pi-tabs.memTabs { gap:14px }
+  .memoryView .pi-identity .pi-glyph { display:none }
+}

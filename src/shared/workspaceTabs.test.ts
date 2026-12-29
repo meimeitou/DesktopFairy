@@ -1,12 +1,16 @@
-import { beforeEach, describe, expect, it } from "vitest";
-import { getWorkspaceNav, patchWorkspaceNav, publishChatRail } from "./workspaceNav";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { openBoundHostSession } from "./hostWorkspace";
+import { createAgentTopic, getWorkspaceNav, openCreatedChatTopic, patchWorkspaceNav, publishChatRail } from "./workspaceNav";
 import {
   activateWorkspaceTab,
+  closeAllWorkspaceTabs,
   closeOtherWorkspaceTabs,
+  registerTerminalCloseHandler,
   closeWorkspaceTab,
   getWorkspaceTabs,
   moveWorkspaceTab,
   openWorkspaceTab,
+  openPiPlugins,
   reorderWorkspaceTabs,
   resetWorkspaceTabs,
   showChatDraft,
@@ -19,7 +23,7 @@ import {
   splitWorkspaceTab,
   syncWorkspaceTabs,
   tabDropIndex,
-  tabDropIndicator,
+  tabDragLayout,
   workspaceTabGroups,
 } from "./workspaceTabs";
 
@@ -41,6 +45,142 @@ describe("workspaceTabs", () => {
       loadingTopicIds: [],
       awaitingTopicIds: [],
     });
+  });
+
+  it("keeps one Pi tab selected through resource sync, splits, and closing", () => {
+    vi.stubGlobal("window", new EventTarget());
+    try {
+      openWorkspaceTab("chat", "t1");
+      openPiPlugins();
+      openPiPlugins();
+      syncWorkspaceTabs(getWorkspaceNav(), emptyBrowser);
+      expect(getWorkspaceTabs().tabs.map(tab => tab.id)).toEqual(["chat:t1", "pi:plugins"]);
+      expect(getWorkspaceTabs().activeTabId).toBe("pi:plugins");
+      expect(getWorkspaceNav().surface).toBe("pi");
+      mergeWorkspaceTabOntoPage("pi:plugins", "chat:t1", "right");
+      expect(getWorkspaceTabs().split?.rightTabId).toBe("pi:plugins");
+      clearWorkspaceSplit();
+      closeWorkspaceTab("pi:plugins");
+      expect(getWorkspaceNav().surface).toBe("chat");
+      expect(getWorkspaceTabs().activeTabId).toBe("chat:t1");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("opens only the requested chat alongside a terminal while the previous topic is still published", () => {
+    const original = getWorkspaceNav();
+    const events = new EventTarget();
+    vi.stubGlobal("window", events);
+    try {
+      patchWorkspaceNav({
+        surface: "terminal",
+        terminal: {
+          activeTabId: "term", topicStatus: {}, ready: true,
+          groups: [{
+            key: "local", kind: "local", label: "本机", meta: "", lastAt: 1,
+            items: [{ key: "tab:term", kind: "terminal", title: "本机", tabId: "term" }],
+          }],
+        },
+      });
+      publishChatRail({ ...original.chat, topics: [original.chat.topics[0]] });
+      const sync = () => syncWorkspaceTabs(getWorkspaceNav(), emptyBrowser);
+      sync();
+      const requested = vi.fn();
+      events.addEventListener("chat:create-topic", requested);
+      createAgentTopic("a1");
+      expect(requested).toHaveBeenCalledOnce();
+      sync();
+      expect(getWorkspaceTabs().tabs.map(tab => tab.id)).toEqual(["terminal:term"]);
+      events.addEventListener("workspace:open-tab", event => {
+        const { kind, refId } = (event as CustomEvent).detail;
+        openWorkspaceTab(kind, refId);
+      });
+      openCreatedChatTopic(original.chat.topics[1]);
+      sync();
+      expect(workspaceTabGroups().map(group => group.id)).toEqual(["terminal:term", "chat:t2"]);
+      expect(getWorkspaceTabs().activeTabId).toBe("chat:t2");
+    } finally {
+      vi.unstubAllGlobals();
+      patchWorkspaceNav(original);
+    }
+  });
+
+  it.each(["single", "others"])("keeps a closed bound chat out of subsequent navigation (%s)", (mode) => {
+    const original = getWorkspaceNav();
+    const bound = { ...original.chat.topics[0], terminalTabId: "term" };
+    const events = new EventTarget();
+    vi.stubGlobal("window", events);
+    try {
+      patchWorkspaceNav({
+        surface: "terminal",
+        terminal: {
+          activeTabId: "term", topicStatus: {}, ready: true,
+          groups: [{
+            key: "local", kind: "local", label: "本机", meta: "", lastAt: 1,
+            items: [{ key: "tab:term", kind: "terminal", title: "本机", tabId: "term" }],
+          }],
+        },
+      });
+      publishChatRail({ ...original.chat, topics: [bound] });
+      const sync = () => syncWorkspaceTabs(getWorkspaceNav(), emptyBrowser);
+      openWorkspaceTab("terminal", "term", false);
+      sync();
+      const restore = vi.fn();
+      events.addEventListener("host:open-bound", restore);
+      if (mode === "single") closeWorkspaceTab("chat:t1");
+      else closeOtherWorkspaceTabs("terminal:term");
+      sync();
+      expect(getWorkspaceTabs().tabs.map(tab => tab.id)).toEqual(["terminal:term"]);
+
+      openCreatedChatTopic(original.chat.topics[1]);
+      sync();
+      sync();
+      expect(getWorkspaceTabs().tabs.map(tab => tab.id)).toEqual(["terminal:term", "chat:t2"]);
+      expect(getWorkspaceTabs().activeTabId).toBe("chat:t2");
+      activateWorkspaceTab("terminal:term");
+      expect(restore).not.toHaveBeenCalled();
+      openWorkspaceTab("chat", "t1", false);
+      sync();
+      expect(getWorkspaceTabs().tabs.map(tab => tab.id)).toContain("chat:t1");
+    } finally {
+      vi.unstubAllGlobals();
+      patchWorkspaceNav(original);
+    }
+  });
+
+  it("does not let a late host lookup take focus back from a newly opened chat", async () => {
+    const original = getWorkspaceNav();
+    const bound = { ...original.chat.topics[0], terminalTabId: "term" };
+    const events = Object.assign(new EventTarget(), {
+      electronAPI: { invoke: async () => ({ topics: [bound] }) },
+    });
+    vi.stubGlobal("window", events);
+    try {
+      patchWorkspaceNav({
+        terminal: {
+          activeTabId: "term", topicStatus: {}, ready: true,
+          groups: [{
+            key: "local", kind: "local", label: "本机", meta: "", lastAt: 1,
+            items: [{ key: "tab:term", kind: "terminal", title: "本机", tabId: "term" }],
+          }],
+        },
+      });
+      publishChatRail({ ...original.chat, topics: [bound] });
+      openWorkspaceTab("terminal", "term");
+      const pending = openBoundHostSession("term");
+      events.addEventListener("workspace:open-tab", event => {
+        const { kind, refId } = (event as CustomEvent).detail;
+        openWorkspaceTab(kind, refId);
+      });
+      openCreatedChatTopic(original.chat.topics[1]);
+      await pending;
+      expect(getWorkspaceTabs().activeTabId).toBe("chat:t2");
+      expect(getWorkspaceNav().surface).toBe("chat");
+    } finally {
+      vi.unstubAllGlobals();
+      patchWorkspaceNav(original);
+    }
   });
 
   it("adds a tab instead of replacing the first one", () => {
@@ -103,6 +243,79 @@ describe("workspaceTabs", () => {
     );
     expect(getWorkspaceTabs().tabs.map((tab) => tab.id)).toEqual(["chat:t1", "chat:t2"]);
     expect(getWorkspaceTabs().activeTabId).toBe("chat:t2");
+  });
+
+  it("returns to the workbench and remembers the active group last when closing all tabs", () => {
+    const events = new EventTarget();
+    const saved = vi.fn();
+    events.addEventListener("workspace:closed", event => saved((event as CustomEvent).detail));
+    vi.stubGlobal("window", events);
+    try {
+      openWorkspaceTab("chat", "t1");
+      openWorkspaceTab("chat", "t2");
+      activateWorkspaceTab("chat:t1");
+      closeAllWorkspaceTabs();
+      syncWorkspaceTabs(getWorkspaceNav(), emptyBrowser);
+      expect(getWorkspaceTabs()).toMatchObject({ tabs: [], split: null, activeTabId: null, closed: true });
+      expect(saved.mock.calls[0][0].map((group: { id: string }) => group.id)).toEqual(["chat:t2", "chat:t1"]);
+      openWorkspaceTab("chat", "t2");
+      expect(getWorkspaceTabs()).toMatchObject({ closed: false, activeTabId: "chat:t2" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("preserves a split and its live PTY if any close confirmation is cancelled", async () => {
+    const close = vi.fn();
+    const canClose = vi.fn().mockResolvedValue(false);
+    const unregister = registerTerminalCloseHandler({ canClose, close });
+    vi.stubGlobal("window", new EventTarget());
+    try {
+      openWorkspaceTab("chat", "t1");
+      openWorkspaceTab("terminal", "term");
+      bindWorkspaceSplit("chat:t1", "terminal:term", "left");
+      const before = getWorkspaceTabs();
+      closeAllWorkspaceTabs();
+      await Promise.resolve();
+      expect(getWorkspaceTabs()).toEqual(before);
+      expect(canClose).toHaveBeenCalledWith("term");
+      expect(close).not.toHaveBeenCalled();
+      canClose.mockResolvedValue(true);
+      closeWorkspaceTab("chat:t1");
+      openWorkspaceTab("chat", "t2");
+      await Promise.resolve();
+      expect(close).toHaveBeenCalledOnce();
+      expect(getWorkspaceTabs().tabs.map(t => t.id)).toEqual(["chat:t2"]);
+      expect(getWorkspaceTabs().activeTabId).toBe("chat:t2");
+    } finally {
+      unregister();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(["left", "right"] as const)("restores the bound conversation left of its terminal with %s focus", async (focus) => {
+    const original = getWorkspaceNav();
+    const bound = { ...original.chat.topics[0], terminalTabId: "term" };
+    const events = Object.assign(new EventTarget(), { electronAPI: { invoke: async () => ({ topics: [bound] }) } });
+    vi.stubGlobal("window", events);
+    try {
+      patchWorkspaceNav({
+        terminal: {
+          activeTabId: "term", topicStatus: {}, ready: true,
+          groups: [{
+            key: "local", kind: "local", label: "本机", meta: "", lastAt: 1,
+            items: [{ key: "tab:term", kind: "terminal", title: "本机", tabId: "term" }],
+          }],
+        },
+      });
+      publishChatRail({ ...original.chat, topics: [bound] });
+      await openBoundHostSession("term", focus, "t1");
+      expect(getWorkspaceTabs().split).toEqual({ leftTabId: "chat:t1", rightTabId: "terminal:term", focus });
+      expect(getWorkspaceTabs().activeTabId).toBe(focus === "left" ? "chat:t1" : "terminal:term");
+    } finally {
+      vi.unstubAllGlobals();
+      patchWorkspaceNav(original);
+    }
   });
 
   it("closes a tab and keeps the remaining ones", () => {
@@ -232,13 +445,41 @@ describe("workspaceTabs", () => {
       "a",
       2,
     ).map((tab) => tab.id)).toEqual(["b", "c", "a"]);
-    expect(tabDropIndicator(tabs, "a", 0)).toEqual({ id: "b", side: "left" });
-    expect(tabDropIndicator(tabs, "a", 1)).toEqual({ id: "c", side: "left" });
-    expect(tabDropIndicator(tabs, "a", 2)).toEqual({ id: "c", side: "right" });
-    expect(tabDropIndicator(tabs, "b", 0)).toEqual({ id: "a", side: "left" });
     expect(pageDropSide({ left: 100, width: 200 }, 150)).toBe("left");
     expect(pageDropSide({ left: 100, width: 200 }, 199)).toBe("left");
     expect(pageDropSide({ left: 100, width: 200 }, 200)).toBe("right");
+  });
+
+  describe("tab drag layout", () => {
+    const strip = [
+      { id: "a", left: 10, width: 100, pinned: false },
+      { id: "b", left: 115, width: 160, pinned: false },
+      { id: "c", left: 280, width: 80, pinned: false },
+    ];
+
+    it("opens a gap as the leading edge passes the next tab's midpoint and closes it on reversal", () => {
+      expect(tabDragLayout(strip, "a", 84)).toEqual({ index: 0, offsets: [84, 0, 0] });
+      expect(tabDragLayout(strip, "a", 86)).toEqual({ index: 1, offsets: [86, -105, 0] });
+      expect(tabDragLayout(strip, "a", 220)).toEqual({ index: 2, offsets: [220, -105, -105] });
+      expect(tabDragLayout(strip, "a", 60)).toEqual({ index: 0, offsets: [60, 0, 0] });
+    });
+
+    it("reserves the full width and gap of a wide group moving either way", () => {
+      expect(tabDragLayout(strip, "b", -70)).toEqual({ index: 0, offsets: [165, -70, 0] });
+      expect(tabDragLayout(strip, "b", 60)).toEqual({ index: 2, offsets: [0, 60, -165] });
+    });
+
+    it("clamps to the strip ends without moving pinned tabs across the boundary", () => {
+      const pinned = strip.map((tab) => ({ ...tab, pinned: tab.id === "a" }));
+      expect(tabDragLayout(pinned, "a", 500)).toEqual({ index: 0, offsets: [0, 0, 0] });
+      expect(tabDragLayout(pinned, "c", -500)).toEqual({ index: 1, offsets: [0, 85, -165] });
+      expect(tabDragLayout(strip, "a", 500)).toEqual({ index: 2, offsets: [250, -105, -105] });
+    });
+
+    it("handles a single tab and a tab removed during dragging", () => {
+      expect(tabDragLayout(strip.slice(0, 1), "a", 200)).toEqual({ index: 0, offsets: [0] });
+      expect(tabDragLayout(strip, "missing", 30)).toBeNull();
+    });
   });
 
   it("merges a dragged tab onto the left or right of another page", () => {

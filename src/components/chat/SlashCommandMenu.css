@@ -1,10 +1,5 @@
 .slash-menu {
-  position: absolute;
-  top: calc(100% + 8px);
-  left: 0;
-  width: min(480px, 100%);
-  max-width: 90vw;
-  max-height: min(440px, 60vh);
+  color: inherit;
   display: flex;
   flex-direction: column;
   overflow: hidden;

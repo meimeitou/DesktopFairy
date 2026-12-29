@@ -11,33 +11,34 @@
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+  border: 1px solid var(--hairline);
+  border-radius: 15px;
 }
 
 .provider-list-pane {
   flex-shrink: 0;
-  width: 196px;
+  width: clamp(192px, 24%, 248px);
   display: flex;
   flex-direction: column;
   border-right: 1px solid var(--hairline);
   min-height: 0;
+  background: var(--surface-soft);
 }
 
 .provider-list-toolbar {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 10px 10px 10px;
+  margin: 16px 13px;
+  position: relative;
 }
-
-.provider-list-toolbar input {
-  flex: 1;
-  min-width: 0;
-  font-size: 12px;
+.provider-list-toolbar > svg {
+  position: absolute;
+  left: 12px;
+  color: var(--bone-500);
+  z-index: 1;
 }
-
-.provider-add-btn {
-  flex-shrink: 0;
-}
+.provider-list-toolbar input { padding-left: 32px; }
+.provider-add-btn { flex-shrink: 0; margin-top: 10px; height: 36px; }
 
 .provider-list {
   flex: 1;
@@ -52,41 +53,32 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 8px 10px;
-  border-radius: 12px;
+  gap: 10px;
+  padding: 10px;
+  border-radius: 9px;
   border: 1px solid transparent;
-  background: color-mix(in srgb, var(--bone-400) 4%, transparent);
+  background: transparent;
   color: var(--bone-200);
   cursor: pointer;
   transition: background var(--motion-fast) var(--ease-island),
     border-color var(--motion-fast) var(--ease-island);
 }
 
-.provider-list-item:hover {
-  background: var(--persimmon-softer);
+.provider-list-item:hover { background: var(--hover); }
+.provider-list-item.active { background: var(--iris-selected); }
+.provider-list-item.active .provider-list-name { color: var(--iris); }
+.provider-icon {
+  width: 31px;
+  height: 31px;
+  border-radius: 9px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  color: white;
 }
-
-.provider-list-item.active {
-  background: var(--persimmon-soft);
-  border-color: color-mix(in srgb, var(--persimmon) 35%, transparent);
-}
-
-.provider-list-item.active::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 6px;
-  bottom: 6px;
-  width: 3px;
-  border-radius: 0 2px 2px 0;
-  background: var(--persimmon);
-}
-
-.provider-list-item.disabled {
-  opacity: 0.55;
-}
-
+.provider-detail-header .provider-icon { width: 39px; height: 39px; border-radius: 12px; }
+.provider-detail-header .provider-icon svg { width: 22px; height: 22px; }
+.provider-online { width: 7px; height: 7px; background: #33bc8e; border-radius: 50%; flex-shrink: 0; }
 .provider-item-info {
   display: flex;
   flex-direction: column;
@@ -116,60 +108,37 @@
   color: var(--bone-300);
 }
 
-/* Delete button: hidden until hover/focus-within, keeps row layout stable */
-.provider-item-del {
-  flex-shrink: 0;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--motion-fast) var(--ease-island);
-}
-
-.provider-list-item:hover .provider-item-del,
-.provider-list-item:focus-within .provider-item-del {
-  opacity: 1;
-  pointer-events: auto;
-}
-
 .provider-detail-pane {
   flex: 1;
   min-width: 0;
-  padding: 0 16px 8px 20px;
+  padding: 26px clamp(18px, 2vw, 30px);
   overflow-y: auto;
 }
 
 .provider-detail-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 16px;
-  padding-bottom: 14px;
+  margin-bottom: 22px;
+  padding-bottom: 22px;
   border-bottom: 1px solid var(--hairline);
 }
 
 .provider-detail-id {
   min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
 }
 
 .settings-section.provider-settings .provider-detail-header h4 {
   margin: 0;
   padding: 0;
   border: none;
-  font-size: 16px;
+  font-size: 18px;
   font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--bone-100);
-}
-
-.provider-name-input {
-  width: 100%;
-  max-width: 280px;
-  margin: 0;
-}
-
-.provider-name-input input {
-  font-size: 15px;
-  font-weight: 600;
 }
 
 .provider-detail-type {
@@ -238,25 +207,30 @@
 .provider-model-table {
   width: 100%;
   table-layout: fixed;
-  border-collapse: collapse;
+  border-collapse: separate;
   margin-top: 4px;
-  font-size: 12px;
+  font-size: 13px;
   text-align: left;
   color: var(--bone-300);
+  border-spacing: 0;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  overflow: hidden;
 }
 
 .provider-model-table th,
 .provider-model-table td {
-  padding: 8px 6px;
+  padding: 10px;
   border-bottom: 1px solid var(--hairline);
   text-align: left;
-  vertical-align: top;
+  vertical-align: middle;
 }
 
 .provider-model-table thead th {
   color: var(--bone-500);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
+  background: var(--surface-soft);
 }
 
 .provider-model-table thead th:nth-child(2) {
@@ -328,15 +302,15 @@
 .provider-model-kind {
   display: inline-block;
   white-space: nowrap;
-  padding: 0 6px;
-  border-radius: 999px;
-  font-size: 10px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 11px;
   line-height: 1.6;
 }
 
 .provider-model-kind.kind-chat {
-  color: var(--bone-400);
-  background: color-mix(in srgb, var(--bone-400) 8%, transparent);
+  color: var(--iris);
+  background: var(--iris-tint);
 }
 
 .provider-model-kind.kind-embedding {
@@ -465,10 +439,34 @@
     flex-direction: column;
   }
 
+  .provider-list-toolbar { margin: 9px; }
+  .provider-list { flex-direction: row; overflow: auto; }
+  .provider-list-item { flex: none; padding: 6px 9px; }
+  .provider-add-btn { margin-top: 0; height: 32px; }
+  .provider-detail-pane { padding: 15px; }
+  .provider-detail-header { margin-bottom: 14px; padding-bottom: 14px; }
   .provider-list-pane {
     width: 100%;
-    max-height: 180px;
+    height: 146px;
     border-right: none;
     border-bottom: 1px solid var(--hairline);
   }
 }
+
+.provider-model-table tr:last-child td { border-bottom: none; }
+.provider-detail-pane > .field:has(.provider-model-actions) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 1px solid var(--hairline);
+  padding-top: 18px;
+  margin-top: 22px;
+}
+.provider-detail-pane .provider-model-actions { margin-top: 0; flex-direction: row-reverse; }
+.provider-model-actions .manage-models-trigger button {
+  background: var(--action);
+  color: white;
+  height: 34px;
+}
+.provider-model-actions .manage-models-trigger button:hover { background: var(--action-hover); }

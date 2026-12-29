@@ -7,7 +7,7 @@ export const RAIL_WIDTH = {
 export const SETTINGS_SIDEBAR_WIDTH = {
   min: 200,
   max: 400,
-  default: 288,
+  default: 238,
 } as const;
 
 export const RAIL_WIDTH_KEY = "df.rail.width";

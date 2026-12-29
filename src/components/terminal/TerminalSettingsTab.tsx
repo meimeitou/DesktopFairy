@@ -1,18 +1,39 @@
 import { flushSettingsSave, getSettingsSnapshot } from "../../shared/settingsStore";
 import { Button, Dialog, DialogContent, DialogHeader, DialogTitle, Input, warning } from "@cherrystudio/ui";
 import { Form, FormItem } from "../Form";
-import { Copy, Eye, Pencil, Trash2 } from "lucide-react";
+import { ChevronDown, Copy, Eye, FolderPlus, KeyRound, Pencil, Plug, Plus, RefreshCw, Server, Trash2, Zap } from "lucide-react";
 import Select from "../Select";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useConfirm } from "../../hooks/useConfirm";
 import type { AppSettings } from "../../shared/settings";
-import type { SshHost, SshCredential, SshAuthMethod, CursorStyle } from "../../shared/terminalSettings";
-import { buildSshConnectionParams, SSH_UNGROUPED_LABEL } from "../../shared/terminalSettings";
+import type { SshHost, SshCredential, SshAuthMethod } from "../../shared/terminalSettings";
+import { buildSshConnectionParams, DEFAULT_TERMINAL_FONT_FAMILY, SSH_UNGROUPED_LABEL } from "../../shared/terminalSettings";
 import "../../pages/SettingsPage.css";
 import "../../pages/TerminalPage.css";
 
 
 const api = window.electronAPI;
+const terminalFonts = [
+  { key: DEFAULT_TERMINAL_FONT_FAMILY, label: "Menlo" },
+  { key: '"SF Mono", ' + DEFAULT_TERMINAL_FONT_FAMILY, label: "SF Mono" },
+  { key: DEFAULT_TERMINAL_FONT_FAMILY.replace("Menlo, Monaco", "Monaco, Menlo"), label: "Monaco" },
+];
+const fontOptions = [...terminalFonts, { key: "custom", label: "自定义字体" }];
+
+function AuthMethodPicker({ value, onChange }: {
+  value?: SshAuthMethod;
+  onChange?: (method: SshAuthMethod) => void;
+}) {
+  return (
+    <div className="iris-segments ssh-auth-methods" role="group" aria-label="认证方式">
+      {([["auto", "自动（推荐）"], ["password", "密码"], ["privateKey", "私钥文件"], ["agent", "SSH Agent"]] as const).map(([method, label]) => (
+        <button key={method} type="button" aria-label={label} aria-pressed={value === method} onClick={() => onChange?.(method)}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 interface Props {
   isActive: boolean;
@@ -133,6 +154,8 @@ export default function TerminalSettingsTab({
   const [credFormApi] = Form.useForm();
 
   const { terminal, sshHosts, sshGroups, sshCredentials } = settings;
+  const [editingFont, setEditingFont] = useState(false);
+  const customFont = editingFont || !terminalFonts.some(font => font.key === terminal.fontFamily);
 
   // 按 group 聚合：空 group 归入 "未分组"。
   // sshGroups 保存无主机的空分组；有主机的分组由 sshHosts 推导。
@@ -523,21 +546,6 @@ export default function TerminalSettingsTab({
     return "—";
   };
 
-  // 表单弹窗 Esc 关闭（凭据弹窗也覆盖）
-  useEffect(() => {
-    if (formMode === null && credFormMode === null && !showAddGroupModal) return;
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        if (showAddGroupModal) cancelAddGroup();
-        else if (formMode !== null) handleCancelForm();
-        else handleCancelCredForm();
-      }
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, [formMode, credFormMode, showAddGroupModal]);
-
   const formTitle =
     formMode === "edit" ? "编辑主机" : formMode === "quick" ? "快速连接" : formMode === "duplicate" ? "复制主机" : "添加主机";
   const submitLabel = formMode === "edit" ? "保存" : formMode === "quick" ? "连接" : formMode === "duplicate" ? "添加" : "添加";
@@ -561,54 +569,76 @@ export default function TerminalSettingsTab({
 
       <main ref={contentRef} className="terminal-settings-content">
         {activeSection === "appearance" && (
+          <>
+          <div className="terminal-sample" aria-label="终端预览">
+            <div>终端预览</div>
+            <samp style={{ fontFamily: terminal.fontFamily, fontSize: Math.min(32, Math.max(8, terminal.fontSize)) }}>
+              <b>deploy@web-01</b> <i>/srv/atlas</i> ❯ git status<br/>
+              On branch main<br/>
+              <b>nothing to commit, working tree clean</b><br/>
+              ❯ <span data-cursor={terminal.cursorStyle}/>
+            </samp>
+          </div>
           <section className="settings-section terminal-appearance-section">
             <div className="terminal-appearance-grid">
               <div className="field-row">
-                <label>字号</label>
-                <Input type="number" min={8} max={32} value={terminal.fontSize} onChange={(e) => updateTerminal({ fontSize: Number(e.target.value) })} />
+                <label htmlFor="terminal-font-size">字号<small>终端文字的显示大小。</small></label>
+                <Input id="terminal-font-size" type="number" min={8} max={32} value={terminal.fontSize} onChange={(e) => updateTerminal({ fontSize: Number(e.target.value) })} />
+              </div>
+
+              <div className="field-row">
+                <label id="terminal-font-label">字体<small>终端使用的等宽字体。</small></label>
+                <div className="terminal-font-picker">
+                  <Select
+                    aria-labelledby="terminal-font-label"
+                    options={fontOptions}
+                    value={customFont ? "custom" : terminal.fontFamily}
+                    onChange={(fontFamily) => {
+                      setEditingFont(fontFamily === "custom");
+                      if (fontFamily !== "custom") updateTerminal({ fontFamily });
+                    }}
+                  />
+                  {customFont && (
+                    <Input type="text" aria-label="自定义字体" value={terminal.fontFamily}
+                      onChange={(e) => updateTerminal({ fontFamily: e.target.value })}
+                      placeholder={DEFAULT_TERMINAL_FONT_FAMILY} spellCheck={false} />
+                  )}
+                </div>
               </div>
 
               <div className="field-row">
                 <label>光标样式</label>
-                <Select
-                  value={terminal.cursorStyle}
-                  onChange={(key) => updateTerminal({ cursorStyle: key as CursorStyle })}
-                  options={[
-                    { key: "block", label: "方块" },
-                    { key: "beam", label: "竖线" },
-                    { key: "underline", label: "下划线" },
-                  ]}
-                  aria-label="光标样式"
-                />
+                <div className="iris-segments" role="group" aria-label="光标样式">
+                  {([["block", "方块"], ["beam", "竖线"], ["underline", "下划线"]] as const).map(([key, label]) =>
+                    <button key={key} type="button" aria-pressed={terminal.cursorStyle === key}
+                      onClick={() => updateTerminal({ cursorStyle: key })}>{label}</button>
+                  )}
+                </div>
               </div>
 
               <div className="field-row">
-                <label>字体</label>
-                <Input type="text" value={terminal.fontFamily} onChange={(e) => updateTerminal({ fontFamily: e.target.value })} placeholder='Menlo, "PingFang SC", "Apple Color Emoji", monospace' spellCheck={false} />
-              </div>
-
-              <div className="field-row">
-                <label>回滚行数</label>
-                <Input type="number" min={1000} max={100000} step={1000} value={terminal.scrollback} onChange={(e) => updateTerminal({ scrollback: Number(e.target.value) })} />
+                <label htmlFor="terminal-scrollback">回滚行数<small>保留可回看的历史输出。</small></label>
+                <Input id="terminal-scrollback" type="number" min={1000} max={100000} step={1000} value={terminal.scrollback} onChange={(e) => updateTerminal({ scrollback: Number(e.target.value) })} />
               </div>
             </div>
           </section>
+          </>
         )}
 
         {activeSection === "ssh" && (
-          <section className="settings-section">
+          <section className="settings-section ssh-config">
             <div className="ssh-section-actions">
-              <Button variant="default" size="sm" onClick={handleImportConfig}>
-                同步 ~/.ssh/config
+              <Button variant="outline" onClick={handleImportConfig}>
+                <RefreshCw size={15} /> 同步 ~/.ssh/config
               </Button>
-              <Button variant="default" size="sm" onClick={() => { setForm(EMPTY_FORM); setFormMode("add"); }}>
-                添加主机
+              <Button className="ssh-add" onClick={() => { setForm(EMPTY_FORM); setFormMode("add"); }}>
+                <Plus size={15} /> 添加主机
               </Button>
-              <Button variant="ghost" size="sm" onClick={handleAddGroup}>
-                新增分组
+              <Button variant="outline" onClick={handleAddGroup}>
+                <FolderPlus size={15} /> 新增分组
               </Button>
-              <Button variant="ghost" size="sm" onClick={() => { setForm(EMPTY_FORM); setFormMode("quick"); }}>
-                快速连接
+              <Button variant="outline" onClick={() => { setForm(EMPTY_FORM); setFormMode("quick"); }}>
+                <Zap size={15} /> 快速连接
               </Button>
             </div>
 
@@ -621,7 +651,7 @@ export default function TerminalSettingsTab({
                     className={`ssh-group-header${collapsed ? " collapsed" : ""}${isUngrouped ? " is-ungrouped" : ""}`}
                     onClick={() => toggleGroup(groupName)}
                   >
-                    <span className="toggle-arrow">▼</span>
+                    <ChevronDown className="toggle-arrow" size={14} />
                     {renamingGroup === groupName ? (
                       <Input className="ssh-group-rename-input" autoFocus value={renameValue} onClick={(e) => e.stopPropagation()} onChange={(e) => setRenameValue(e.target.value)} onKeyDown={(e) => {
                           if (e.key === "Enter") {
@@ -648,7 +678,7 @@ export default function TerminalSettingsTab({
                         {groupName}
                       </span>
                     )}
-                    <span className="ssh-group-count">({hosts.length})</span>
+                    <span className="ssh-group-count">{hosts.length}</span>
                     {!isUngrouped && renamingGroup !== groupName && (
                       <Button variant="ghost" size="sm" className="ssh-group-rename-btn" onClick={(e) => {
                           e.stopPropagation();
@@ -661,6 +691,7 @@ export default function TerminalSettingsTab({
                       const status = testStatus[host.id];
                       return (
                         <div key={host.id} className="ssh-host-item">
+                          <Server className="ssh-host-glyph" size={35} />
                           <div className="ssh-host-info">
                             <span className="ssh-host-name">{host.name}</span>
                             <span className="ssh-host-detail">
@@ -669,15 +700,15 @@ export default function TerminalSettingsTab({
                             </span>
                           </div>
                           <div className="ssh-host-actions">
-                            <Button variant="default" size="sm" onClick={() => onConnectSsh(host.id)}>
-                              连接
+                            <Button variant="outline" onClick={() => onConnectSsh(host.id)}>
+                              <Plug size={15} /> 连接
                             </Button>
                             <Button variant="ghost" size="sm" className={`ssh-host-icon-btn test-btn ${status || ""}`} onClick={() => handleTestHost(host)} disabled={status === "testing"} title={status === "testing" ? "测试中" : status === "ok" ? "连接正常" : status === "fail" ? "连接失败" : "测试连接"}>
                               {status === "testing" ? "···" : status === "ok" ? "✓" : status === "fail" ? "✗" : "测试"}
                             </Button>
                             <Button variant="ghost" size="sm" className="ssh-host-icon-btn" onClick={() => handleEditHost(host)} title="编辑"><Pencil size={13} /></Button>
                             <Button variant="ghost" size="sm" className="ssh-host-icon-btn" onClick={() => handleDuplicateHost(host)} title="复制"><Copy size={16} /></Button>
-                            <Button variant="outline" size="sm" className="ssh-host-icon-btn danger" onClick={() => void handleDeleteHost(host.id)} title="删除"><Trash2 size={13} /></Button>
+                            <Button variant="ghost" size="sm" className="ssh-host-icon-btn danger" onClick={() => void handleDeleteHost(host.id)} title="删除"><Trash2 size={13} /></Button>
                           </div>
                         </div>
                       );
@@ -690,14 +721,15 @@ export default function TerminalSettingsTab({
         )}
 
         {activeSection === "credentials" && (
-          <section className="settings-section">
-            <div className="ssh-section-actions">
+          <section>
+            <div className="settings-list-title">
+              <span>SSH 凭据</span>
               <Button variant="default" size="sm" onClick={() => {
                   setCredForm(EMPTY_CRED_FORM);
                   setEditingCredId(null);
                   setCredFormMode("add");
                 }}>
-                + 添加凭据
+                <Plus size={15} />添加凭据
               </Button>
             </div>
 
@@ -706,25 +738,23 @@ export default function TerminalSettingsTab({
                 还没有凭据。添加一个密码或私钥路径，可在多台 SSH 主机间复用。
               </div>
             ) : (
-              <div className="ssh-credential-list">
+              <div className="settings-rows">
                 {sshCredentials.map((cred) => {
                   const refCount =
                     sshHosts.filter((h) => h.credentialId === cred.id || h.proxyJumpCredentialId === cred.id).length +
                     settings.sshRecent.filter((e) => e.host.credentialId === cred.id || e.host.proxyJumpCredentialId === cred.id).length;
                   return (
-                    <div key={cred.id} className="ssh-credential-item">
+                    <div key={cred.id} className="setting-row">
+                      <KeyRound aria-hidden className="setting-glyph" />
                       <div className="ssh-credential-info">
                         <div className="ssh-credential-row">
                           <span className="ssh-credential-name">{cred.name}</span>
                           <span className="ssh-credential-badge">{credKindLabel(cred)}</span>
-                          {refCount > 0 && (
-                            <span className="ssh-credential-ref">{refCount} 处引用</span>
-                          )}
                         </div>
                         <div className="ssh-credential-value">
                           {cred.password && (
                             <>
-                              <span className="ssh-credential-value-label">密码</span>
+                              {cred.privateKeyPath && <span className="ssh-credential-value-label">密码</span>}
                               <span className="ssh-credential-value-text">
                                 {revealedCreds[cred.id] ? cred.password : "••••••"}
                               </span>
@@ -735,16 +765,17 @@ export default function TerminalSettingsTab({
                           )}
                           {cred.privateKeyPath && (
                             <>
-                              <span className="ssh-credential-value-label">私钥</span>
+                              {cred.password && <span className="ssh-credential-value-label">私钥</span>}
                               <span className="ssh-credential-value-text mono">{cred.privateKeyPath}</span>
                             </>
                           )}
                         </div>
                         {cred.note && <div className="ssh-credential-note">{cred.note}</div>}
                       </div>
+                      {refCount > 0 && <span className="ssh-credential-ref">{refCount} 处引用</span>}
                       <div className="ssh-credential-actions">
                         <Button variant="ghost" size="sm" className="ssh-host-icon-btn" onClick={() => handleEditCred(cred)} title="编辑"><Pencil size={13} /></Button>
-                        <Button variant="outline" size="sm" className="ssh-host-icon-btn danger" onClick={() => void handleDeleteCred(cred.id)} title="删除"><Trash2 size={13} /></Button>
+                        <Button variant="ghost" size="sm" className="ssh-host-icon-btn danger" onClick={() => void handleDeleteCred(cred.id)} title="删除"><Trash2 size={13} /></Button>
                       </div>
                     </div>
                   );
@@ -758,8 +789,8 @@ export default function TerminalSettingsTab({
 
       {formMode !== null && (lockedSection ?? activeSection) === "ssh" && (
         <Dialog open={true} onOpenChange={(next) => { if (!next) (handleCancelForm)(); }}>
-      <DialogContent className={"ssh-form-modal"} style={{ maxWidth: 520 }}>
-        <DialogHeader><DialogTitle>{formTitle}</DialogTitle></DialogHeader>
+      <DialogContent className={"ssh-form-modal"} style={{ maxWidth: 590 }}>
+        <DialogHeader><DialogTitle className="ssh-form-title"><Server className="ssh-host-glyph" size={35} />{formTitle}</DialogTitle></DialogHeader>
         
           <Form
             form={hostFormApi}
@@ -771,7 +802,6 @@ export default function TerminalSettingsTab({
             onFinish={(values) => handleSubmit(values)}
           >
             <div className="ssh-form-group">
-              <span className="ssh-form-group-label">基本信息</span>
               <FormItem label="名称" name="name" rules={[{ required: true, whitespace: true, message: "请输入名称" }]}>
                 <Input type="text" placeholder="我的服务器" />
               </FormItem>
@@ -783,27 +813,19 @@ export default function TerminalSettingsTab({
                   <Input type="number" min={1} max={65535} />
                 </FormItem>
               </div>
-              <FormItem label="用户名" name="user" rules={[{ required: true, whitespace: true, message: "请输入用户名" }]}>
-                <Input type="text" placeholder="root" />
-              </FormItem>
-              <FormItem label="分组" name="group">
-                <Input type="text" placeholder="未分组（可输入新分组名）" />
-              </FormItem>
+              <div className="ssh-form-row-2 equal">
+                <FormItem label="用户名" name="user" rules={[{ required: true, whitespace: true, message: "请输入用户名" }]}>
+                  <Input type="text" placeholder="root" />
+                </FormItem>
+                <FormItem label="分组" name="group">
+                  <Input type="text" placeholder="未分组（可输入新分组名）" />
+                </FormItem>
+              </div>
             </div>
 
             <div className="ssh-form-group">
-              <span className="ssh-form-group-label">认证</span>
               <FormItem label="认证方式" name="authMethod">
-                <Select
-                  value=""
-                  onChange={() => {}}
-                  options={[
-                    { key: "auto", label: "自动（推荐）" },
-                    { key: "password", label: "密码" },
-                    { key: "privateKey", label: "私钥文件" },
-                    { key: "agent", label: "SSH Agent" },
-                  ]}
-                />
+                <AuthMethodPicker />
               </FormItem>
               {form.authMethod !== "agent" && (
                 <div className="ssh-form-cred-row">
@@ -838,8 +860,8 @@ export default function TerminalSettingsTab({
               )}
             </div>
 
-            <div className="ssh-form-group">
-              <span className="ssh-form-group-label">高级</span>
+            <details className="ssh-form-group" open={!!form.proxyJump}>
+              <summary>高级</summary>
               <FormItem label="跳板机" name="proxyJump">
                 <Input type="text" placeholder="user@jump-host:port（可选）" />
               </FormItem>
@@ -885,9 +907,9 @@ export default function TerminalSettingsTab({
                   )}
                 </>
               )}
-            </div>
+            </details>
             <div className="provider-modal-footer">
-              <Button variant="default" type="button" onClick={handleCancelForm}>
+              <Button variant="outline" type="button" onClick={handleCancelForm}>
                 取消
               </Button>
               <Button variant="default" type="submit">
@@ -919,7 +941,7 @@ export default function TerminalSettingsTab({
             </FormItem>
             {addGroupError && <div className="ssh-form-hint ssh-form-error">{addGroupError}</div>}
             <div className="provider-modal-footer">
-              <Button variant="default" type="button" onClick={cancelAddGroup}>
+              <Button variant="outline" type="button" onClick={cancelAddGroup}>
                 取消
               </Button>
               <Button variant="default" type="submit">
@@ -935,8 +957,8 @@ export default function TerminalSettingsTab({
 
       {credFormMode !== null && (
         <Dialog open={true} onOpenChange={(next) => { if (!next) (handleCancelCredForm)(); }}>
-      <DialogContent className={"ssh-form-modal"} style={{ maxWidth: 520 }}>
-        <DialogHeader><DialogTitle>{credTitle}</DialogTitle></DialogHeader>
+      <DialogContent className={"ssh-form-modal"} style={{ maxWidth: 590 }}>
+        <DialogHeader><DialogTitle className="ssh-form-title"><KeyRound className="ssh-host-glyph" size={35} />{credTitle}</DialogTitle></DialogHeader>
         
           <Form
             form={credFormApi}
@@ -994,7 +1016,7 @@ export default function TerminalSettingsTab({
               </div>
             </div>
             <div className="provider-modal-footer">
-              <Button variant="default" type="button" onClick={handleCancelCredForm}>
+              <Button variant="outline" type="button" onClick={handleCancelCredForm}>
                 取消
               </Button>
               <Button variant="default" type="submit">

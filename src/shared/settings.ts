@@ -1,4 +1,5 @@
 import settingsSecretFields from "../../electron/settingsSecretFields.json";
+import live2dDisplay from "../../electron/live2dDisplay.json";
 import {
   DEFAULT_SEARCH_ENGINE,
   DEFAULT_SELECTION_ACTIONS,
@@ -59,6 +60,8 @@ export type DefaultModelRole = (typeof DEFAULT_MODEL_ROLES)[number];
 export type DefaultModels = Partial<Record<DefaultModelRole, { providerId: string; modelName: string }>>;
 
 export interface AppSettings {
+  uiTheme: "light" | "dark";
+  workbench?: { pet: boolean; recent: boolean; shortcuts: boolean };
   defaultModels?: DefaultModels;
   terminalAssistantVersion?: number;
   terminalAssistantMigrationSource?: Record<string, unknown>;
@@ -112,6 +115,7 @@ export interface AppSettings {
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
+  uiTheme: "light",
   activeProviderId: "openai",
   providers: cloneProviders(SYSTEM_PROVIDERS),
 
@@ -125,9 +129,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   searchEngine: DEFAULT_SEARCH_ENGINE,
   selectionActions: DEFAULT_SELECTION_ACTIONS.map((a) => ({ ...a })),
   modelPath: "/models/Hiyori/Hiyori.model3.json",
-  windowWidth: 200,
-  windowHeight: 400,
-  modelScale: 1.0,
+  windowWidth: live2dDisplay.windowSizes[0].width,
+  windowHeight: live2dDisplay.windowSizes[0].height,
+  modelScale: live2dDisplay.scales[0],
   modelOffsetX: 0,
   modelOffsetY: 0,
   live2dReactive: true,
@@ -260,7 +264,6 @@ function migrateLegacyAgentSettings(
     "openai";
   const oldModelName =
     typeof oldAgent?.modelName === "string" ? oldAgent.modelName : undefined;
-  const oldUser = typeof oldAgent?.user === "string" ? oldAgent.user : "";
   const oldDisabled = Array.isArray(oldAgent?.disabledToolIds)
     ? oldAgent.disabledToolIds.filter(
         (id): id is string => typeof id === "string",
@@ -298,7 +301,6 @@ function migrateLegacyAgentSettings(
 
   const personal = createPersonalAssistantDefaults({
     soul: oldSoul,
-    user: oldUser,
     providerId: oldProviderId,
     modelName: oldModelName,
     disabledToolIds: oldDisabled,
@@ -390,6 +392,7 @@ export function finalizeSettings(
 
   const next: AppSettings = {
     ...settings,
+    uiTheme: settings.uiTheme === "dark" ? "dark" : "light",
     defaultModels,
     providers: Array.isArray(settings.providers)
       ? settings.providers.map((p) => normalizeProvider(p))

@@ -77,10 +77,10 @@ Startup: disk file is read first (via `settings:load:sync`), falls back to local
 ## Agent System Prompt
 
 Agent config lives at `settings.agents` (`AgentConfig` in `src/shared/agent.ts`). The system prompt is built in the **main process** by `buildAgentSystemPrompt()` in `electron/agentService.cjs`, NOT in the renderer. The renderer passes `agentConfig` via `ai:stream_open`; any system message in the renderer payload is stripped and replaced in main.
-Prompt assembly order: `soul` → `user` (wrapped under `# 用户档案` header) → skills block → hardcoded tool guidance → chat-mode suffix.
+Prompt assembly order: `soul` → skills block → hardcoded tool guidance → chat-mode suffix.
 
 - **`soul`** (SOUL.md): agent's purpose, personality, execution rules. Migrated from legacy `instructions` field by `normalizeAgentConfig`.
-- **`user`** (USER.md): user's profile, preferences, habits. Injected only when non-empty.
+- Pi plugins manage user preferences. The bundled `pi-memory` integration in `electron/ai/plugins/piMemory.cjs` loads entries filtered by `electron/ai/plugins/memoryStore.cjs`.
 
 ## Chat Context
 

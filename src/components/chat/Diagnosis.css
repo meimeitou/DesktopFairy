@@ -36,18 +36,11 @@
   background: var(--persimmon-soft);
 }
 .df-verify button:disabled { opacity: .48; cursor: default; }
-.df-verify .df-failed, .df-progress .df-failed { color: var(--persimmon-bright); }
-.df-passed { color: var(--code-cursor, #3ecf8e); }
+.df-verify .df-failed, .df-progress .df-failed { color: var(--rust); }
+.df-passed { color: var(--success); }
 .df-verify { flex: 1; min-width: 0; }
-.diagnosis-followup:has(.df-check-panel) { position: relative; }
 .df-check-panel {
-  position: absolute;
-  z-index: 20;
-  bottom: calc(100% + 4px);
-  right: 0;
-  max-height: min(58vh, 490px);
   overflow: auto;
-  width: min(100%, 440px);
   background: var(--ink-900);
   color: var(--bone-300);
   border: 1px solid var(--hairline-strong);
@@ -95,7 +88,7 @@
 .df-plan input[type=checkbox] { width: auto; vertical-align: middle; }
 .df-plan footer > span { margin-right: auto; }
 .df-plan small { color: var(--bone-400); }
-.df-overlay { position: fixed; inset: 0; background: #0007; z-index: 900; display: grid; place-items: center; }
+.df-overlay { position: fixed; inset: 0; background: var(--overlay); backdrop-filter: blur(3px); z-index: 900; display: grid; place-items: center; }
 .df-report { position: relative; inset: auto; width: min(650px, 90vw); max-height: 90vh; padding: 18px; }
 .df-report textarea { height: 39vh; resize: vertical; line-height: 1.6; margin-bottom: 10px; }
 .df-report summary { cursor: pointer; padding-block: 4px; }

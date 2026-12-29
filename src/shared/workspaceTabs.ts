@@ -1,7 +1,7 @@
 import type { BrowserState } from "./browser";
 import { getWorkspaceNav, patchWorkspaceNav, type WorkspaceNavState } from "./workspaceNav";
 
-export type WorkspaceTabKind = "chat" | "terminal" | "knowledge" | "browser";
+export type WorkspaceTabKind = "chat" | "terminal" | "knowledge" | "browser" | "pi";
 export type WorkspaceSplitSide = "left" | "right";
 
 export const WORKSPACE_TAB_COLORS = [
@@ -46,13 +46,17 @@ const STORAGE_KEY = "df.workspace.tabs";
 const listeners = new Set<() => void>();
 
 let state: WorkspaceTabsState = loadTabs();
+const restoredSplits = new Map(state.splits.map(pair => [pair.leftTabId, pair.rightTabId]));
 let holdSync = false;
 let closedKey = "";
 let lastSyncedKey = "";
 /** 刚关掉的标签。导航还停在旧会话时，同步不能把它加回来。 */
 const suppressedTabIds = new Set<string>();
+/** 同一次选中期间只请求一次绑定，切走后允许重新查询。 */
+let requestedBindingTabId: string | null = null;
 
 function emit() {
+  if (requestedBindingTabId !== state.activeTabId) requestedBindingTabId = null;
   persistTabs();
   for (const listener of listeners) listener();
 }
@@ -218,6 +222,7 @@ export function resetWorkspaceTabs() {
   closedKey = "";
   lastSyncedKey = "";
   suppressedTabIds.clear();
+  restoredSplits.clear();
   emit();
 }
 
@@ -253,16 +258,31 @@ export function tabDropIndex(
   return remaining.length;
 }
 
-export function tabDropIndicator(
-  tabs: Array<{ id: string }>,
+// Work in the original strip coordinates. Measuring moving siblings would
+// change the swap threshold during their transition and make them oscillate.
+export function tabDragLayout(
+  tabs: Array<{ id: string; left: number; width: number; pinned: boolean }>,
   dragId: string,
-  dropIndex: number,
-): { id: string; side: "left" | "right" } | null {
-  const remaining = tabs.filter((tab) => tab.id !== dragId);
-  if (remaining.length === 0) return null;
-  if (dropIndex <= 0) return { id: remaining[0].id, side: "left" };
-  if (dropIndex >= remaining.length) return { id: remaining[remaining.length - 1].id, side: "right" };
-  return { id: remaining[dropIndex].id, side: "left" };
+  deltaX: number,
+) {
+  const from = tabs.findIndex((tab) => tab.id === dragId);
+  if (from < 0) return null;
+  const source = tabs[from];
+  const first = tabs.find((tab) => tab.pinned === source.pinned)!;
+  const last = tabs.findLast((tab) => tab.pinned === source.pinned)!;
+  const x = Math.max(first.left, Math.min(source.left + deltaX, last.left + last.width - source.width));
+  // The advancing edge crosses a neighbour's midpoint regardless of where the tab was grabbed.
+  const edge = x > source.left ? x + source.width : x;
+  const index = tabDropIndex(tabs, dragId, edge);
+  const gap = tabs.length > 1 ? tabs[1].left - tabs[0].left - tabs[0].width : 0;
+  const stride = source.width + gap;
+  const offsets = tabs.map((_, i) => {
+    if (i === from) return x - source.left;
+    if (i > from && i <= index) return -stride;
+    if (i < from && i >= index) return stride;
+    return 0;
+  });
+  return { index, offsets };
 }
 
 export function pageDropSide(
@@ -332,9 +352,15 @@ export function openWorkspaceTab(kind: WorkspaceTabKind, refId: string, activate
   if (activate) activateWorkspaceTab(id);
 }
 
+export function openPiPlugins(showMemory = false) {
+  openWorkspaceTab("pi", "plugins");
+  if (showMemory) patchWorkspaceNav({ showPiMemory: true });
+}
+
 function currentResourceKey(nav: WorkspaceNavState, browserActiveTabId: string | null) {
   if (nav.surface === "chat") return nav.chat.activeTopicId ? `chat:${nav.chat.activeTopicId}` : "";
   if (nav.surface === "terminal") return nav.terminal.activeTabId ? `terminal:${nav.terminal.activeTabId}` : "";
+  if (nav.surface === "pi") return "pi:plugins";
   if (nav.surface === "knowledge") return `knowledge:${nav.knowledgeId || "knowledge"}`;
   if (nav.surface === "browser") return browserActiveTabId ? `browser:${browserActiveTabId}` : "";
   return "";
@@ -361,6 +387,7 @@ export function syncWorkspaceTabs(nav: WorkspaceNavState, browser: BrowserState)
       return true;
     }
     if (tab.kind === "terminal") return !terminalReady || hostIds.has(tab.refId);
+    if (tab.kind === "pi") return tab.id === "pi:plugins";
     if (tab.kind === "browser") return browserIds.has(tab.refId);
     return false;
   });
@@ -386,8 +413,13 @@ export function syncWorkspaceTabs(nav: WorkspaceNavState, browser: BrowserState)
 
   let activeTabId = tabs.some((tab) => tab.id === state.activeTabId) ? state.activeTabId : null;
   const key = currentResourceKey(nav, browser.activeTabId);
-  for (const id of [...suppressedTabIds]) {
-    if (id !== key) suppressedTabIds.delete(id);
+  for (const id of suppressedTabIds) {
+    if (id === key || (id.startsWith("browser:") && browserIds.has(id.slice(8))) ||
+        (id.startsWith("terminal:") && hostIds.has(id.slice(9)))) continue;
+    // Bound chats are rediscovered on every sync while the terminal is live.
+    // Only an explicit reopen should bring a dismissed one back.
+    const boundTerminal = id.startsWith("chat:") && chatById.get(id.slice("chat:".length))?.terminalTabId;
+    if (!boundTerminal || (terminalReady && !hostIds.has(boundTerminal))) suppressedTabIds.delete(id);
   }
   if (holdSync && key === closedKey) {
     state = withSplits({ tabs, activeTabId, closed: true, splits: repairSplits(tabs, state.splits) });
@@ -424,7 +456,15 @@ export function syncWorkspaceTabs(nav: WorkspaceNavState, browser: BrowserState)
     activeTabId = tabs[0]?.id ?? null;
   }
 
-  let splits = chatDraft ? state.splits : repairSplits(tabs, state.splits);
+  let splits = chatDraft ? state.splits : repairSplits(tabs, state.splits).map(split => {
+    // Persisted host sessions from older releases had the panes reversed.
+    const { leftTabId, rightTabId } = split;
+    if (restoredSplits.get(leftTabId) !== rightTabId || !nav.chat.topics.length) return split;
+    restoredSplits.delete(leftTabId);
+    if (!leftTabId.startsWith("terminal:") || !rightTabId.startsWith("chat:") ||
+        chatById.get(rightTabId.slice(5))?.terminalTabId !== leftTabId.slice(9)) return split;
+    return { leftTabId: rightTabId, rightTabId: leftTabId, focus: split.focus === "left" ? "right" : "left" } as WorkspaceSplit;
+  });
   const resourceChanged = Boolean(key) && key !== lastSyncedKey;
   if (key) lastSyncedKey = key;
   if (!chatDraft && resourceChanged && tabs.some((tab) => tab.id === key)) {
@@ -464,13 +504,6 @@ export function syncWorkspaceTabs(nav: WorkspaceNavState, browser: BrowserState)
   emit();
 }
 
-function activateNeighbor(tabs: WorkspaceTab[], closedId: string, previousActive: string | null) {
-  if (previousActive && previousActive !== closedId && tabs.some((tab) => tab.id === previousActive)) {
-    return previousActive;
-  }
-  return tabs[tabs.length - 1]?.id ?? null;
-}
-
 function liveTerminalIds() {
   return terminalTabIds(getWorkspaceNav());
 }
@@ -478,15 +511,18 @@ function liveTerminalIds() {
 function alreadyBoundSplit(terminalTabId: string, chatTopicId: string) {
   const terminalId = `terminal:${terminalTabId}`;
   const chatId = `chat:${chatTopicId}`;
-  return state.splits.some((split) => split.leftTabId === chatId && split.rightTabId === terminalId);
+  return state.splits.some(({ leftTabId, rightTabId }) =>
+    (leftTabId === chatId && rightTabId === terminalId) || (leftTabId === terminalId && rightTabId === chatId));
 }
 
 function requestBoundHostSplit(tab: WorkspaceTab) {
   if (typeof window === "undefined") return;
+  if (requestedBindingTabId === tab.id) return;
   const live = liveTerminalIds();
   if (tab.kind === "terminal" && live.has(tab.refId)) {
-    if (state.splits.some(split => split.rightTabId === tab.id &&
-      getWorkspaceNav().chat.topics.some(t => t.terminalTabId === tab.refId && split.leftTabId === "chat:" + t.id))) return;
+    const bound = getWorkspaceNav().chat.topics.filter(topic => topic.terminalTabId === tab.refId);
+    if (bound.some(topic => suppressedTabIds.has(tabId("chat", topic.id)) || alreadyBoundSplit(tab.refId, topic.id))) return;
+    requestedBindingTabId = tab.id;
     window.dispatchEvent(new CustomEvent("host:open-bound", { detail: { tabId: tab.refId, focus: "right" } }));
     return;
   }
@@ -494,6 +530,7 @@ function requestBoundHostSplit(tab: WorkspaceTab) {
   const topic = getWorkspaceNav().chat.topics.find((item) => item.id === tab.refId);
   if (topic?.terminalTabId && live.has(topic.terminalTabId)) {
     if (alreadyBoundSplit(topic.terminalTabId, topic.id)) return;
+    requestedBindingTabId = tab.id;
     window.dispatchEvent(new CustomEvent("host:open-bound", { detail: { tabId: topic.terminalTabId, topicId: topic.id, focus: "left" } }));
   }
 }
@@ -515,9 +552,11 @@ function surfaceForTab(tab: WorkspaceTab) {
     window.dispatchEvent(new CustomEvent("terminal:select", { detail: tab.refId }));
     return;
   }
-  if (tab.kind === "knowledge") {
+  if (tab.kind === "pi") {
+    patchWorkspaceNav({ surface: "pi", settingsOpen: false });
     return;
   }
+  if (tab.kind === "knowledge") return;
   patchWorkspaceNav({ surface: "browser", settingsOpen: false });
   void window.electronAPI?.invoke("browser:ui", { action: "activate", tabId: tab.refId });
 }
@@ -610,6 +649,7 @@ export function bindWorkspaceSplit(
   }
   const split: WorkspaceSplit = { leftTabId, rightTabId, focus };
   const activeTabId = focus === "right" ? rightTabId : leftTabId;
+  if (requestedBindingTabId === leftTabId || requestedBindingTabId === rightTabId) requestedBindingTabId = null;
   if (
     state.split?.leftTabId === split.leftTabId
     && state.split?.rightTabId === split.rightTabId
@@ -688,58 +728,90 @@ export function showChatDraft() {
   emit();
 }
 
+type TerminalCloseHandler = {
+  canClose: (id: string) => Promise<boolean>;
+  close: (id: string) => void;
+};
+
+let terminalCloseHandler: TerminalCloseHandler | undefined;
+let checkingTerminals = false;
+
+export function registerTerminalCloseHandler(handler: TerminalCloseHandler) {
+  terminalCloseHandler = handler;
+  return () => {
+    if (terminalCloseHandler === handler) terminalCloseHandler = undefined;
+  };
+}
+
 function releaseClosedTab(tab: WorkspaceTab) {
   if (typeof window === "undefined") return;
   if (tab.kind === "browser") {
     void window.electronAPI?.invoke("browser:ui", { action: "close", tabId: tab.refId });
   }
   if (tab.kind === "terminal") {
-    window.dispatchEvent(new CustomEvent("terminal:close-tab", { detail: tab.refId }));
+    if (terminalCloseHandler) terminalCloseHandler.close(tab.refId);
+    else window.dispatchEvent(new CustomEvent("terminal:close-tab", { detail: tab.refId }));
   }
 }
 
-export function closeWorkspaceTab(tabIdValue: string) {
-  const closingIds = new Set(splitTabIds(tabIdValue));
-  const closing = state.tabs.filter((tab) => closingIds.has(tab.id));
-  if (closing.length === 0) return;
-  const index = state.tabs.findIndex((tab) => closingIds.has(tab.id));
-  const tabs = state.tabs.filter((tab) => !closingIds.has(tab.id));
-  const splits = state.splits.filter((split) => !closingIds.has(split.leftTabId) && !closingIds.has(split.rightTabId));
-  const activeClosed = Boolean(state.activeTabId && closingIds.has(state.activeTabId));
-  const nextActive = activeClosed
-    ? (tabs[index]?.id ?? tabs[index - 1]?.id ?? null)
-    : activateNeighbor(tabs, tabIdValue, state.activeTabId);
-  state = withSplits({ tabs, activeTabId: nextActive, closed: !nextActive, splits, split: findSplit(splits, nextActive) });
-  for (const tab of closing) suppressedTabIds.add(tab.id);
+// Capture resource identities while the browser tab and PTY are still listed.
+function rememberClosed(tabs: WorkspaceTab[]) {
+  if (typeof window === "undefined") return;
+  const groups = workspaceTabGroups(tabs, state.splits);
+  const active = groups.findIndex(group => group.tabs.some(tab => tab.id === state.activeTabId));
+  if (active >= 0) groups.push(...groups.splice(active, 1));
+  window.dispatchEvent(new CustomEvent("workspace:closed", { detail: groups }));
+}
+
+// Ask about running processes, port forwards and drafts before removing any UI.
+// The snapshot limits a delayed confirmation to the originally selected tabs.
+async function closeTabs(closing: WorkspaceTab[], keepActive?: string) {
+  if (!closing.length) return;
+  const terminals = closing.filter(tab => tab.kind === "terminal");
+  if (terminals.length && terminalCloseHandler) {
+    if (checkingTerminals) return;
+    checkingTerminals = true;
+    try {
+      for (const tab of terminals) {
+        if (!terminalCloseHandler || !await terminalCloseHandler.canClose(tab.refId)) return;
+      }
+    } finally {
+      checkingTerminals = false;
+    }
+  }
+  const closingIds = new Set(closing.map(tab => tab.id));
+  const index = state.tabs.findIndex(tab => closingIds.has(tab.id));
+  if (index < 0) return;
+  rememberClosed(state.tabs.filter(tab => closingIds.has(tab.id)));
+  const tabs = state.tabs.filter(tab => !closingIds.has(tab.id));
+  const splits = repairSplits(tabs, state.splits);
+  const nextActive = tabs.find(tab => tab.id === keepActive)?.id
+    ?? tabs.find(tab => tab.id === state.activeTabId)?.id
+    ?? tabs[Math.min(index, tabs.length - 1)]?.id ?? null;
+  for (const id of closingIds) suppressedTabIds.add(id);
   if (!nextActive) {
     holdSync = true;
-    const focus = closing.find((tab) => tab.id === tabIdValue) ?? closing[0];
-    closedKey = currentResourceKey(getWorkspaceNav(), focus.kind === "browser" ? focus.refId : null);
+    const focus = closing.find(tab => tab.id === state.activeTabId);
+    closedKey = currentResourceKey(getWorkspaceNav(), focus?.kind === "browser" ? focus.refId : null);
   }
+  state = withSplits({ tabs, activeTabId: nextActive, closed: !nextActive, splits, split: findSplit(splits, nextActive) });
   emit();
   for (const tab of closing) releaseClosedTab(tab);
   if (nextActive) activateWorkspaceTab(nextActive);
 }
 
+export function closeAllWorkspaceTabs() {
+  void closeTabs(state.tabs);
+}
+
+export function closeWorkspaceTab(tabIdValue: string) {
+  const ids = new Set(splitTabIds(tabIdValue));
+  void closeTabs(state.tabs.filter(tab => ids.has(tab.id)));
+}
+
 export function closeOtherWorkspaceTabs(tabIdValue: string) {
-  const keepIds = new Set(splitTabIds(tabIdValue));
-  const keep = new Set(
-    state.tabs.filter((tab) => keepIds.has(tab.id) || tab.pinned).map((tab) => tab.id),
-  );
-  const closing = state.tabs.filter((tab) => !keep.has(tab.id));
-  if (closing.length === 0) return;
-  for (const tab of closing) suppressedTabIds.add(tab.id);
-  for (const tab of closing) releaseClosedTab(tab);
-  const tabs = state.tabs.filter((tab) => keep.has(tab.id));
-  state = withSplits({
-    tabs,
-    activeTabId: tabIdValue,
-    closed: false,
-    splits: repairSplits(tabs, state.splits),
-    split: findSplit(state.splits, tabIdValue),
-  });
-  emit();
-  activateWorkspaceTab(tabIdValue);
+  const keep = new Set(splitTabIds(tabIdValue));
+  void closeTabs(state.tabs.filter(tab => !keep.has(tab.id) && !tab.pinned), tabIdValue);
 }
 
 export function setWorkspaceTabPinned(tabIdValue: string, pinned: boolean) {

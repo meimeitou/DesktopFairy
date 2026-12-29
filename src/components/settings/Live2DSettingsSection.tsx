@@ -1,8 +1,10 @@
+import { Copy, FolderOpen, Play, Smile } from "lucide-react";
 import { Button, Input, Switch } from "@cherrystudio/ui";
 import Select from "../Select";
 import { useConfirm } from "../../hooks/useConfirm";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { FieldHead } from "../HintTip";
+import live2dDisplay from "../../../electron/live2dDisplay.json";
 import type { AppSettings, CustomLive2DModel } from "../../shared/settings";
 import {
   DEFAULT_SETTINGS,
@@ -41,14 +43,13 @@ interface Props {
 
 type Live2DSettingsTab = "model" | "behavior" | "window";
 
-const SIZE_PRESETS = [
-  { label: "小", width: 80, height: 160 },
-  { label: "中", width: 160, height: 320 },
-  { label: "大", width: 200, height: 400 },
-];
+const SIZE_PRESETS = live2dDisplay.windowSizes;
+const SCALE_OPTIONS = live2dDisplay.scales.map((scale) => ({
+  key: String(scale),
+  label: `${scale}×`,
+}));
 
-const MIN_WINDOW_WIDTH = 80;
-const MIN_WINDOW_HEIGHT = 160;
+const { width: MIN_WINDOW_WIDTH, height: MIN_WINDOW_HEIGHT } = SIZE_PRESETS[0];
 const MAX_WINDOW_WIDTH = 800;
 const MAX_WINDOW_HEIGHT = 1200;
 
@@ -380,13 +381,13 @@ export default function Live2DSettingsSection({ settings, onChange }: Props) {
       label: "模型设置",
       children: (
         <>
-          <div className="field">
+          <div className="settings-rows live2d-model-card">
             <div className="live2d-model-toolbar">
               <FieldHead hint="选择桌面上的角色。本地模型请选 .model3.json，或包含它的目录。">
                 模型
               </FieldHead>
-              <Button variant="default" size="sm" onClick={() => void browseLocalModel()}>
-                浏览本地
+              <Button variant="outline" size="sm" onClick={() => void browseLocalModel()}>
+                <FolderOpen size={15} />浏览本地
               </Button>
             </div>
             {pickError && (
@@ -428,36 +429,22 @@ export default function Live2DSettingsSection({ settings, onChange }: Props) {
                 未找到模型。把内置模型放到 public/models/，或浏览本地文件。
               </p>
             )}
-          </div>
-
-          <div className="field">
-            <FieldHead hint="当前模型文件的位置，通过上方选择或「浏览本地」修改。">
-              路径
-            </FieldHead>
             <div className="live2d-path-row">
-              <code className="live2d-path-text" title={settings.modelPath}>
+              <code aria-label="当前模型路径" className="live2d-path-text" title={settings.modelPath}>
                 {settings.modelPath || "未选择模型"}
               </code>
               <Button variant="ghost" size="sm" disabled={!settings.modelPath} onClick={() => void copyModelPath()}>
-                {pathCopied ? "已复制" : "复制"}
+                <Copy size={14} />{pathCopied ? "已复制" : "复制"}
               </Button>
             </div>
           </div>
 
-          <div className="field">
-            <FieldHead hint="在设置里预览当前角色。桌宠隐藏时，试演按钮不可用。">
-              预览
-            </FieldHead>
-            <Live2DPreview modelPath={settings.modelPath} />
-          </div>
+          <Live2DPreview modelPath={settings.modelPath} />
 
-          <div className="field">
-            <FieldHead hint="试播当前模型的动作与表情。模型未配置时按钮不可用。">
-              试演
-            </FieldHead>
+          <div role="group" aria-label="试演">
             <div className="live2d-action-row">
               <Button variant="outline" size="sm" onClick={() => sendCommand("random_motion")} disabled={!hasMotions || modelHidden} title={modelHidden ? "桌宠已隐藏，先显示角色后再试演" : hasMotions ? "随机播放动作" : "当前模型未配置动作"}>
-                切换动作
+                <Play size={15} />随机动作
               </Button>
               <Button variant="outline" size="sm" onClick={() => sendCommand("next_expression")} disabled={!hasExpressions || modelHidden} title={
                   modelHidden
@@ -466,7 +453,7 @@ export default function Live2DSettingsSection({ settings, onChange }: Props) {
                     ? `依次切换表情（共 ${caps.expressions.length} 个）`
                     : "当前模型未配置表情"
                 }>
-                下一个表情
+                <Smile size={15} />下一个表情
               </Button>
             </div>
             {modelHidden ? (
@@ -645,14 +632,7 @@ export default function Live2DSettingsSection({ settings, onChange }: Props) {
               <Select
                 value={String(settings.modelScale)}
                 onChange={(key) => onChange({ modelScale: Number(key) })}
-                options={[
-                  { key: "0.5", label: "0.5×" },
-                  { key: "0.75", label: "0.75×" },
-                  { key: "1", label: "1×" },
-                  { key: "1.5", label: "1.5×" },
-                  { key: "2", label: "2×" },
-                  { key: "2.5", label: "2.5×" },
-                ]}
+                options={SCALE_OPTIONS}
                 aria-label="缩放"
               />
             </div>
@@ -692,7 +672,7 @@ export default function Live2DSettingsSection({ settings, onChange }: Props) {
   const activeItem = tabItems.find((t) => t.key === activeTab) ?? tabItems[0];
 
   return (
-    <section className="settings-section live2d-settings">
+    <section className="live2d-settings">
       <nav className="agent-section-nav" aria-label="Live2D 设置分区">
         {tabItems.map((item) => (
           <Button variant="ghost" key={item.key} className={`agent-section-nav-item${activeTab === item.key ? " active" : ""}`} aria-current={activeTab === item.key ? "page" : undefined} onClick={() => setActiveTab(item.key)}>
@@ -700,7 +680,7 @@ export default function Live2DSettingsSection({ settings, onChange }: Props) {
           </Button>
         ))}
       </nav>
-      <div className="agent-section-body" key={activeTab}>
+      <div className={activeTab === "model" ? "agent-section-body live2d-model-body" : "agent-section-body settings-section"} key={activeTab}>
         {activeItem?.children}
       </div>
       {confirmDialog}

@@ -1,4 +1,5 @@
-import { useEffect, useId, useMemo, useRef, useState, type Ref } from "react";
+import { useAnchoredPanel } from "../../hooks/useAnchoredPanel";
+import { useEffect, useId, useMemo, useState, type Ref } from "react";
 import { File, Folder } from "lucide-react";
 import { pathMatches, pathQuery, type Listing, type Match } from "./filePathSearch";
 
@@ -22,8 +23,8 @@ export default function FilePathInput({
   value, current, list, change, cancel, submit, navigate, openFile,
 }: Props) {
   const id = useId();
-  const options = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  const options = useAnchoredPanel(open, { maxHeight: 260, prefer: "below" });
   const [index, setIndex] = useState(-1);
   const [result, setResult] = useState<{ parent: string; listing?: Listing; error?: string }>();
   const folder = current?.folder ?? "";
@@ -55,7 +56,7 @@ export default function FilePathInput({
   useEffect(() => {
     if (index < 0) options.current?.scrollTo(0, 0);
     else options.current?.children[index]?.scrollIntoView({ block: "nearest" });
-  }, [index, items]);
+  }, [index, items, options]);
 
   function close() {
     setOpen(false);

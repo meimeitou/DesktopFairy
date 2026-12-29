@@ -1,8 +1,8 @@
 import { Button, Input } from "@cherrystudio/ui";
 
 import { ChevronDown } from "lucide-react";
-import { measureDropdownSpace } from "../shared/dropdownBounds";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useAnchoredPanel } from "../hooks/useAnchoredPanel";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import "./ModelSelector.css";
 
 interface Props {
@@ -40,10 +40,13 @@ export default function ModelSelector({
         : null,
   );
   const [open, setOpen] = useState(false);
-  const [dropUp, setDropUp] = useState(false);
-  const [alignEnd, setAlignEnd] = useState(false);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const [panelMaxHeight, setPanelMaxHeight] = useState<number | null>(null);
+  const panelRef = useAnchoredPanel(open, {
+    onDismiss: () => setOpen(false),
+    minWidth: 260,
+    maxHeight: 352,
+    align: panelDirection === "up-left" ? "end" : "start",
+    prefer: panelDirection === "up-left" ? "above" : undefined,
+  });
   const listRef = useRef<HTMLDivElement>(null);
 
   const filtered = useMemo(() => {
@@ -68,67 +71,13 @@ export default function ModelSelector({
       ? (models[0] ?? "")
       : value;
 
-  // Close on outside click / Escape; reset query when closed.
-  useEffect(() => {
-    if (!open) return;
-    const onDocClick = (e: MouseEvent) => {
-      if (
-        containerRef.current &&
-        !containerRef.current.contains(e.target as Node)
-      ) {
-        setOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    // Panel is absolutely positioned; a scrolling ancestor (settings body,
-    // modal body) would detach it from the trigger — close instead. Skip the
-    // programmatic scrolls triggered by focusing the search input on open.
-    const openedAt = Date.now();
-    const onScroll = (e: Event) => {
-      if (Date.now() - openedAt < 150) return;
-      if (!containerRef.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", onDocClick);
-    document.addEventListener("keydown", onKey);
-    document.addEventListener("scroll", onScroll, true);
-    return () => {
-      document.removeEventListener("mousedown", onDocClick);
-      document.removeEventListener("keydown", onKey);
-      document.removeEventListener("scroll", onScroll, true);
-    };
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) setQuery("");
-  }, [open]);
-
   useLayoutEffect(() => {
     if (!open) return;
-    containerRef.current?.querySelector("input")?.focus();
+    panelRef.current?.querySelector("input")?.focus({ preventScroll: true });
     listRef.current
       ?.querySelector('[aria-selected="true"]')
       ?.scrollIntoView({ block: "nearest" });
-    if (!containerRef.current) return;
-    // 面板会被最近的 overflow 祖先（弹窗体/滚动容器）裁剪：
-    // 按该祖先边界压缩面板高度；空间不够时改向上展开。
-    const trigger = containerRef.current.querySelector<HTMLElement>(".model-selector-trigger");
-    const { spaceAbove, spaceBelow: spaceBelowClipped } = trigger
-      ? measureDropdownSpace(trigger)
-      : { spaceAbove: Infinity, spaceBelow: Infinity };
-    const viewportSpaceBelow = window.innerHeight - containerRef.current.getBoundingClientRect().bottom;
-    const spaceBelow = Math.min(spaceBelowClipped, viewportSpaceBelow);
-    const maxPanel = 352; // 面板满高（搜索框 + 列表 max-height 224 + padding）
-    const preferUp = spaceAbove > spaceBelow && spaceAbove > 120;
-    setDropUp(preferUp);
-    const budget = Math.max(160, Math.min(preferUp ? spaceAbove : spaceBelow, maxPanel));
-    setPanelMaxHeight(budget < maxPanel ? budget : null);
-    if (panelDirection !== "auto") return;
-    const rect = containerRef.current.getBoundingClientRect();
-    // Prefer expanding toward the side with more room (chat toolbar sits on the right).
-    setAlignEnd(rect.left >= window.innerWidth - rect.right);
-  }, [open, panelDirection]);
+  }, [open, panelRef]);
 
   if (useCustom) {
     return (
@@ -165,12 +114,12 @@ export default function ModelSelector({
     <div className="model-selector">
       <div className="model-selector-row">
         <div
-          className={`model-selector-combo${open ? " open" : ""}${
-            panelDirection === "up-left" || dropUp ? " drop-up" : ""
-          }${panelDirection === "up-left" || alignEnd ? " align-end" : ""}`}
-          ref={containerRef}
+          className={`model-selector-combo${open ? " open" : ""}`}
         >
-          <Button variant="ghost" className={`model-selector-trigger variant-${variant}`} onClick={() => !disabled && setOpen((o) => !o)} disabled={disabled}>
+          <Button variant="ghost" className={`model-selector-trigger variant-${variant}`} onClick={() => {
+            setQuery("");
+            setOpen(!open);
+          }} aria-expanded={open} aria-haspopup="listbox" disabled={disabled}>
             <span
               className={`model-selector-value${
                 effectiveValue ? "" : " placeholder"
@@ -184,7 +133,7 @@ export default function ModelSelector({
             </span>
           </Button>
           {open && (
-            <div className="model-selector-panel" role="listbox" style={panelMaxHeight ? { maxHeight: panelMaxHeight } : undefined}>
+            <div ref={panelRef} className="model-selector-panel" role="listbox">
               <div className="model-selector-search-wrap">
                 <Input type="search" placeholder="搜索模型…" value={query} onChange={(e) => setQuery(e.target.value)} />
               </div>

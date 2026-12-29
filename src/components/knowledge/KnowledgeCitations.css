@@ -14,12 +14,7 @@
 }
 
 .kb-citation-pop {
-  position: absolute;
-  left: 0;
-  bottom: 28px;
-  z-index: 8;
-  width: 280px;
-  max-height: 180px;
+  color: inherit;
   overflow: auto;
   padding: 8px;
   border-radius: 8px;

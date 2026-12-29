@@ -1,10 +1,9 @@
 .live2d-preview {
   position: relative;
   height: 220px;
-  border: 1px solid var(--hairline);
-  border-radius: 12px;
+  border-radius: 14px;
   overflow: hidden;
-  background: color-mix(in srgb, var(--ink-800) 80%, transparent);
+  background: radial-gradient(ellipse, var(--iris-tint), var(--surface-soft) 72%);
 }
 
 .live2d-preview.is-empty,
@@ -12,10 +11,14 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 100%;
   color: var(--bone-500);
   font-size: 13px;
+  flex-direction: column;
+  gap: 12px;
 }
+
+.live2d-placeholder { width: 90px; height: 90px; filter: drop-shadow(0 7px 14px #443abe30); }
+.live2d-preview-fallback { height: 100%; }
 
 .live2d-preview canvas {
   width: 100%;

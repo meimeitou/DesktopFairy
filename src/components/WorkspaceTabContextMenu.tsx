@@ -1,3 +1,4 @@
+import { History } from "lucide-react";
 import {
   Columns2,
   Copy,
@@ -8,7 +9,8 @@ import {
   PinOff,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
+import { useViewportMenu } from "../hooks/useViewportMenu";
 import { createPortal } from "react-dom";
 import {
   WORKSPACE_TAB_COLORS,
@@ -16,9 +18,6 @@ import {
   type WorkspaceTab,
 } from "../shared/workspaceTabs";
 import "./WorkspaceTabContextMenu.css";
-
-const MENU_WIDTH = 228;
-const MARGIN = 8;
 
 export default function WorkspaceTabContextMenu({
   tab,
@@ -34,6 +33,8 @@ export default function WorkspaceTabContextMenu({
   onCopyId,
   onClose,
   onCloseOthers,
+  onCloseAll,
+  onRestore,
   onRename,
   onColor,
   onDismiss,
@@ -51,28 +52,14 @@ export default function WorkspaceTabContextMenu({
   onCopyId: () => void;
   onClose: () => void;
   onCloseOthers: () => void;
+  onCloseAll: () => void;
+  onRestore: () => void;
   onRename: () => void;
   onColor: (color: string | null) => void;
   onDismiss: () => void;
 }) {
-  const menuRef = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState({ left: x, top: y });
+  const menuRef = useViewportMenu({ x, y }, 148);
   const [submenuOpen, setSubmenuOpen] = useState(false);
-  const [submenuSide, setSubmenuSide] = useState<"right" | "left">("right");
-
-  useEffect(() => {
-    const menu = menuRef.current;
-    const width = menu?.offsetWidth ?? MENU_WIDTH;
-    const height = menu?.offsetHeight ?? 320;
-    let left = x;
-    let top = y;
-    if (left + width > window.innerWidth - MARGIN) left = window.innerWidth - width - MARGIN;
-    if (top + height > window.innerHeight - MARGIN) top = window.innerHeight - height - MARGIN;
-    if (left < MARGIN) left = MARGIN;
-    if (top < MARGIN) top = MARGIN;
-    setPos({ left, top });
-    setSubmenuSide(left + width + 148 > window.innerWidth - MARGIN ? "left" : "right");
-  }, [x, y]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -89,7 +76,7 @@ export default function WorkspaceTabContextMenu({
       window.removeEventListener("mousedown", onPointer);
       window.removeEventListener("resize", onDismiss);
     };
-  }, [onDismiss]);
+  }, [onDismiss, menuRef]);
 
   const run = (action: () => void) => {
     action();
@@ -100,7 +87,6 @@ export default function WorkspaceTabContextMenu({
     <div
       ref={menuRef}
       className="workspace-tab-menu"
-      style={{ left: pos.left, top: pos.top }}
       role="menu"
       aria-label={`${title} 标签操作`}
     >
@@ -114,7 +100,7 @@ export default function WorkspaceTabContextMenu({
           <span>将标签页移至拆分</span>
           <span className="workspace-tab-menu-arrow">›</span>
           {submenuOpen && canSplit && (
-            <div className={`workspace-tab-submenu ${submenuSide}`} role="menu">
+            <div className="workspace-tab-submenu" role="menu">
               <button type="button" role="menuitem" onClick={() => run(() => onSplit("left"))}>
                 <PanelLeft size={14} />
                 左侧
@@ -157,6 +143,12 @@ export default function WorkspaceTabContextMenu({
       >
         <X size={14} />
         <span>关闭其他</span>
+      </button>
+      <button type="button" className="workspace-tab-menu-item" role="menuitem" onClick={() => run(onCloseAll)}>
+        <X size={14} /><span>关闭所有标签页</span>
+      </button>
+      <button type="button" className="workspace-tab-menu-item" role="menuitem" onClick={() => run(onRestore)}>
+        <History size={14} /><span>重新打开</span><kbd>⇧⌘T</kbd>
       </button>
       <div className="workspace-tab-menu-sep" />
       <button type="button" className="workspace-tab-menu-item" role="menuitem" onClick={() => run(onRename)}>

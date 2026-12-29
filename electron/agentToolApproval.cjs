@@ -176,7 +176,7 @@ async function askUserInStream({ requestId, safeSend, onApprovalWaitStart, signa
   return {
     kind: 'answered',
     answers: result.answers,
-    close: (message, ok = true) => emit({ status: 'done', resultPreview: JSON.stringify({ ok, message }) }),
+    close: (message, ok = true, details) => emit({ status: 'done', resultPreview: JSON.stringify({ ok, message, details }) }),
   };
 }
 

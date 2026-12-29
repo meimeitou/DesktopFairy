@@ -9,7 +9,7 @@ import { useConfirm } from "../../hooks/useConfirm";
 import { commandStatus as status, type TerminalBlocks } from "./terminalBlocks";
 import { locateBlock } from "../../shared/terminalBlockNavigation";
 import { useCallback, useLayoutEffect, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
-import { FolderOpen, History, KeyRound, Hand, ScanText, Stethoscope, Sparkles, Ellipsis, X } from "lucide-react";
+import { Search, CircleCheck, FolderOpen, History, KeyRound, Hand, ScanText, Stethoscope, Sparkles, Ellipsis, X } from "lucide-react";
 import { warning } from "@cherrystudio/ui";
 import { ensureBoundTopic } from "../../shared/hostWorkspace";
 import { boundedSnapshot, type TerminalSnapshot } from "../../shared/terminalContext";
@@ -23,7 +23,9 @@ const api = window.electronAPI;
 type Preview = DiagnosisPreviewData & { topicId: string; explain: boolean; resources: boolean };
 type Source = { kind: "resources"; sampledAt: number } | { kind: "commands"; commandIds: string[] } | { kind: "command"; commandId: string } | { kind: "screen" | "selection"; text: string; truncated: boolean };
 
-export default function TerminalCommandBar({ blocks, visible, screen, focusTerminal, previous }: {
+export default function TerminalCommandBar({ blocks, visible, screen, focusTerminal, previous, sessionLabel, onSearch }: {
+  sessionLabel: string;
+  onSearch: () => void;
   previous?: () => void;
   blocks: TerminalBlocks; visible: boolean; screen: () => TerminalSnapshot | undefined; focusTerminal: () => void;
 }) {
@@ -58,6 +60,7 @@ export default function TerminalCommandBar({ blocks, visible, screen, focusTermi
   const busy = useRef(false);
   const request = useRef(0);
   useEffect(() => () => { request.current++; }, []);
+  const sessionBar = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   const running = !!state?.current;
   const ticking = running && state?.activity === "running";
@@ -103,7 +106,7 @@ export default function TerminalCommandBar({ blocks, visible, screen, focusTermi
     const outside = (event: PointerEvent) => {
       const target = event.target as Element;
       if (panel === "transfers" && target.closest(".sf-progress")) return;
-      if (!bar.current?.contains(target)) close();
+      if (!bar.current?.contains(target) && !sessionBar.current?.contains(target)) close();
     };
     window.addEventListener("keydown", escape);
     window.addEventListener("pointerdown", outside, true);
@@ -265,9 +268,31 @@ export default function TerminalCommandBar({ blocks, visible, screen, focusTermi
   });
   const legacyFailure = failed && !row.trustedEnd && row.source === "user" && !hint && !browsing && !suggest;
   const title = "将本条命令和输出加入排障草稿";
-  return <div className="terminal-command-bar" ref={bar}>
+  return <>
+  <div className="terminal-command-bar terminal-session-bar" ref={sessionBar}>
+    <span className="tc-session" title={sessionLabel}>{sessionLabel}</span>
+    <small>{ssh ? "SSH" : state?.detectedShell || "Shell"}</small>
+    <i className="tc-space"/>
+    {ssh && <HostResources sessionId={sessionId} tabId={tabId}
+      visible={visible} disabled={!!agent || password} compact={!!agent || password || !!selected || suggest || canReconnect}
+      open={panel === "resources"} toggle={() => togglePanel("resources")}
+      analyze={sampledAt => prepare({ kind: "resources", sampledAt })}/>}
+    <button title="搜索终端 ⌘F" aria-label="搜索终端" onClick={onSearch}><Search size={16}/></button>
+    {ssh ? <SftpPanel ref={sftp} slot={slot} open={tools === "files"} show={value => void changeTools(value ? "files" : undefined)}
+      tabId={tabId} sessionId={sessionId} visible={visible} directoryRevision={state?.directoryRevision ?? 0}
+      expanded={panel === "transfers"} expand={value => togglePanel(value ? "transfers" : undefined)}
+      obscured={!!preview || !!blocks.menu || (!!panel && panel !== "transfers")}/>
+      : <button title="本机文件" aria-label="本机文件" aria-expanded={tools === "files"}
+          onClick={() => void changeTools(tools === "files" ? undefined : "files")}><FolderOpen size={15}/></button>}
+    <button className="tc-history-toggle" disabled={password} aria-label="最近命令与排障选项" title="命令历史与收藏 ⌘⇧H" aria-expanded={open}
+      onClick={() => void changeTools(open ? undefined : "history")}><History size={14}/></button>
+    {ssh && <SshForwardPanel tabId={tabId} sessionId={sessionId} visible={visible} slot={slot}
+      open={tools === "forward"} show={value => void changeTools(value ? "forward" : undefined)} />}
+  </div>
+  <div className="terminal-command-bar" ref={bar}>
     {dialog}
     {password && <KeyRound className="tc-failure" size={14} aria-hidden/>}
+    {!password && row?.status === "exited" && row.exitCode === 0 && <CircleCheck size={14} color="#79ddbb"/>}
     <span aria-live={password ? "polite" : "off"} className={password || (failed && !hint) ? "tc-failure" : ""}
       title={activity === "editing" ? "请先完成输入，或按 Ctrl+C 清空当前行" : hint || (row && status(row, now))}>
       {hint || (suggest && incident?.category && (incident.category !== "命令失败" || incident.count > 1)
@@ -296,24 +321,10 @@ export default function TerminalCommandBar({ blocks, visible, screen, focusTermi
       </button>
       <button aria-label="收起提示" title="忽略本次" onClick={() => act("dismiss")}><X size={12}/></button>
     </>}
-    {sessionId.startsWith("ssh_") && <HostResources sessionId={sessionId} tabId={tabId}
-      visible={visible} disabled={!!agent || password} compact={!!agent || password || !!selected || suggest || canReconnect || !state?.integrated}
-      open={panel === "resources"} toggle={() => togglePanel("resources")}
-      analyze={sampledAt => prepare({ kind: "resources", sampledAt })}/>}
-    {!password && !agent && <button className="tc-compose-toggle" aria-expanded={composing} aria-label="生成命令" title="生成命令 ⌘I" onClick={() => togglePanel("compose")}><Sparkles size={14}/></button>}
     {!password && !agent && !state?.integrated && <button title="将当前屏幕加入排障草稿" aria-label="排查当前屏幕" onClick={() => capture()}>
       <ScanText size={14}/>{!selected && !suggest && !agent && "排查屏幕"}
     </button>}
-    {ssh ? <SftpPanel ref={sftp} slot={slot} open={tools === "files"} show={value => void changeTools(value ? "files" : undefined)}
-      tabId={tabId} sessionId={sessionId} visible={visible} directoryRevision={state?.directoryRevision ?? 0}
-      expanded={panel === "transfers"} expand={value => togglePanel(value ? "transfers" : undefined)}
-      obscured={!!preview || !!blocks.menu || (!!panel && panel !== "transfers")}/>
-      : <button title="本机文件" aria-label="本机文件" aria-expanded={tools === "files"}
-          onClick={() => void changeTools(tools === "files" ? undefined : "files")}><FolderOpen size={15}/></button>}
-    {ssh && <SshForwardPanel tabId={tabId} sessionId={sessionId} visible={visible} slot={slot}
-      open={tools === "forward"} show={value => void changeTools(value ? "forward" : undefined)} />}
-    <button className="tc-history-toggle" disabled={password} aria-label="最近命令与排障选项" title="命令历史与收藏 ⌘⇧H" aria-expanded={open}
-      onClick={() => void changeTools(open ? undefined : "history")}><History size={14}/></button>
+    {!password && !agent && <button className="tc-compose-toggle" aria-expanded={composing} aria-label="生成命令" title="生成命令 ⌘I" onClick={() => togglePanel("compose")}><Sparkles size={15}/><b>生成命令</b><kbd>⌘ I</kbd></button>}
     {tools && host && <TerminalToolsSidebar host={host} page={tools} ssh={ssh} change={changeTools} slot={setSlot}>
       {tools === "files" && !ssh && <LocalFilesPanel tabId={tabId} sessionId={sessionId} visible={visible}
         directoryRevision={state?.directoryRevision ?? 0} dir={localDir} browse={setLocalDir} hidden={hidden} hide={setHidden}/>}
@@ -377,5 +388,6 @@ export default function TerminalCommandBar({ blocks, visible, screen, focusTermi
       close();
       if (preview.parts && preview.parts.length > 1) { setChosen(new Set()); setMultiple(false); }
     })}/>}
-  </div>;
+  </div>
+  </>;
 }

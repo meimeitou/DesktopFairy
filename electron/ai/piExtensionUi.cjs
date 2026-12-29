@@ -5,7 +5,7 @@ function bindPiExtensionUi(baseUi, deps, runSignal) {
   const automatic = () => deps.agentConfig?.chatMode === 'full-auto' || deps.getBypassApproval?.();
   async function ask(title, { options = [], placeholder } = {}, dialog = {}) {
     if (automatic()) return undefined;
-    const question = title.trim() || 'Pi 扩展需要你的输入';
+    const question = title.trim() || 'Pi 插件需要你的输入';
     const choiceValues = new Map(options.map((option) => [option.trim(), option]).filter(([label]) => label));
     const signals = [runSignal];
     if (dialog.signal) signals.push(dialog.signal);
@@ -20,7 +20,7 @@ function bindPiExtensionUi(baseUi, deps, runSignal) {
       toolCallId: `pi-dialog-${randomUUID()}`,
       questions: [{
         question,
-        header: 'Pi 扩展',
+        header: 'Pi 插件',
         extensionDialog: true,
         placeholder,
         options: [...choiceValues.keys()].map((label) => ({ label })),

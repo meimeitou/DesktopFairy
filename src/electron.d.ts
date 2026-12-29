@@ -51,6 +51,7 @@ declare global {
       onChatNavigate: (
         callback: (view: "chat" | "settings" | "terminal" | "knowledge") => void
       ) => () => void;
+      onPiMemoryUpdated: (callback: () => void) => () => void;
       onSettingsUpdated: (
         callback: (settings: Record<string, unknown>) => void
       ) => () => void;

@@ -2,13 +2,12 @@ import {
   useCallback,
   useEffect,
   useId,
-  useLayoutEffect,
   useRef,
   useState,
 } from "react";
 
 import { ChevronDown } from "lucide-react";
-import { measureDropdownSpace } from "../shared/dropdownBounds";
+import { useAnchoredPanel } from "../hooks/useAnchoredPanel";
 import "./Select.css";
 
 export interface SelectOption {
@@ -43,11 +42,8 @@ export default function Select({
 }: SelectProps) {
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
-  const [dropUp, setDropUp] = useState(false);
-  const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const [listMaxHeight, setListMaxHeight] = useState<number | null>(null);
-  const listRef = useRef<HTMLUListElement>(null);
+  const listRef = useAnchoredPanel<HTMLUListElement>(open, { maxHeight: 240, onDismiss: () => setOpen(false) });
   const uid = useId().replace(/:/g, "");
   const listboxId = `df-select-${uid}-listbox`;
 
@@ -64,53 +60,17 @@ export default function Select({
     [onChange],
   );
 
-  // Close on outside click / Escape / ancestor scroll (panel is absolutely
-  // positioned; a scrolling ancestor would detach it from the trigger).
-  useEffect(() => {
-    if (!open) return;
-    const openedAt = Date.now();
-    const onDocClick = (e: MouseEvent) => {
-      if (!containerRef.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    const onScroll = (e: Event) => {
-      if (Date.now() - openedAt < 150) return;
-      if (!listRef.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", onDocClick);
-    document.addEventListener("keydown", onKey);
-    document.addEventListener("scroll", onScroll, true);
-    return () => {
-      document.removeEventListener("mousedown", onDocClick);
-      document.removeEventListener("keydown", onKey);
-      document.removeEventListener("scroll", onScroll, true);
-    };
-  }, [open]);
-
-  // Reset highlight to current value on open; pick a direction that fits.
-  useLayoutEffect(() => {
-    if (!open) return;
-    setActiveIndex(selectedIndex >= 0 ? selectedIndex : 0);
-    const rect = containerRef.current?.getBoundingClientRect();
-    if (rect) setDropUp(rect.top > window.innerHeight - rect.bottom);
-    // 面板会被最近的 overflow 祖先（弹窗体/滚动容器）裁剪：压缩高度而非溢出。
-    if (triggerRef.current && rect) {
-      const goingUp = rect.top > window.innerHeight - rect.bottom;
-      const { spaceAbove, spaceBelow } = measureDropdownSpace(triggerRef.current);
-      const below = Math.min(spaceBelow, window.innerHeight - rect.bottom);
-      const budget = Math.max(120, Math.min(goingUp ? spaceAbove : below, 240));
-      setListMaxHeight(budget < 240 ? budget : null);
-    }
-  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  const openList = () => {
+    setActiveIndex(Math.max(0, selectedIndex));
+    setOpen(true);
+  };
 
   // Keep active option in view while navigating.
   useEffect(() => {
     if (!open || activeIndex === null) return;
     const items = listRef.current?.querySelectorAll("li");
     items?.[activeIndex]?.scrollIntoView({ block: "nearest" });
-  }, [open, activeIndex]);
+  }, [open, activeIndex, listRef]);
 
   const moveActive = (delta: number) => {
     if (!options.length) return;
@@ -125,7 +85,7 @@ export default function Select({
     if (!open) {
       if (["Enter", " ", "ArrowDown", "ArrowUp"].includes(e.key)) {
         e.preventDefault();
-        setOpen(true);
+        openList();
       }
       return;
     }
@@ -157,15 +117,14 @@ export default function Select({
 
   return (
     <div
-      className={`df-select${open ? " open" : ""}${dropUp ? " drop-up" : ""}${
+      className={`df-select${open ? " open" : ""}${
         disabled ? " disabled" : ""
       }`}
-      ref={containerRef}
     >
       <button
         type="button"
         className="df-select-trigger"
-        onClick={() => !disabled && setOpen((o) => !o)}
+        onClick={() => open ? setOpen(false) : openList()}
         onKeyDown={onKeyDown}
         disabled={disabled}
         aria-haspopup="listbox"
@@ -185,7 +144,7 @@ export default function Select({
         </span>
       </button>
       {open && (
-        <ul className="df-select-list" role="listbox" id={listboxId} ref={listRef} style={listMaxHeight ? { maxHeight: listMaxHeight } : undefined}>
+        <ul className="df-select-list" role="listbox" id={listboxId} ref={listRef}>
           {options.map((opt, i) => (
             <li key={opt.key} role="option" aria-selected={i === selectedIndex}>
               <button

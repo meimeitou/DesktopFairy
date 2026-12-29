@@ -1,0 +1,8 @@
+{
+  "windowSizes": [
+    { "label": "小", "width": 80, "height": 160 },
+    { "label": "中", "width": 160, "height": 320 },
+    { "label": "大", "width": 200, "height": 400 }
+  ],
+  "scales": [0.5, 0.75, 1, 1.5, 2, 2.5]
+}

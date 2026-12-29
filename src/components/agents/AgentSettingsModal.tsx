@@ -106,16 +106,12 @@ export default function AgentSettingsModal({
   if (!open || !agent) return null;
 
   return (
-    <Dialog open={open} onOpenChange={(next) => { if (!next) (onClose)(); }}>
-      <DialogContent className={"agent-settings-modal"} style={{ maxWidth: 860 }}>
-        <DialogHeader><DialogTitle>{"智能体设置"}</DialogTitle></DialogHeader>
-        
-      <div className="agent-settings-modal-body">
-        <AgentSettingsPanel agent={agent} onChange={updateAgent} />
-        {/* No onClose passed: Cherry DialogContent already renders its own close X. */}
-      </div>
-    
-        
+    <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
+      <DialogContent className="agent-settings-modal" style={{ maxWidth: 860 }}>
+        <DialogHeader className="sr-only"><DialogTitle>智能体设置</DialogTitle></DialogHeader>
+        <div className="agent-settings-modal-body">
+          <AgentSettingsPanel agent={agent} onChange={updateAgent} onClose={onClose} />
+        </div>
       </DialogContent>
     </Dialog>
   );

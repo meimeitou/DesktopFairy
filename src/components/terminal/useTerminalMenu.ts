@@ -1,4 +1,5 @@
-import { useEffectEvent, useLayoutEffect, useRef } from "react";
+import { useEffectEvent, useLayoutEffect } from "react";
+import { useViewportMenu } from "../../hooks/useViewportMenu";
 
 // Terminal, command and SFTP menus share viewport coordinates, including portals.
 export function useTerminalMenu(
@@ -7,7 +8,7 @@ export function useTerminalMenu(
   restoreFocus?: () => void,
   review = false,
 ) {
-  const ref = useRef<HTMLDivElement>(null);
+  const ref = useViewportMenu(position, 240);
   const close = useEffectEvent((escape = false) => {
     dismiss();
     if (escape) restoreFocus?.();
@@ -17,15 +18,6 @@ export function useTerminalMenu(
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || x == null || y == null) return;
-    const margin = 6;
-    const left = Math.max(margin, Math.min(x, innerWidth - el.offsetWidth - margin));
-    const top = Math.max(margin, Math.min(y, innerHeight - el.offsetHeight - margin));
-    el.style.left = left + "px";
-    el.style.top = top + "px";
-    if (el.querySelector(".terminal-context-submenu")) {
-      el.classList.toggle("opens-left", left + el.offsetWidth + 240 > innerWidth - margin);
-      el.classList.toggle("opens-up", top + el.offsetHeight > innerHeight / 2);
-    }
     el.querySelector<HTMLButtonElement>("button:enabled")?.focus({ preventScroll: true });
     const outside = (event: Event) => {
       if (!(event.target instanceof Node) || !el.contains(event.target)) close();
@@ -62,6 +54,6 @@ export function useTerminalMenu(
       options,
     );
     return () => controller.abort();
-  }, [x, y, review]);
+  }, [x, y, review, ref]);
   return ref;
 }

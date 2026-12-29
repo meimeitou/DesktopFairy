@@ -110,6 +110,19 @@ it('times out with a single interrupt and awaits a new prompt even without a sta
   expect(t.state()).toBe('ready');
 });
 
+it('honors a long timeout up to the 3600s bash limit', async () => {
+  vi.useFakeTimers();
+  const t = setup();
+  t.output(prompt);
+  const pending = runCommand(t.session, 'echo test', 1_800_000, undefined, null, 'call', t.control, undefined);
+  vi.advanceTimersByTime(601_000);
+  // 600s no longer interrupts — the old hard cap is gone.
+  expect(t.write.mock.calls).toEqual([['echo test\n']]);
+  vi.advanceTimersByTime(1_200_000);
+  await expect(pending).rejects.toThrow('超时');
+  expect(t.write.mock.calls).toEqual([['echo test\n'], ['\x03']]);
+});
+
 it('clears paused captures on disconnect', async () => {
   const t = setup();
   t.output(prompt);

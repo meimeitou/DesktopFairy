@@ -49,7 +49,7 @@ async function searchPiPackages(query) {
   const registry = new URL('https://registry.npmjs.org/-/v1/search');
   registry.search = new URLSearchParams({ text: `keywords:pi-package ${term}`, size: '20' });
   const response = await fetch(registry, { signal: AbortSignal.timeout(8000), redirect: 'error' });
-  if (!response.ok) throw new Error('暂时无法搜索 Pi 扩展，请稍后重试');
+  if (!response.ok) throw new Error('暂时无法搜索 Pi 插件，请稍后重试');
   const { objects } = await response.json();
   const packages = objects.flatMap(({ package: pkg }) => (
     typeof pkg?.name === 'string' && npmPackageName.test(pkg.name) &&
@@ -91,9 +91,15 @@ async function installPiPackage(value, packagesDir) {
 function registerPiPackageHandlers(ipcMain, { getChatWindow, getPackagesDir }) {
   function requireChatWindow(event) {
     if (event.sender !== getChatWindow()?.webContents || event.senderFrame !== event.sender.mainFrame) {
-      throw new Error('只有聊天窗口设置可以管理 Pi 扩展');
+      throw new Error('只有聊天窗口可以管理 Pi 插件');
     }
   }
+  ipcMain.handle('pi:memory', (event, action, value) => {
+    requireChatWindow(event);
+    const store = require('./plugins/memoryStore.cjs').memoryStore();
+    if (action !== 'read') store.change(action, value);
+    return store.snapshot();
+  });
   ipcMain.handle('pi:extensions:search', (event, query) => {
     requireChatWindow(event);
     return searchPiPackages(query);

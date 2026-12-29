@@ -1,4 +1,3 @@
-import { Button } from "@cherrystudio/ui";
 import {
   Book,
   Folder,
@@ -7,7 +6,6 @@ import {
   Share2,
   Star,
   User,
-  X,
   type LucideIcon,
 } from "lucide-react";
 
@@ -48,7 +46,6 @@ export default function AgentSettingsPanel({
 }: {
   agent: AgentConfig;
   onChange: (patch: Partial<AgentConfig>) => void;
-  /** 传了才渲染右上角关闭按钮 */
   onClose?: () => void;
 }) {
   const settings = useSettings();
@@ -73,7 +70,7 @@ export default function AgentSettingsPanel({
           <AgentBasicSection settings={settings} agent={agent} onChange={onChange} />
         );
       case "prompt":
-        return <AgentPromptSection agent={agent} onChange={onChange} />;
+        return <AgentPromptSection agent={agent} onChange={onChange} onClose={onClose} />;
       case "builtin":
         return (
           <AgentToolsSection
@@ -134,6 +131,7 @@ export default function AgentSettingsPanel({
   return (
     <div className="agent-settings-panel">
       <header className="agent-settings-modal-head">
+        <strong className="agent-settings-heading">智能体设置</strong>
         <AgentAvatar avatar={agent.avatar} seed={agent.id} tile className="agent-avatar-preview" />
         <div className="agent-settings-modal-head-main">
           <strong>{agent.name || "未命名智能体"}</strong>
@@ -141,11 +139,6 @@ export default function AgentSettingsPanel({
             <span className="agent-tool-auto-badge">{builtinLabel}</span>
           )}
         </div>
-        {onClose && (
-          <Button variant="ghost" onClick={onClose} aria-label="关闭">
-            <X size={16} />
-          </Button>
-        )}
       </header>
 
       <div className="agent-settings-modal-columns">
@@ -169,6 +162,7 @@ export default function AgentSettingsPanel({
           ))}
         </nav>
         <div className="agent-settings-body" key={`${agent.id}-${activeSection}`}>
+          {activeSection !== "prompt" && <h3>{sections.find(item => item.id === activeSection)?.label}</h3>}
           {renderSection()}
         </div>
       </div>

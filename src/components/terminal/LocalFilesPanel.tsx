@@ -5,8 +5,6 @@ import {
   Copy,
   Eye,
   EyeOff,
-  File,
-  Folder,
   FolderOpen,
   Link2,
   Link2Off,
@@ -20,7 +18,7 @@ import { ensureBoundTopic } from "../../shared/hostWorkspace";
 import { stageDiagnosis } from "../../shared/terminalDiagnosis";
 import type { LocalEntry, LocalFolder } from "../../shared/terminalToolsSidebar";
 import { useTerminalMenu } from "./useTerminalMenu";
-import FileList from "./TerminalFileList";
+import FileList, { FileGlyph } from "./TerminalFileList";
 import FilePathInput from "./FilePathInput";
 
 const api = window.electronAPI;
@@ -150,7 +148,7 @@ export default function LocalFilesPanel({
           {hidden ? <Eye size={15} /> : <EyeOff size={15} />}
         </button>
       </div>
-      <div className="sf-row">
+      <div className="sf-row sf-directory">
         <button
           title="上级目录"
           disabled={!folder || folder.parent === folder.folder}
@@ -188,7 +186,6 @@ export default function LocalFilesPanel({
           count={rows.length}
           render={(i) => {
             const entry = rows[i];
-            const Icon = entry.directory ? Folder : entry.link ? Link2 : File;
             return (
               <button
                 className="sf-row sf-entry sf-name"
@@ -209,7 +206,7 @@ export default function LocalFilesPanel({
                   setMenu({ x: e.clientX, y: e.clientY, entry });
                 }}
               >
-                <Icon size={15} />
+                <FileGlyph name={entry.name} folder={entry.directory} link={entry.link} />
                 <span>{entry.name}</span>
               </button>
             );

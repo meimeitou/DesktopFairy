@@ -1,3 +1,4 @@
+import { CodeXml, FolderOpen, Plus, RefreshCw, Search } from "lucide-react";
 import { Button, Input } from "@cherrystudio/ui";
 
 import { useCallback, useEffect, useState } from "react";
@@ -91,13 +92,13 @@ export default function SkillsPanel({ settings }: Props) {
       <div className="agent-skills-toolbar">
         <div className="agent-skills-toolbar-actions">
           <Button variant="default" size="sm" disabled={importingSkill} onClick={() => void importLocalSkill()}>
-            {importingSkill ? "导入中…" : "导入本地技能"}
+            <Plus size={15} />{importingSkill ? "导入中…" : "导入本地技能"}
           </Button>
           <Button variant="outline" size="sm" onClick={() => void openSkillsDir()}>
-            打开目录
+            <FolderOpen size={15} />打开目录
           </Button>
           <Button variant="outline" size="sm" onClick={() => void loadSkills()}>
-            刷新
+            <RefreshCw size={14} />刷新
           </Button>
         </div>
         <HintTip tip="技能库全局管理。是否注入智能体上下文请在各智能体的「技能启用」分节中设置。内置技能受保护不可卸载。" />
@@ -106,8 +107,11 @@ export default function SkillsPanel({ settings }: Props) {
         <p className="field-hint field-hint--after warn">{skillImportError}</p>
       )}
 
-      <div className="field agent-tool-search">
-        <Input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="搜索技能…" aria-label="搜索技能" />
+      <div className="agent-tool-search-row">
+        <div className="agent-tool-search">
+          <Search size={15} />
+          <Input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="搜索技能…" aria-label="搜索技能" />
+        </div>
       </div>
 
       {loading ? (
@@ -117,9 +121,10 @@ export default function SkillsPanel({ settings }: Props) {
           暂无技能。导入含 SKILL.md 的文件夹，或放到 ~/.agents/skills/。
         </p>
       ) : (
-        <ul className="agent-toggle-list">
+        <ul className="agent-toggle-list agent-toggle-list-card">
           {filtered.map((s) => (
             <li key={s.id} className="agent-toggle-item">
+              <CodeXml className="setting-glyph" aria-hidden />
               <div className="agent-toggle-main">
                 <div className="agent-toggle-title-row">
                   <strong>{s.name}</strong>
@@ -137,7 +142,7 @@ export default function SkillsPanel({ settings }: Props) {
                     ) : null;
                   })()}
                 </div>
-                <p>{s.description || s.folderName}</p>
+                <p title={s.description || s.folderName}>{s.description || s.folderName}</p>
               </div>
               {!s.isBuiltin && (
                 <Button variant="outline" size="sm" className="agent-catalog-remove" disabled={removingSkill === s.id} onClick={() => void removeSkill(s.id, s.name)}>

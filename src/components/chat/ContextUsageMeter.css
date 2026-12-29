@@ -40,11 +40,7 @@
 }
 
 .context-usage-panel {
-  position: absolute;
-  bottom: calc(100% + 8px);
-  right: 0;
-  z-index: 50;
-  width: 240px;
+  color: inherit;
   padding: 10px 12px;
   border-radius: 12px;
   background: var(--ink-800);

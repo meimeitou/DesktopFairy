@@ -1,3 +1,4 @@
+import { Stethoscope, X } from "lucide-react";
 import { warning } from "@cherrystudio/ui";
 import { useState } from "react";
 import type { DiagnosisPreviewData } from "../../shared/terminalDiagnosis";
@@ -25,7 +26,10 @@ export default function DiagnosisPreview({ data, close, confirm, topicId, tabId 
     partId, lineIndexes: lines.flatMap((_, i) => removed.has(partId + "-" + i) ? [] : [i]),
   })).filter(item => item.lineIndexes.length);
   return <div className="tc-popover tc-preview" role="dialog" aria-label="排障内容预览">
-    <strong>加入排障草稿的内容</strong>
+    <div className="tc-row tc-dialog-heading">
+      <Stethoscope size={17}/><strong>加入排障草稿的内容</strong>
+      <button aria-label="关闭排障预览" onClick={close}><X size={15}/></button>
+    </div>
     <p>请检查敏感信息，取消勾选可去除整行。发送的内容会进入当前对话的模型历史。</p>
     {parts.length > 1 && <p>按执行时间排列，已成功的命令仅供对照。可移除无关记录。</p>}
     {parts.map(({ partId, label, lines }) => {

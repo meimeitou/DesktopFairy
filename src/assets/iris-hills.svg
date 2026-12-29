@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 250 180">
+<defs>
+<linearGradient id="fog" x2="0" y2="1">
+<stop stop-color="#aeaff4" stop-opacity=".35"/>
+<stop offset="1" stop-color="#b3bdfa" stop-opacity=".03"/>
+</linearGradient>
+</defs>
+<circle cx="172" cy="68" r="26" fill="#fff" opacity=".8"/>
+<path d="M0 78 Q34 43 63 68 T122 78 Q161 44 196 69 T254 63 V180 H0Z" fill="url(#fog)"/>
+<path d="M0 70 Q36 74 64 92 T146 98 Q182 81 208 88 T252 75 V180 H0Z" fill="url(#fog)"/>
+<path d="M0 115 Q42 87 93 105 T194 109 L250 89 V180 H0Z" fill="url(#fog)"/>
+<path d="M93 41q7 0 7-9q0 9 7 9q-7 0-7 9q0-9-7-9M212 30q5 0 5-7q0 7 5 7q-5 0-5 7q0-7-5-7" fill="#afa9ea"/>
+</svg>

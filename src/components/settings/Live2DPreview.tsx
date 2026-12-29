@@ -1,3 +1,5 @@
+import AgentAvatar from "../AgentAvatar";
+import { DEFAULT_AGENT_AVATAR } from "../../shared/agentAvatar";
 import { lazy, Suspense } from "react";
 import "./Live2DPreview.css";
 
@@ -5,7 +7,12 @@ const Live2DCanvas = lazy(() => import("../Live2DCanvas"));
 
 export default function Live2DPreview({ modelPath }: { modelPath: string }) {
   if (!modelPath) {
-    return <div className="live2d-preview is-empty">选择模型后可在这里预览</div>;
+    return (
+      <div className="live2d-preview is-empty">
+        <AgentAvatar avatar={DEFAULT_AGENT_AVATAR} className="live2d-placeholder" />
+        选择模型后可在这里预览
+      </div>
+    );
   }
   return (
     <div className="live2d-preview">

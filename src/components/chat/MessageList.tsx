@@ -1,3 +1,5 @@
+import AgentAvatar from "../AgentAvatar";
+import { formatMsgTime } from "../../shared/time";
 import type { MessageSource } from "../../shared/referenceContent";
 import type { ChatTopic } from "../../shared/chatSession";
 import type { ToolRef } from "../../shared/terminalDiagnosis";
@@ -57,6 +59,7 @@ export interface MessageListProps {
   messages: ChatMsg[];
   topics?: ChatTopic[];
   pendingContent?: ReactNode;
+  inlineTool?: { id: string; content: ReactNode };
   streaming: boolean;
   invalidAttachmentPaths?: Set<string>;
   emptyContent?: ReactNode;
@@ -82,6 +85,7 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(
       messages,
       topics,
       pendingContent,
+      inlineTool,
       streaming,
       invalidAttachmentPaths = EMPTY_SET,
       emptyContent,
@@ -172,12 +176,16 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(
       }, 180);
     }, []);
 
+    const showingPrompt = !!inlineTool;
     const items = useMemo(() => {
       const built = buildMessageListItems(messages);
+      const tail = built.at(-1);
+      if (showingPrompt && tail?.kind === "message" && tail.msg.role === "assistant" &&
+        !tail.msg.content && !tail.msg.reasoning && !tail.msg.error) built.pop();
       const stable = reuseStableMessageListItems(built, prevItemsRef.current);
       prevItemsRef.current = stable;
       return stable;
-    }, [messages]);
+    }, [messages, showingPrompt]);
     const returnTargets = useMemo(() => {
       const targets = new Map<string, MessageSource>();
       if (!streaming && topics) {
@@ -484,10 +492,19 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(
                   {item.kind === "clear" ? (
                     <ContextClearDivider compacted={item.compacted} />
                   ) : item.kind === "tool" ? (
-                    <ToolCallBubble msg={item.msg} />
+                    inlineTool?.id === item.msg.id ? (
+                      <div className="msg msg-assistant memory-inline">
+                        <div className="msg-agent"><AgentAvatar avatar={agentAvatar || ""} seed={agentSeed} tile className="msg-agent-avatar"/></div>
+                        <div className="msg-bubble">
+                          <div className="msg-header"><strong>{agentName}</strong><span className="msg-header-time">{formatMsgTime(item.msg.timestamp)}</span></div>
+                          {inlineTool.content}
+                        </div>
+                      </div>
+                    ) : <ToolCallBubble msg={item.msg} />
                   ) : (
                     <MessageBubble
                       msg={item.msg}
+                      recall={item.recall}
                       returnTo={returnTargets.get(item.msg.id)}
                       isStreamingTarget={item.msg.id === streamingAssistantId}
                       streaming={streaming}

@@ -1,3 +1,4 @@
+import { MemoryHistory, MemoryOrigin } from "./agentTools/MemoryQuestion";
 import { Button } from "@cherrystudio/ui";
 import { boundTerminalLabel } from "../../shared/hostWorkspace";
 import { getWorkspaceNav } from "../../shared/workspaceNav";
@@ -16,10 +17,10 @@ import { KnowledgeCitations } from "../knowledge/KnowledgeCitations";
 import { WebCitations } from "./WebCitations";
 import type { KnowledgeCitation } from "../../shared/knowledge";
 import AgentAvatar from "../AgentAvatar";
-import UserAvatar from "../UserAvatar";
 
 export interface MessageBubbleProps {
   msg: ChatMsg;
+  recall?: ChatMsg;
   returnTo?: MessageSource;
   isStreamingTarget: boolean;
   /** Topic-level stream; reasoning lives on the first assistant, not always the last. */
@@ -45,6 +46,7 @@ export interface MessageBubbleProps {
 
 function MessageBubble({
   msg,
+  recall,
   returnTo,
   isStreamingTarget,
   streaming = false,
@@ -150,7 +152,6 @@ function MessageBubble({
               tile
               className="msg-agent-avatar"
             />
-            <span>{agentName}</span>
           </div>
         ) : (
           <div className="msg-agent msg-agent-follow" aria-hidden="true" />
@@ -158,8 +159,10 @@ function MessageBubble({
       ) : null}
       <div className="msg-bubble">
         <div className="msg-header">
+          {!isUser && showAvatar && agentName && <strong>{agentName}</strong>}
           <span className="msg-header-time">{formatMsgTime(msg.timestamp)}</span>
         </div>
+        {recall && <MemoryHistory msg={recall}/>}
         {isUser && msg.reference && <ConversationReference content={msg.reference} />}
         {msg.attachments && msg.attachments.length > 0 && (
           <div className="msg-attachments">
@@ -224,6 +227,7 @@ function MessageBubble({
             citations={msg.webCitations}
           />
         )}
+        {recall && msg.content && <MemoryOrigin msg={recall}/>}
         {!isUser && !isEditing && (
           <>
             {msg.knowledgeWarning && (
@@ -286,12 +290,6 @@ function MessageBubble({
           </div>
         ) : null}
       </div>
-      {isUser ? (
-        <div className="msg-user-avatar">
-          <UserAvatar className="msg-user-avatar-face" />
-          <span>我</span>
-        </div>
-      ) : null}
     </div>
   );
 }

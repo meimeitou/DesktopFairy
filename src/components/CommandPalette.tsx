@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { filterCommands, type CommandItem } from "../shared/commandPalette";
 import "./CommandPalette.css";
 
@@ -24,27 +24,23 @@ export default function CommandPalette({
 }) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const results = useMemo(() => filterCommands(items, query), [items, query]);
 
-  useEffect(() => {
-    if (!open) return;
-    const id = window.setTimeout(() => inputRef.current?.focus(), 0);
-    return () => window.clearTimeout(id);
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (!open || !dialog) return;
+    dialog.showModal();
+    return () => dialog.close();
   }, [open]);
 
   if (!open) return null;
 
   return (
-    <div className="command-palette-backdrop" onClick={onClose}>
-      <div
-        className="command-palette"
-        role="dialog"
-        aria-label="跳转到"
-        onClick={(event) => event.stopPropagation()}
-      >
+    <dialog ref={dialogRef} className="command-palette-backdrop" aria-label="跳转到"
+      onCancel={onClose} onClick={onClose}>
+      <div className="command-palette" onClick={(event) => event.stopPropagation()}>
         <input
-          ref={inputRef}
           value={query}
           placeholder="跳转到会话、终端、设置或知识库…"
           aria-label="跳转搜索"
@@ -89,6 +85,6 @@ export default function CommandPalette({
           )}
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

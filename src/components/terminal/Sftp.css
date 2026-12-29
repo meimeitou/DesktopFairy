@@ -3,7 +3,7 @@
   min-height: 0;
   overflow: auto;
   color: var(--bone-300);
-  padding: 12px;
+  padding: 14px;
   font-size: 12px;
   display: flex;
   flex-direction: column;
@@ -12,7 +12,7 @@
 }
 .sf-panel strong {
   color: var(--bone-100);
-  font-size: 13px;
+  font-size: 14px;
 }
 .sf-panel button {
   display: inline-flex;
@@ -31,8 +31,8 @@
 .sf-panel button[aria-pressed="true"],
 .sf-panel .tc-cta,
 .sf-entry[data-selected="true"] {
-  color: var(--persimmon-bright);
-  background: var(--persimmon-soft);
+  color: var(--iris);
+  background: var(--iris-selected);
 }
 .sf-panel .tc-cta {
   justify-content: center;
@@ -49,7 +49,10 @@
   white-space: nowrap;
 }
 .sf-panel input[type="checkbox"] {
-  accent-color: var(--persimmon-bright);
+  accent-color: var(--action);
+  margin: 0;
+  width: 14px;
+  height: 14px;
   cursor: pointer;
 }
 .sf-panel .sf-list {
@@ -57,26 +60,46 @@
   min-height: 36px;
 }
 .sf-panel .sf-progress {
+  margin: 4px -14px -14px;
+  padding: 8px 14px;
+  background: var(--surface-soft);
+  border-top: 1px solid var(--hairline);
   max-height: 35%;
   overflow: auto;
   flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
 }
-.sf-panel .sf-job .sf-row {
-  flex-wrap: wrap;
+.sf-job-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--iris);
+  font-weight: 500;
 }
-.sf-panel .sf-job span {
+.sf-job-icon .sf-complete { color: var(--success); }
+.sf-job span {
+  flex: 1;
   min-width: 62px;
+  color: var(--bone-100);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .sf-entry {
-  height: 32px;
-  border-radius: 6px;
-  padding-right: 5px;
+  height: var(--sf-row-height);
+  border-radius: 8px;
+  padding: 0 7px;
+  color: var(--bone-400);
+  font-variant-numeric: tabular-nums;
 }
-.sf-entry:hover {
-  background: var(--code-bg);
+.sf-entry:not([data-selected="true"]):hover {
+  background: var(--hover);
 }
 .workspace-tab-menu.sf-context {
-  min-width: 184px;
+  max-height: calc(100vh - 12px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-width: 208px;
   max-width: 240px;
   z-index: 120;
 }
@@ -89,22 +112,24 @@
   text-overflow: ellipsis;
 }
 .sf-context .sf-danger {
-  color: #ff8e82;
+  color: var(--rust);
 }
 .sf-context .sf-danger:hover {
-  background: #ff69521a;
+  background: var(--rust-soft);
 }
 .sf-context button:focus-visible {
-  outline: 1px solid var(--persimmon-bright);
+  outline: 1px solid var(--iris);
 }
 .sf-name svg {
   flex-shrink: 0;
 }
 .sf-heading {
-  height: 26px;
+  min-height: 27px;
+  padding: 0 7px;
+  color: var(--bone-400);
 }
 .sf-panel .tc-failure {
-  color: var(--persimmon-bright);
+  color: var(--rust);
 }
 .sf-row {
   display: flex;
@@ -130,10 +155,7 @@
   min-width: 0;
 }
 .sf-path-options {
-  position: absolute;
-  inset: calc(100% + 4px) 0 auto;
-  z-index: 3;
-  max-height: min(260px, 36vh);
+  color: inherit;
   overflow: auto;
   overscroll-behavior: contain;
   padding: 4px;
@@ -148,12 +170,12 @@
   text-align: left;
 }
 .sf-path-options button[aria-selected="true"] {
-  color: var(--persimmon-bright);
-  background: var(--persimmon-soft);
+  color: var(--iris);
+  background: var(--iris-selected);
 }
 .sf-path-options .lucide-folder {
-  color: var(--persimmon-bright);
-  fill: var(--persimmon-soft);
+  color: var(--iris);
+  fill: var(--iris-selected);
 }
 .sf-path-options [role="status"] {
   padding: 6px;
@@ -178,8 +200,12 @@
   overflow-wrap: anywhere;
 }
 .sf-job progress {
-  width: 18%;
-  accent-color: var(--persimmon-bright);
+  width: 100%;
+  height: 6px;
+  order: 1;
+  appearance: none;
+  overflow: hidden;
+  border-radius: 4px;
 }
 .sf-job + .sf-job {
   border-top: 1px solid var(--hairline);
@@ -192,7 +218,7 @@
   place-items: center;
   background: var(--ink-900);
   opacity: 0.92;
-  border: 1px dashed var(--persimmon-bright);
+  border: 1px dashed var(--iris);
   color: var(--bone-100);
   border-radius: 12px;
   z-index: 9;
@@ -224,6 +250,57 @@
   color: var(--bone-100);
 }
 .sf-password input:focus {
-  outline: 1px solid var(--persimmon-bright);
+  outline: 1px solid var(--iris);
   box-shadow: none;
 }
+
+.sf-directory {
+  min-height: 34px;
+  background: var(--surface-soft);
+  border: 1px solid var(--hairline-strong);
+  border-radius: 9px;
+  padding-inline: 2px;
+  gap: 0;
+}
+.sf-directory:focus-within {
+  border-color: var(--iris);
+  box-shadow: var(--focus-ring);
+}
+.sf-directory .sf-path-input input {
+  background: transparent;
+  border: none;
+  padding-inline: 3px;
+  box-shadow: none;
+  outline: none;
+}
+.sf-heading button, .sf-job b { color: var(--iris); }
+.sf-panel .sf-entry .sf-name, .sf-panel .sf-name.sf-entry {
+  color: var(--bone-100);
+  gap: 9px;
+}
+.sf-panel .sf-entry[data-selected=true] .sf-name { color: var(--iris); }
+.sf-panel .sf-entry .sf-name:hover { background: transparent; }
+.sf-panel .sf-upload {
+  justify-content: center;
+  min-height: 35px;
+  border: 1px dashed var(--hairline-bold);
+  border-radius: 8px;
+}
+.sf-panel .sf-progress-heading {
+  width: 100%;
+  padding-inline: 0;
+  font-weight: 600;
+  color: var(--bone-100);
+}
+.sf-progress-heading small {
+  border-radius: 5px;
+  padding: 3px 6px;
+  background: var(--iris-tint);
+  color: var(--iris);
+}
+.sf-progress-heading svg:last-child { margin-left: auto; }
+.sf-progress-heading[aria-expanded=true] svg:last-child { transform: rotate(180deg); }
+.sf-job { padding-block: 6px; }
+.sf-job > .sf-row { flex-wrap: wrap; }
+.sf-job progress::-webkit-progress-bar { background: var(--hairline); }
+.sf-job progress::-webkit-progress-value { background: var(--iris); border-radius: 4px; }

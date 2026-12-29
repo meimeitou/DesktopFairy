@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { warning } from "@cherrystudio/ui";
-import { History, Search, Share2, Star, Stethoscope, Terminal } from "lucide-react";
+import { ChevronRight, History, KeyRound, Search, Star, Stethoscope, Terminal } from "lucide-react";
 import type { CommandItem, CommandPage } from "../../shared/terminalCommands";
 
 import { useTerminalMenu } from "./useTerminalMenu";
@@ -79,7 +79,7 @@ export default function TerminalContextMenu({
         }}
       >
         <Search size={13} />
-        <span>搜索</span>
+        <span>搜索</span><kbd>⌘ F</kbd>
       </button>
       {sessionId && (
         <div
@@ -104,9 +104,9 @@ export default function TerminalContextMenu({
             onClick={() => setQuick(true)}>
             <Terminal size={13} />
             快捷命令
-            <span className="terminal-context-menu-arrow" aria-hidden>▸</span>
+            <ChevronRight className="terminal-context-menu-arrow" size={14} aria-hidden />
           </button>
-          <div className="terminal-context-submenu terminal-quick-list" aria-label="快捷命令" role="group">
+          <div data-submenu className="terminal-context-submenu terminal-quick-list" aria-label="快捷命令" role="group">
             {quick && <QuickCommands tabId={tabId} sessionId={sessionId} fill={fill}
               history={() => { onClose(); onHistory(); }} />}
           </div>
@@ -116,10 +116,10 @@ export default function TerminalContextMenu({
         <>
           <div className="terminal-context-menu-divider" />
           <div className="terminal-context-menu-item terminal-context-menu-item--has-sub">
-            <Share2 size={13} />
+            <KeyRound size={14} />
             <span>密码凭证</span>
-            <span className="terminal-context-menu-arrow">▸</span>
-            <div className="terminal-context-submenu">
+            <ChevronRight className="terminal-context-menu-arrow" size={14} aria-hidden />
+            <div data-submenu className="terminal-context-submenu">
               {fillable.map((cred) => (
                 <button
                   key={cred.id}
@@ -193,7 +193,7 @@ function QuickCommands({ tabId, sessionId, fill, history }: {
       {favorites.error && <p>{favorites.error}</p>}
       <div className="terminal-context-menu-divider" />
       <button type="button" className="terminal-context-menu-item" onClick={history}>
-        命令历史与收藏 <span className="terminal-context-menu-arrow">⌘⇧H</span>
+        命令历史与收藏 <kbd>⌘⇧H</kbd>
       </button>
     </>
   );

@@ -1,5 +1,6 @@
+import { useAnchoredPanel } from "../../hooks/useAnchoredPanel";
 import { Button, NormalTooltip } from "@cherrystudio/ui";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { FoldVertical, Trash2 } from "lucide-react";
 
 import type { ContextUsageResult } from "../../shared/contextUsage";
@@ -28,38 +29,19 @@ interface Props {
 
 export default function ContextUsageMeter({ usage, disabled = false, hasMessages = false, onCompact, onClearMessages }: Props) {
   const [open, setOpen] = useState(false);
-  const containerRef = useRef<HTMLDivElement>(null);
+  const panelRef = useAnchoredPanel(open, {
+    align: "end", width: 240, gap: 8, onDismiss: () => setOpen(false),
+  });
   const percent = Math.min(100, Math.max(0, usage.percent));
   // Stroke is centered on r; r=4 + stroke 8 fills the 18×18 disc (true pie).
   const radius = 4;
   const circumference = 2 * Math.PI * radius;
   const offset = circumference * (1 - percent / 100);
 
-  useEffect(() => {
-    if (!open) return;
-    const onDocClick = (e: MouseEvent) => {
-      if (
-        containerRef.current &&
-        !containerRef.current.contains(e.target as Node)
-      ) {
-        setOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onDocClick);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDocClick);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-
   const tip = `上下文管理 · ${Math.round(percent)}%`;
 
   return (
-    <div className="context-usage-meter" ref={containerRef}>
+    <div className="context-usage-meter">
       <NormalTooltip content={tip} side="top">
         <Button variant="ghost" className={`context-usage-btn${open ? " open" : ""}`} onClick={() => !disabled && setOpen((v) => !v)} disabled={disabled} aria-label={tip} aria-expanded={open}>
           <svg
@@ -93,7 +75,7 @@ export default function ContextUsageMeter({ usage, disabled = false, hasMessages
       </NormalTooltip>
 
       {open && (
-        <div className="context-usage-panel" role="dialog" aria-label="上下文管理">
+        <div ref={panelRef} className="context-usage-panel" role="dialog" aria-label="上下文管理">
           <div className="context-usage-panel-header">
             <span>上下文管理</span>
             <span className="context-usage-estimate">估算</span>

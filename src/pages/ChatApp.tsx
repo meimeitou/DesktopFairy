@@ -1,6 +1,6 @@
 import { Button, ToastProvider } from "@cherrystudio/ui";
 import { PanelRight, X } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
 
 import AgentOpsHost from "../components/agents/AgentOpsHost";
 import AppRail, { SidebarToggle } from "../components/AppRail";
@@ -10,7 +10,10 @@ import CommandPalette from "../components/CommandPalette";
 import UpdateBadge from "../components/UpdateBadge";
 import WorkspaceCreateMenu from "../components/WorkspaceCreateMenu";
 import WorkspaceSplitResize from "../components/WorkspaceSplitResize";
+import Workbench, { WorkbenchOverlays } from "../components/workbench/Workbench";
+import { useWorkbench } from "../hooks/useWorkbench";
 import WorkspaceStatusBar from "../components/WorkspaceStatusBar";
+import { usePointerDrag } from "../hooks/usePointerDrag";
 import { useWorkspaceSplitRatio } from "../hooks/useWorkspaceSplitRatio";
 import { browserTabLabel, type BrowserState } from "../shared/browser";
 import type { CommandItem } from "../shared/commandPalette";
@@ -28,6 +31,7 @@ import {
   focusWorkspaceSplitPane,
   getWorkspaceTabs,
   openWorkspaceTab,
+  openPiPlugins,
   showChatDraft,
   splitWorkspaceTab,
   subscribeWorkspaceTabs,
@@ -43,6 +47,7 @@ import {
 } from "../shared/workspaceSplitRatio";
 import "./ChatApp.css";
 
+const PiPluginsPage = lazy(() => import("./PiPluginsPage"));
 const ChatPage = lazy(() => import("./ChatPage"));
 const SettingsPage = lazy(() => import("./SettingsPage"));
 const TerminalPage = lazy(() => import("./TerminalPage"));
@@ -77,9 +82,11 @@ function ChatWindow() {
   const workspaceTabs = useWorkspaceTabs();
   const [mounted, setMounted] = useState({ chat: true, terminal: true, settings: viewParam === "settings" || viewParam === "knowledge" });
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const startWindowDrag = usePointerDrag();
   const [browserState, setBrowserState] = useState<BrowserState>({ tabs: [], activeTabId: null, paused: [] });
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteItems, setPaletteItems] = useState<CommandItem[]>([]);
+  const workbench = useWorkbench(nav, workspaceTabs, browserState);
   const split = workspaceTabs.split;
   const leftTab = split ? workspaceTabs.tabs.find((tab) => tab.id === split.leftTabId) ?? null : null;
   const rightTab = split ? workspaceTabs.tabs.find((tab) => tab.id === split.rightTabId) ?? null : null;
@@ -93,19 +100,19 @@ function ChatWindow() {
   const toolsTabId = focusedTab?.kind === "terminal" ? focusedTab.refId : terminalPaneIds[0];
   const tools = useSyncExternalStore(subscribeTerminalTools, () => getTerminalTools(toolsTabId));
   const browserPaneIds = paneTabs.filter((tab) => tab.kind === "browser").map((tab) => tab.refId);
-  const chatOnLeft = leftTab?.kind === "chat";
-  const terminalOnLeft = leftTab?.kind === "terminal";
-  const browserOnLeft = leftTab?.kind === "browser";
+  const piVisible = paneTabs.some((tab) => tab.kind === "pi");
   const sameKindSplit = splitActive && leftTab && rightTab && leftTab.kind === rightTab.kind;
   const innerSameKindSplit = Boolean(sameKindSplit && (leftTab?.kind === "terminal" || leftTab?.kind === "browser"));
   const splitResizeActive = Boolean(splitActive && leftTab && rightTab && !innerSameKindSplit);
   const splitBodyRef = useRef<HTMLElement | null>(null);
   const splitLeftKind = (leftTab?.kind ?? "chat") as WorkspaceSplitPaneKind;
   const splitRightKind = (rightTab?.kind ?? "terminal") as WorkspaceSplitPaneKind;
+  const boundHostSplit = leftTab?.kind === "chat" && rightTab?.kind === "terminal" &&
+    nav.chat.topics.some(topic => topic.id === leftTab.refId && topic.terminalTabId === rightTab.refId);
   const splitRatio = useWorkspaceSplitRatio(
     splitResizeActive,
-    splitLayoutKey(splitLeftKind, splitRightKind),
-    defaultSplitLeftFraction(splitLeftKind, splitRightKind),
+    boundHostSplit ? "bound-chat|terminal" : splitLayoutKey(splitLeftKind, splitRightKind),
+    boundHostSplit ? 0.44 : defaultSplitLeftFraction(splitLeftKind, splitRightKind),
   );
   if (nav.settingsOpen && !mounted.settings) {
     setMounted({
@@ -204,9 +211,10 @@ function ChatWindow() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && getWorkspaceNav().settingsOpen) {
-        patchWorkspaceNav({ settingsOpen: false });
-      }
+      if (event.key !== "Escape" || event.defaultPrevented || !getWorkspaceNav().settingsOpen) return;
+      // A dialog may have unmounted by the time the event bubbles to window.
+      if (event.composedPath().some(node => node instanceof Element && node.matches('[role="dialog"], [role="alertdialog"]'))) return;
+      patchWorkspaceNav({ settingsOpen: false });
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -224,7 +232,7 @@ function ChatWindow() {
 
   useEffect(() => {
     const onOpenTab = (event: Event) => {
-      const detail = (event as CustomEvent<{ kind: "chat" | "terminal" | "knowledge" | "browser"; refId: string }>).detail;
+      const detail = (event as CustomEvent<{ kind: WorkspaceTab["kind"]; refId: string }>).detail;
       if (detail?.kind && detail.refId) openWorkspaceTab(detail.kind, detail.refId);
     };
     const onShowDraft = () => showChatDraft();
@@ -258,6 +266,8 @@ function ChatWindow() {
     void api.invoke("browser:ui", { action: "activate", tabId });
   }, []);
 
+  const tabsEmpty = workspaceTabs.closed || workspaceTabs.tabs.length === 0;
+  const { setModal, modal } = workbench;
   const openPalette = useCallback(async () => {
     const items: CommandItem[] = [];
     try {
@@ -295,13 +305,13 @@ function ChatWindow() {
       }
     } catch { /* browser tabs are optional for jump */ }
     items.push(
+      { id: "view:pi", kind: "view", title: "Pi 插件", detail: "工作区" },
       { id: "view:chat", kind: "view", title: "智能体", detail: "工作区" },
       { id: "view:terminal", kind: "view", title: "主机", detail: "工作区" },
       { id: "view:settings", kind: "view", title: "设置", detail: "设置" },
       { id: "settings:model", kind: "settings", title: "AI 模型", detail: "设置" },
       { id: "settings:default-models", kind: "settings", title: "默认模型", detail: "设置" },
       { id: "settings:tools", kind: "settings", title: "工具", detail: "设置" },
-      { id: "settings:pi-extensions", kind: "settings", title: "Pi 扩展", detail: "设置" },
       { id: "settings:websearch", kind: "settings", title: "网络搜索", detail: "设置" },
       { id: "settings:terminal", kind: "settings", title: "终端外观", detail: "设置" },
       { id: "settings:ssh", kind: "settings", title: "远程主机", detail: "设置" },
@@ -320,23 +330,27 @@ function ChatWindow() {
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        if (paletteOpen) setPaletteOpen(false);
+        if (modal) setModal(null);
+        else if (paletteOpen) setPaletteOpen(false);
+        else if (tabsEmpty && !nav.settingsOpen) setModal("search");
         else void openPalette();
       }
       if ((event.metaKey || event.ctrlKey) && event.key === ",") {
         event.preventDefault();
+        if (modal) setModal(null);
         openWorkspaceSettings();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [openPalette, paletteOpen]);
+  }, [openPalette, paletteOpen, modal, setModal, tabsEmpty, nav.settingsOpen]);
 
   const pickCommand = (item: CommandItem) => {
     setPaletteOpen(false);
     if (item.kind === "view") {
       const next = item.id.slice("view:".length);
       if (next === "settings") openWorkspaceSettings();
+      else if (next === "pi") openPiPlugins();
       else if (next === "terminal" || next === "chat") showSurface(next);
       return;
     }
@@ -376,8 +390,7 @@ function ChatWindow() {
     }
   };
 
-  const tabsEmpty = workspaceTabs.closed || workspaceTabs.tabs.length === 0;
-  const chatDraft = !nav.settingsOpen && nav.surface === "chat" && !splitActive
+  const chatDraft = !tabsEmpty && !nav.settingsOpen && nav.surface === "chat" && !splitActive
     && !workspaceTabs.activeTabId && Boolean(nav.chat.ready) && !nav.chat.activeTopicId;
   const chatVisible = (!tabsEmpty && chatPaneTopics.length > 0) || chatDraft;
   const terminalVisible = !tabsEmpty && terminalPaneIds.length > 0;
@@ -387,9 +400,7 @@ function ChatWindow() {
   const paneClass = (kind: WorkspaceTab["kind"], secondary = false) => {
     if (!splitActive) return "";
     if (sameKindSplit) return secondary ? " pane-right" : " pane-left";
-    if (kind === "chat") return chatOnLeft ? " pane-left" : " pane-right";
-    if (kind === "terminal") return terminalOnLeft ? " pane-left" : " pane-right";
-    return browserOnLeft ? " pane-left" : " pane-right";
+    return leftTab?.kind === kind ? " pane-left" : " pane-right";
   };
   const paneFocusedClass = (kind: WorkspaceTab["kind"], secondary = false) => {
     if (!splitActive || !focusedTab) return "";
@@ -400,6 +411,22 @@ function ChatWindow() {
     }
     return focusedTab.kind === kind ? " pane-focused" : "";
   };
+  const onTopbarPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
+    if (isFullscreen || !event.isPrimary || event.button !== 0 || (isMac && event.ctrlKey)) return;
+    if (!(event.target as Element).matches(
+      ".chat-app-topbar, .workspace-create, .workspace-create-tabs, .chat-app-topbar-drag",
+    )) return;
+    event.preventDefault();
+    // Use screen coordinates so the moving window never changes the drag offset.
+    const offsetX = event.screenX - window.screenX;
+    const offsetY = event.screenY - window.screenY;
+    startWindowDrag(event, {
+      move: ({ screenX, screenY }) => {
+        void api?.windowSetPosition(Math.round(screenX - offsetX), Math.round(screenY - offsetY));
+      },
+    });
+  };
+
   const primaryChatTopicId = splitActive ? (chatPaneTopics[0] ?? null) : (focusedTab?.kind === "chat" ? focusedTab.refId : null);
   const primaryChatActive = chatVisible && !nav.settingsOpen && (chatDraft || (focusedTab?.kind === "chat" && (!splitActive || focusedTab.refId === primaryChatTopicId)));
 
@@ -407,34 +434,37 @@ function ChatWindow() {
     <div className={`chat-app${isMac ? " chat-app-mac" : " chat-app-frameless"}${isFullscreen ? " chat-app-fullscreen" : ""}`}>
       <div className={`chat-app-frame${nav.settingsOpen ? " settings-open" : ""}${nav.railCollapsed ? " rail-collapsed" : ""}`}>
         <AppRail
+          home={tabsEmpty}
           onSearch={() => {
             patchWorkspaceNav({ settingsOpen: false });
-            void openPalette();
+            if (tabsEmpty) setModal("search");
+            else void openPalette();
           }}
         />
         <div className="chat-app-stage" inert={nav.settingsOpen} aria-hidden={nav.settingsOpen}>
-          <header className="chat-app-topbar">
+          <header className="chat-app-topbar" onPointerDown={onTopbarPointerDown}>
             {nav.railCollapsed && <SidebarToggle />}
             <WorkspaceCreateMenu
               browserTabs={browserState.tabs}
               onNewBrowserTab={createBrowserTab}
-            />
-            <div className="chat-app-topbar-drag" aria-hidden />
-            <UpdateBadge />
-            {terminalVisible && (
-              <Button
-                variant="ghost"
-                className="chat-browser-toggle"
-                aria-expanded={!!tools?.open}
-                aria-pressed={!!tools?.open}
-                aria-label="终端侧栏"
-                title={tools?.open ? "收起终端侧栏" : "展开终端侧栏"}
-                disabled={!tools}
-                onClick={() => tools?.toggle()}
-              >
-                <PanelRight size={16} />
-              </Button>
-            )}
+              workbench={workbench}
+            >
+              <UpdateBadge />
+              {terminalVisible && (
+                <Button
+                  variant="ghost"
+                  className="chat-browser-toggle"
+                  aria-expanded={!!tools?.open}
+                  aria-pressed={!!tools?.open}
+                  aria-label="终端侧栏"
+                  title={tools?.open ? "收起终端侧栏" : "展开终端侧栏"}
+                  disabled={!tools}
+                  onClick={() => tools?.toggle()}
+                >
+                  <PanelRight size={16} />
+                </Button>
+              )}
+            </WorkspaceCreateMenu>
             {!isMac && (
               <Button variant="ghost" className="chat-window-close" onClick={() => window.close()} title="关闭">
                 <X size={12} />
@@ -456,6 +486,21 @@ function ChatWindow() {
                   onReset={splitRatio.resetRatio}
                 />
               )}
+              {workspaceTabs.tabs.some((tab) => tab.kind === "pi") && (
+                <div
+                  className={`chat-app-panel${piVisible ? paneClass("pi") + paneFocusedClass("pi") : " chat-app-panel-hidden"}`}
+                  inert={!piVisible}
+                  aria-hidden={!piVisible}
+                  onMouseDown={() => {
+                    if (splitActive && focusedTab?.kind !== "pi") focusWorkspaceSplitPane(leftTab?.kind === "pi" ? "left" : "right");
+                  }}
+                >
+                  <Suspense fallback={null}>
+                    <PiPluginsPage visible={piVisible && !nav.settingsOpen} active={focusedTab?.kind === "pi" && !nav.settingsOpen}
+                      showMemory={nav.showPiMemory} />
+                  </Suspense>
+                </div>
+              )}
               {mounted.chat && (
                 <div
                   className={`chat-app-panel${chatVisible ? `${paneClass("chat")}${paneFocusedClass("chat")}` : " chat-app-panel-hidden"}`}
@@ -471,6 +516,8 @@ function ChatWindow() {
                       embedded
                       hideSidebar
                       isActive={primaryChatActive}
+                      workbenchMessage={workbench.message}
+                      consumeWorkbenchMessage={workbench.setMessage}
                       visible={chatVisible && !nav.settingsOpen}
                       splitActive={splitActive}
                       paneTopicId={splitActive ? chatPaneTopics[0] ?? null : null}
@@ -538,12 +585,11 @@ function ChatWindow() {
                   paneFocused={browserFocused && !nav.settingsOpen}
                 />
               </div>
-              {tabsEmpty && (
-                <div className="chat-app-empty">点击顶部 + 新建标签页</div>
-              )}
+              {tabsEmpty && <Workbench controller={workbench} visible={!nav.settingsOpen} />}
             </main>
           </div>
-          <WorkspaceStatusBar />
+          <WorkspaceStatusBar home={tabsEmpty ? workbench : undefined} />
+          {!nav.settingsOpen && <WorkbenchOverlays controller={workbench} onCommands={openPalette} />}
         </div>
         {mounted.settings && (
           <div

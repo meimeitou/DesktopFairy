@@ -10,7 +10,7 @@ import {
   truncateBubbleText,
   type SpeechBubblePayload,
 } from "../shared/speechBubble";
-import { normalizeSpeechBubbleMaxChars } from "../shared/settings";
+import { DEFAULT_SETTINGS, normalizeSpeechBubbleMaxChars } from "../shared/settings";
 
 interface Props {
   modelPath: string;
@@ -22,6 +22,7 @@ interface Props {
   live2dSpeechBubbleMaxChars?: number;
   /** Settings preview keeps rendering even when the desktop pet is hidden. */
   followMainWindowVisibility?: boolean;
+  interactivePreview?: boolean;
 }
 
 type Status = "loading" | "ready" | "error";
@@ -65,13 +66,14 @@ function ensureCubismCore(): Promise<void> {
 
 export default function Live2DCanvas({
   modelPath,
-  modelScale = 1.0,
+  modelScale = DEFAULT_SETTINGS.modelScale,
   modelOffsetX = 0,
   modelOffsetY = 0,
   live2dReactive = true,
   live2dSpeechBubble = true,
   live2dSpeechBubbleMaxChars = 50,
   followMainWindowVisibility = true,
+  interactivePreview = false,
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const controllerRef = useRef<Live2DController | null>(null);
@@ -281,7 +283,7 @@ export default function Live2DCanvas({
     })();
 
     const startTracking = () => {
-      if (trackingTimer) return;
+      if (trackingTimer || interactivePreview) return;
       trackingTimer = setInterval(async () => {
         if (!visibleRef.current || !controllerRef.current) return;
         try {
@@ -332,7 +334,7 @@ export default function Live2DCanvas({
       if (controllerRef.current === controller) controllerRef.current = null;
       controller = null;
     };
-  }, [modelPath]);
+  }, [modelPath, interactivePreview]);
 
   // Random expression loop only when reactive mode is off
   useEffect(() => {
@@ -349,6 +351,8 @@ export default function Live2DCanvas({
     <div style={{ position: "absolute", inset: 0 }}>
       <canvas
         ref={canvasRef}
+        onPointerMove={interactivePreview ? event => controllerRef.current?.setDraggingFromEvent(event.clientX, event.clientY) : undefined}
+        onClick={interactivePreview ? () => controllerRef.current?.triggerRandomMotion() : undefined}
         style={{ display: "block", width: "100%", height: "100%" }}
       />
       <Live2DSpeechBubble

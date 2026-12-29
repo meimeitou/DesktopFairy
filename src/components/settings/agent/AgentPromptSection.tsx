@@ -1,76 +1,65 @@
-import { Button } from "@cherrystudio/ui";
-
-import { FieldHead } from "../../HintTip";
-import {
-  DEFAULT_SOUL,
-  DEFAULT_USER_TEMPLATE,
-  type AgentConfig,
-} from "../../../shared/agent";
+import { useId, useState } from "react";
+import { ArrowUpRight, Check, FileText, Puzzle, RotateCcw } from "lucide-react";
+import { Button, Markdown } from "@cherrystudio/ui";
+import { useConfirm } from "../../../hooks/useConfirm";
+import { DEFAULT_SOUL, type AgentConfig } from "../../../shared/agent";
+import { openPiPlugins } from "../../../shared/workspaceTabs";
+import { useSettingsPersistError } from "../../../shared/settingsStore";
 
 interface Props {
   agent: AgentConfig;
   onChange: (patch: Partial<AgentConfig>) => void;
+  onClose?: () => void;
 }
 
-export default function AgentPromptSection({ agent, onChange }: Props) {
-  const defaultSoul = DEFAULT_SOUL;
-  const userTemplate = DEFAULT_USER_TEMPLATE;
-  const isDefaultSoul = agent.soul.trim() === defaultSoul.trim();
+export default function AgentPromptSection({ agent, onChange, onClose }: Props) {
+  const [preview, setPreview] = useState(false);
+  const error = useSettingsPersistError();
+  const { confirm, dialog } = useConfirm();
+  const id = useId();
+
+  async function restore() {
+    if (await confirm({ title: "恢复默认提示词？", content: "当前智能体的系统提示词会替换为默认内容。", okText: "恢复默认" })) {
+      onChange({ soul: DEFAULT_SOUL });
+    }
+  }
 
   return (
-    <section className="settings-section agent-subsection">
-      <div className="agent-manuscript">
-        <div className="agent-manuscript-block">
-          <div className="agent-manuscript-spine">
-            <FieldHead
-              htmlFor="agent-soul"
-              hint="写入系统提示词：用途、性格与执行规则——它是谁、怎么做事。"
-            >
-              SOUL.md
-            </FieldHead>
-            <div className="agent-manuscript-actions">
-              <Button variant="outline" size="sm" disabled={isDefaultSoul} onClick={() => onChange({ soul: defaultSoul })}>
-                恢复默认
-              </Button>
-            </div>
+    <section aria-label="系统提示词">
+      <div className="agent-prompt-head">
+        <h3>系统提示词</h3>
+        <Button size="sm" variant="ghost" disabled={agent.soul === DEFAULT_SOUL} onClick={restore}>
+          <RotateCcw size={14} />恢复默认
+        </Button>
+      </div>
+      <p className="agent-prompt-intro">定义智能体的角色、工作方式和执行规则。</p>
+      <div className="agent-prompt-editor">
+        <div className="agent-prompt-bar">
+          <FileText size={16} /><strong>Markdown</strong>
+          <div className="iris-segments">
+            <button aria-pressed={!preview} onClick={() => setPreview(false)}>编辑</button>
+            <button aria-pressed={preview} onClick={() => setPreview(true)}>预览</button>
           </div>
-          <textarea
-            id="agent-soul"
-            className="agent-manuscript-body"
-            rows={12}
-            value={agent.soul}
-            onChange={(e) => onChange({ soul: e.target.value })}
-            placeholder="描述这个智能体的性格与行为准则…"
-          />
         </div>
-
-        <div className="agent-manuscript-block">
-          <div className="agent-manuscript-spine">
-            <FieldHead
-              htmlFor="agent-user"
-              hint="记录你的身份、偏好与工作习惯，智能体据此个性化回复。留空则不注入。"
-            >
-              USER.md
-            </FieldHead>
-            <div className="agent-manuscript-actions">
-              <Button variant="outline" size="sm" disabled={!!agent.user.trim()} onClick={() => onChange({ user: userTemplate })}>
-                载入模板
-              </Button>
-              <Button variant="outline" size="sm" disabled={!agent.user.trim()} onClick={() => onChange({ user: "" })}>
-                清空
-              </Button>
-            </div>
-          </div>
-          <textarea
-            id="agent-user"
-            className="agent-manuscript-body"
-            rows={12}
-            value={agent.user}
-            onChange={(e) => onChange({ user: e.target.value })}
-            placeholder="# 用户档案\n\n- 称呼：\n- 时区：UTC+8\n- 偏好的沟通风格：\n- 常用工具："
-          />
+        {preview ? (
+          <div className="agent-prompt-content chat-markdown"><Markdown id={id}>{agent.soul}</Markdown></div>
+        ) : (
+          <textarea className="agent-prompt-content" aria-label="系统提示词" spellCheck={false}
+            value={agent.soul} placeholder="描述智能体的角色和工作方式…"
+            onChange={(event) => onChange({ soul: event.target.value })} />
+        )}
+        <div className="agent-prompt-status">
+          <span>{agent.soul.length} 字符</span>
+          {error ? <strong role="alert">{error}</strong> : <><Check size={14} />自动保存</>}
         </div>
       </div>
+      <div className="agent-prompt-route">
+        <Puzzle size={16} />共享记忆由 Pi 插件管理。
+        <Button size="sm" variant="ghost" onClick={() => { onClose?.(); openPiPlugins(true); }}>
+          管理插件<ArrowUpRight size={14} />
+        </Button>
+      </div>
+      {dialog}
     </section>
   );
 }

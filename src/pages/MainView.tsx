@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 
 import Live2DCanvas from "../components/Live2DCanvas";
 import {
+  DEFAULT_SETTINGS,
   normalizeSpeechBubbleMaxChars,
 } from "../shared/settings";
 import { useSettings, setSettings as commitAppSettings } from "../shared/settingsStore";
@@ -16,7 +17,7 @@ const api = window.electronAPI;
 export default function MainView() {
   const settings = useSettings();
   const modelPath = settings.modelPath || DEFAULT_MODEL;
-  const modelScale = settings.modelScale ?? 1.0;
+  const modelScale = settings.modelScale ?? DEFAULT_SETTINGS.modelScale;
   const modelOffsetX = settings.modelOffsetX ?? 0;
   const modelOffsetY = settings.modelOffsetY ?? 0;
   const live2dReactive = settings.live2dReactive !== false;
@@ -30,8 +31,8 @@ export default function MainView() {
   // Do NOT commitAppSettings here — that races with the chat window and can
   // overwrite a newer agent model with this window's stale snapshot.
   useEffect(() => {
-    const w = settings.windowWidth ?? 200;
-    const h = settings.windowHeight ?? 400;
+    const w = settings.windowWidth ?? DEFAULT_SETTINGS.windowWidth;
+    const h = settings.windowHeight ?? DEFAULT_SETTINGS.windowHeight;
     api.windowSetSize(w, h);
     api.invoke("reapply_window_float");
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mount-only window geometry sync

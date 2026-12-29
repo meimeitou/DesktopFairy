@@ -86,16 +86,8 @@ export function estimateAttachmentTokens(attachments: ChatAttachment[]): number 
   return total;
 }
 
-export function estimateAgentSystemPromptTokens(agent: {
-  soul?: string;
-  user?: string;
-}): number {
-  const soul = agent.soul?.trim() || "";
-  const user = agent.user?.trim() || "";
-  let tokens = estimateTokens(soul);
-  if (user) tokens += estimateTokens(user) + estimateTokens("# 用户档案\n");
-  tokens += AGENT_SYSTEM_OVERHEAD_TOKENS;
-  return tokens;
+export function estimateAgentSystemPromptTokens(agent: { soul?: string }): number {
+  return estimateTokens(agent.soul?.trim() || "") + AGENT_SYSTEM_OVERHEAD_TOKENS;
 }
 
 /**

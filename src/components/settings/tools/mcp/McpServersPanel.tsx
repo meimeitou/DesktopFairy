@@ -1,3 +1,4 @@
+import { Network, Plus, RefreshCw } from "lucide-react";
 import { Button, Dialog, DialogContent, DialogHeader, DialogTitle, Switch } from "@cherrystudio/ui";
 
 import { useCallback, useEffect, useState } from "react";
@@ -158,13 +159,13 @@ export default function McpServersPanel({ settings }: Props) {
       <div className="agent-skills-toolbar">
         <div className="agent-skills-toolbar-actions">
           <Button variant="default" size="sm" onClick={() => setEditorTarget("create")}>
-            + 添加服务器
+            <Plus size={15} />添加服务器
           </Button>
           <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
             JSON 导入
           </Button>
           <Button variant="outline" size="sm" onClick={() => void loadMcp()}>
-            刷新
+            <RefreshCw size={14} />刷新
           </Button>
         </div>
         <HintTip tip="MCP 服务器全局管理。绑定到智能体请在各智能体的「MCP 绑定」分节中设置。" />
@@ -177,9 +178,10 @@ export default function McpServersPanel({ settings }: Props) {
           暂无 MCP 服务器。手动添加或从 JSON 导入。
         </p>
       ) : (
-        <ul className="agent-toggle-list">
+        <ul className="agent-toggle-list agent-toggle-list-card">
           {servers.map((server) => (
             <li key={server.id} className="agent-toggle-item">
+              <Network className="setting-glyph" aria-hidden />
               <div
                 className="agent-toggle-main tools-mcp-list-main"
                 role="button"

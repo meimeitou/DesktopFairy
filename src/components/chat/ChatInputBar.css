@@ -2,95 +2,31 @@
 
 .chat-input-dock {
   position: absolute;
-  left: 16px;
-  right: 16px;
+  left: var(--chat-gutter, 16px);
+  right: var(--chat-gutter, 16px);
   max-width: 800px;
   margin-inline: auto;
   box-sizing: border-box;
-  bottom: 8px;
+  bottom: 22px;
   z-index: 6;
   container-name: composer;
   container-type: inline-size;
   flex-direction: column;
-  border-radius: 20px;
-  background: var(--ink-800);
-  border: 0.5px solid var(--hairline-strong);
-  box-shadow:
-    0 10px 28px color-mix(in srgb, var(--bone-400) 17%, transparent),
-    0 1px 4px color-mix(in srgb, var(--bone-400) 10%, transparent),
-    inset 0 1px 0 color-mix(in srgb, var(--bone-400) 4%, transparent);
-  padding-top: 8px;
+  border-radius: 18px;
+  background: var(--content-bg);
+  border: 1px solid #9293bc80;
+  box-shadow: var(--shadow-panel);
+  padding-top: 12px;
   overflow: visible;
   -webkit-app-region: no-drag;
-  transition:
-    border-color var(--motion-base) var(--ease-island),
-    box-shadow 0.2s ease;
+  transition: border-color 150ms, box-shadow 150ms;
+  display: flex;
 }
 
-.chat-input-dock:focus-within {
-  border-color: var(--persimmon-focus);
-  box-shadow:
-    0 10px 28px color-mix(in srgb, var(--bone-400) 17%, transparent),
-    0 0 0 1px color-mix(in srgb, var(--persimmon) 16%, transparent),
-    inset 0 1px 0 color-mix(in srgb, var(--bone-400) 5%, transparent);
-}
-
+.chat-input-dock:focus-within,
 .chat-input-dock.is-busy {
-  border-color: color-mix(in srgb, var(--amber) 40%, transparent);
-  box-shadow:
-    0 10px 28px color-mix(in srgb, var(--bone-400) 17%, transparent),
-    0 0 0 1px color-mix(in srgb, var(--amber) 18%, transparent),
-    0 0 18px color-mix(in srgb, var(--amber) 20%, transparent),
-    0 0 40px color-mix(in srgb, var(--amber) 10%, transparent),
-    inset 0 1px 0 color-mix(in srgb, var(--bone-400) 5%, transparent);
-  animation: chat-input-busy-breathe 3.2s ease-in-out infinite;
-}
-
-.chat-input-dock.is-busy:focus-within {
-  border-color: color-mix(in srgb, var(--amber) 48%, transparent);
-  box-shadow:
-    0 10px 28px color-mix(in srgb, var(--bone-400) 17%, transparent),
-    0 0 0 1px color-mix(in srgb, var(--amber) 20%, transparent),
-    0 0 20px color-mix(in srgb, var(--amber) 20%, transparent),
-    0 0 40px color-mix(in srgb, var(--amber) 10%, transparent),
-    inset 0 1px 0 color-mix(in srgb, var(--bone-400) 5%, transparent);
-}
-
-/* daisyUI aura-dual 式双光束描边：旋转的 repeating-conic-gradient 经 mask 只留边框环 */
-@property --df-aura-angle {
-  syntax: "<angle>";
-  initial-value: 0deg;
-  inherits: false;
-}
-
-.chat-input-busy-halo {
-  position: absolute;
-  inset: -3px;
-  border-radius: 23px; /* dock 20px + 3px 外扩 */
-  padding: 3px; /* 光环宽度 */
-  background: repeating-conic-gradient(
-    from var(--df-aura-angle),
-    transparent 0%,
-    transparent 40%,
-    color-mix(in srgb, var(--amber) 95%, transparent) 50%
-  );
-  /* border-box 减 content-box = 只剩 padding 环 */
-  mask:
-    linear-gradient(#000 0 0) content-box exclude,
-    linear-gradient(#000 0 0);
-  pointer-events: none;
-  z-index: 2;
-  opacity: 0;
-  visibility: hidden;
-  transition: opacity var(--motion-slow) var(--ease-island);
-  animation: df-aura-spin 6s linear infinite;
-  animation-play-state: paused;
-}
-
-.chat-input-dock.is-busy .chat-input-busy-halo {
-  opacity: 1;
-  visibility: visible;
-  animation-play-state: running;
+  border-color: color-mix(in srgb, var(--iris) 55%, var(--hairline));
+  box-shadow: var(--shadow-panel), var(--focus-ring);
 }
 
 .chat-input-dock.is-drop-target {
@@ -124,19 +60,19 @@
   position: relative;
   z-index: 2;
   min-width: 0;
-  padding: 0 14px 2px;
+  padding: 0 17px 2px;
 }
 
 .chat-input-editor textarea {
   display: block;
   width: 100%;
-  min-height: 40px;
+  min-height: 58px;
   max-height: 160px;
   padding: 4px 2px 8px;
   background: transparent;
   border: none;
   border-radius: 0;
-  font-size: 14px;
+  font-size: 15px;
   line-height: 1.45;
   color: var(--bone-100);
   outline: none;
@@ -165,7 +101,7 @@
   gap: 10px;
   min-height: 40px;
   flex-shrink: 0;
-  padding: 4px 8px 6px;
+  padding: 4px 13px 11px;
   overflow: visible;
 }
 
@@ -193,92 +129,39 @@
   white-space: nowrap;
   padding: 2px 8px;
   border-radius: 999px;
-  background: var(--capsule-bg);
   color: var(--bone-400);
-  font-size: 11px;
+  font-size: 13px;
 }
 
-/* .chat-tool-btn / .chat-send-btn / .chat-stop-btn: official Button skin, no overrides */
+.chat-input-toolbar button {
+  color: var(--bone-400);
+  padding: 6px;
+  gap: 5px;
+}
+.chat-input-tools-left .composer-quick { order: -1; }
+.composer-quick .chat-tool-btn { background: var(--surface-soft); }
 
-.chat-input-model {
-  min-width: 0;
-  flex: 1;
-  max-width: 160px;
+.chat-input-toolbar .chat-send-btn {
+  width: 35px;
+  height: 35px;
+  margin-left: 5px;
+  padding: 0;
+  background: var(--action);
+  color: white;
+  border-radius: 11px;
+}
+.chat-input-toolbar .chat-send-btn svg { width: 21px; height: 21px; }
+.chat-input-toolbar .chat-send-btn:hover { background: var(--action-hover); color: white; }
+.chat-input-toolbar .chat-stop-btn { background: var(--rust-soft); color: var(--rust); }
+
+@media (max-height: 860px) {
+  .chat-input-dock { bottom: 13px; }
+  .chat-input-editor textarea { min-height: 46px; }
 }
 
-/* Chat toolbar sits on the right — open panel up-left, fixed width (no max-content stretch). */
-.chat-input-dock .model-selector-panel {
-  left: auto;
-  right: 0;
-  width: 260px;
-  min-width: 260px;
-  max-width: 260px;
-}
-
-/* .chat-send-btn / .chat-stop-btn: official Button skin, no overrides */
-
-/* .chat-input-dock .model-selector-trigger: official Button skin (layout via .model-selector-trigger) */
-
-.chat-input-dock .model-selector {
-  width: 100%;
-}
-
-
-
-@keyframes df-aura-spin {
-  to {
-    --df-aura-angle: 360deg;
-  }
-}
-
-@keyframes chat-input-busy-breathe {
-  0%,
-  100% {
-    box-shadow:
-      0 10px 28px color-mix(in srgb, var(--bone-400) 17%, transparent),
-      0 0 0 1px color-mix(in srgb, var(--amber) 14%, transparent),
-      0 0 14px color-mix(in srgb, var(--amber) 12%, transparent),
-      0 0 32px color-mix(in srgb, var(--amber) 6%, transparent),
-      inset 0 1px 0 color-mix(in srgb, var(--bone-400) 5%, transparent);
-  }
-  50% {
-    box-shadow:
-      0 10px 28px color-mix(in srgb, var(--bone-400) 17%, transparent),
-      0 0 0 1px color-mix(in srgb, var(--amber) 22%, transparent),
-      0 0 22px color-mix(in srgb, var(--amber) 20%, transparent),
-      0 0 48px color-mix(in srgb, var(--amber) 10%, transparent),
-      inset 0 1px 0 color-mix(in srgb, var(--bone-400) 6%, transparent);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .chat-input-dock,
-  .chat-input-busy-halo {
-    transition: none;
-  }
-
-  .chat-input-dock.is-busy .chat-input-busy-halo {
-    animation: none;
-    opacity: 0;
-    visibility: hidden;
-  }
-
-  .chat-input-dock.is-busy,
-  .chat-input-dock.is-busy:focus-within {
-    animation: none;
-    border-color: color-mix(in srgb, var(--amber) 35%, transparent);
-    box-shadow:
-      0 10px 28px color-mix(in srgb, var(--bone-400) 17%, transparent),
-      0 0 0 1px color-mix(in srgb, var(--amber) 16%, transparent),
-      0 0 18px color-mix(in srgb, var(--amber) 12%, transparent),
-      inset 0 1px 0 color-mix(in srgb, var(--bone-400) 5%, transparent);
-  }
-}
-
-/* Narrow chat window: hide the wide model selector while keeping reasoning,
-   context usage, and the send action together on the right. */
-@container composer (max-width: 620px) {
-  .chat-input-model {
-    display: none;
-  }
+@container composer (max-width: 510px) {
+  .chat-input-model-name { display: none; }
+  .chat-input-toolbar { gap: 4px; padding-inline: 7px; flex-wrap: wrap; }
+  .chat-input-toolbar-right { margin-left: auto; gap: 2px; }
+  .chat-input-tools-left { flex: 0 1 auto; }
 }

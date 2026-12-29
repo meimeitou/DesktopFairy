@@ -1,5 +1,6 @@
 import { Copy, MessageSquarePlus, Pencil, Settings, Trash2 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect } from "react";
+import { useViewportMenu } from "../../hooks/useViewportMenu";
 import { createPortal } from "react-dom";
 import "../WorkspaceTabContextMenu.css";
 
@@ -32,14 +33,7 @@ export default function AgentContextMenu({
   onDuplicate,
   onRequestDelete,
 }: Props) {
-  const menuRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const menu = menuRef.current;
-    if (!menu) return;
-    const margin = 8;
-    menu.style.left = `${Math.max(margin, Math.min(x, window.innerWidth - menu.offsetWidth - margin))}px`;
-    menu.style.top = `${Math.max(margin, Math.min(y, window.innerHeight - menu.offsetHeight - margin))}px`;
-  }, [x, y, agent, onNewChat, onRename]);
+  const menuRef = useViewportMenu(agent ? { x, y } : null);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

@@ -1,9 +1,10 @@
 import { NamedIcon } from "../NamedIcon";
 import { Button, Input, Switch } from "@cherrystudio/ui";
-import { Checkbox, Radio } from "../Choice";
+import { RotateCcw } from "lucide-react";
+import SettingRow from "./SettingRow";
 
 import { useEffect, useState } from "react";
-import HintTip, { FieldHead } from "../HintTip";
+import { FieldHead } from "../HintTip";
 import {
   DEFAULT_SELECTION_ACTIONS,
   type SelectionActionItem,
@@ -105,22 +106,19 @@ export default function SelectionSettingsSection({
   };
 
   return (
-    <section className="settings-section selection-settings">
-      <div className="field">
-        <FieldHead hint="快捷键：选中后再按快捷键弹出。自动：选中后直接弹出（本应用对话窗口内不会触发）。">
-          触发方式
-        </FieldHead>
-        <Radio
-          value={settings.selectionTriggerMode === "auto" ? "auto" : "shortcut"}
-          direction="horizontal"
-          disabled={!settings.selectionEnabled}
-          onChange={(value) => setTriggerMode(value as SelectionTriggerMode)}
-          options={[
-            { value: "shortcut", label: "快捷键" },
-            { value: "auto", label: "选中后自动弹出" },
-          ]}
-        />
-
+    <section>
+      <div className="settings-rows">
+        <SettingRow label="触发方式">
+          <div role="group" className="iris-segments" aria-label="触发方式">
+            {([["shortcut", "快捷键"], ["auto", "选中后自动弹出"]] as const).map(([mode, title]) => (
+              <button key={mode} type="button" disabled={!settings.selectionEnabled}
+                title={mode === "auto" ? "选中后直接弹出，对话窗口内不触发" : "选中后按快捷键弹出"}
+                aria-pressed={isAutoMode === (mode === "auto")} onClick={() => setTriggerMode(mode)}>
+                {title}
+              </button>
+            ))}
+          </div>
+        </SettingRow>
         {needsAccessibility && (
           <div className="selection-accessibility-hint">
             <p>
@@ -164,88 +162,61 @@ export default function SelectionSettingsSection({
               </Button>
             </div>
           )}
+        <SettingRow label="选中后自动发送" hint="点击工具栏动作后直接发送到对话。">
+          <Switch
+            checked={settings.selectionAutoSend}
+            onCheckedChange={(checked) => onChange({ selectionAutoSend: checked })}
+            disabled={!settings.selectionEnabled}
+            aria-label="选中后自动发送"
+          />
+        </SettingRow>
+        <SettingRow label="最大选词长度" htmlFor="selection-max-length" hint="超过这个字数不弹出工具栏。">
+          <Input id="selection-max-length" type="number" min={50} max={5000} value={normalizeSelectionMaxLength(settings.selectionMaxLength)} onChange={(e) => {
+            const raw = e.target.value;
+            if (raw === "") return;
+            onChange({
+              selectionMaxLength: normalizeSelectionMaxLength(raw),
+            });
+          }} onBlur={(e) => {
+            onChange({
+              selectionMaxLength: normalizeSelectionMaxLength(e.target.value),
+            });
+          }} placeholder="500" disabled={!settings.selectionEnabled} />
+        </SettingRow>
+        <SettingRow label="搜索引擎" htmlFor="selection-search-engine" hint="名称和网址用 | 分隔，搜索词用 {{queryString}} 代替。">
+          <Input id="selection-search-engine" type="text" value={settings.searchEngine} onChange={(e) => onChange({ searchEngine: e.target.value })} placeholder="Google|https://www.google.com/search?q={{queryString}}" disabled={!settings.selectionEnabled} />
+        </SettingRow>
       </div>
-
-      <div className="selection-toggle-row">
-        <span>选中后自动发送</span>
-        <HintTip tip="点工具栏动作后，直接把内容发到对话。" />
-        <Switch
-          checked={settings.selectionAutoSend}
-          onCheckedChange={(checked) => onChange({ selectionAutoSend: checked })}
-          disabled={!settings.selectionEnabled}
-          aria-label="选中后自动发送"
-        />
-      </div>
-
-      <div className="field">
-        <FieldHead
-          htmlFor="selection-max-length"
-          hint="超过这个字数不弹出工具栏。"
-        >
-          最大选词长度
-        </FieldHead>
-        <Input id="selection-max-length" type="number" min={50} max={5000} value={normalizeSelectionMaxLength(settings.selectionMaxLength)} onChange={(e) => {
-          const raw = e.target.value;
-          if (raw === "") return;
-          onChange({
-            selectionMaxLength: normalizeSelectionMaxLength(raw),
-          });
-        }} onBlur={(e) => {
-          onChange({
-            selectionMaxLength: normalizeSelectionMaxLength(e.target.value),
-          });
-        }} placeholder="500" disabled={!settings.selectionEnabled} />
-      </div>
-
-      <div className="field">
-        <FieldHead
-          htmlFor="selection-search-engine"
-          hint="格式：名称|URL，用 {{queryString}} 作为搜索词。"
-        >
-          搜索引擎
-        </FieldHead>
-        <Input id="selection-search-engine" type="text" value={settings.searchEngine} onChange={(e) => onChange({ searchEngine: e.target.value })} placeholder="Google|https://www.google.com/search?q={{queryString}}" disabled={!settings.selectionEnabled} />
-      </div>
-
-      <div className="field">
-        <div className="selection-actions-header">
+      <div className="selection-actions">
+        <div className="settings-list-title">
           <FieldHead hint="工具栏上显示的动作。可改名称对应的提示词，或单独覆盖搜索引擎。">
             工具栏动作
           </FieldHead>
-          <Button variant="outline" size="sm" className="selection-actions-reset" onClick={resetActions}>
-            恢复默认
+          <Button variant="ghost" size="sm" onClick={resetActions}>
+            <RotateCcw size={14} />恢复默认
           </Button>
         </div>
-        <ul className="selection-actions-list">
+        <ul className="settings-rows">
           {settings.selectionActions.map((action) => (
-            <li key={action.id} className="selection-action-row">
-              <Checkbox
-                className="selection-action-toggle"
-                value={action.enabled ? [action.id] : []}
-                disabled={!settings.selectionEnabled}
-                onChange={(values) =>
-                  updateAction(action.id, { enabled: values.length > 0 })
-                }
-                options={[
-                  {
-                    value: action.id,
-                    label: (
-                      <>
-                        <NamedIcon name={action.icon as never} size={14} /> {action.name}
-                      </>
-                    ),
-                  },
-                ]}
-              />
+            <li key={action.id} className="setting-row selection-action-row">
+              <span className="selection-action-name">
+                <NamedIcon name={action.icon as never} size={15} />{action.name}
+              </span>
               {action.id === "search" ? (
-                <Input className="selection-action-extra" value={action.searchEngine || settings.searchEngine} onChange={(e) =>
+                <Input aria-label={action.name + "搜索引擎"} value={action.searchEngine || settings.searchEngine} onChange={(e) =>
                     updateAction(action.id, { searchEngine: e.target.value })
                   } placeholder="搜索引擎 URL" disabled={!settings.selectionEnabled || !action.enabled} />
               ) : action.prompt !== undefined ? (
-                <Input className="selection-action-extra" value={action.prompt} onChange={(e) =>
+                <Input aria-label={action.name + "提示词"} value={action.prompt} onChange={(e) =>
                     updateAction(action.id, { prompt: e.target.value })
                   } placeholder="Prompt（{{text}}）" disabled={!settings.selectionEnabled || !action.enabled} />
               ) : null}
+              <Switch
+                aria-label={action.name}
+                checked={action.enabled}
+                disabled={!settings.selectionEnabled}
+                onCheckedChange={(enabled) => updateAction(action.id, { enabled })}
+              />
             </li>
           ))}
         </ul>

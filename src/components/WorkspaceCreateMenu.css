@@ -3,14 +3,15 @@
   align-items: center;
   gap: 2px;
   min-width: 0;
-  max-width: min(640px, 62vw);
-  -webkit-app-region: drag;
+  max-width: 100%;
+  -webkit-app-region: no-drag;
 }
 
 .workspace-create-tabs {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+  padding: 4px 2px;
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
@@ -26,14 +27,16 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  max-width: 180px;
+  flex: 0 0 auto;
+  max-width: min(210px, 38vw);
   overflow: visible;
-  padding: 4px 8px;
+  height: 35px;
+  padding: 0 12px;
   border: 0;
   border-radius: 8px;
   background: transparent;
   color: var(--bone-500);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 18px;
   white-space: nowrap;
   cursor: grab;
@@ -47,36 +50,28 @@
 }
 
 .workspace-create-tab.active {
-  background: var(--ink-700);
+  z-index: 1;
+  background: var(--content-bg);
   color: var(--bone-100);
+  box-shadow: var(--shadow-tab);
+  font-weight: 550;
 }
 
-.workspace-create.is-reordering .workspace-create-tab,
-.workspace-create.is-window-dragging .workspace-create-tab,
-.workspace-create.is-merging .workspace-create-tab,
-.workspace-create-tab.dragging {
-  cursor: grabbing;
+.workspace-tab-merging .workspace-create-tab[data-dragging] {
+  opacity: 0.45;
 }
 
-.workspace-create-tab.drop-before::before,
-.workspace-create-tab.drop-after::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  border-radius: 999px;
-  background: #3b82f6;
-  z-index: 20;
-  pointer-events: none;
+.workspace-tab-reordering .workspace-create-tab[data-dragging] {
+  z-index: 3;
+  background: var(--content-bg);
+  color: var(--bone-100);
+  box-shadow: var(--shadow-tab), 0 2px 8px #0002;
 }
 
-.workspace-create-tab.drop-before::before {
-  left: calc(-1 * (6px / 2 + 2px));
-}
-
-.workspace-create-tab.drop-after::after {
-  right: calc(-1 * (6px / 2 + 2px));
+@media (prefers-reduced-motion: no-preference) {
+  :is(.workspace-tab-reordering, .workspace-tab-merging) .workspace-create-tab:not([data-dragging]) {
+    transition: transform 170ms cubic-bezier(0.2, 0.75, 0.25, 1);
+  }
 }
 
 .workspace-tab-drag-preview {
@@ -85,11 +80,11 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 0 8px;
-  border: 1px solid #ffffff24;
-  border-radius: 6px;
-  background: #171717;
-  color: #f0f0f0;
+  padding: 0 12px;
+  border: 1px solid var(--iris);
+  border-radius: 8px;
+  background: var(--content-bg);
+  color: var(--bone-100);
   font-size: 12px;
   line-height: 18px;
   box-shadow: 0 10px 24px #0000002e;
@@ -108,8 +103,6 @@
 
 body.workspace-tab-reordering,
 body.workspace-tab-reordering *,
-body.workspace-window-dragging,
-body.workspace-window-dragging *,
 body.workspace-tab-merging,
 body.workspace-tab-merging * {
   cursor: grabbing !important;
@@ -122,10 +115,10 @@ body.workspace-tab-merging * {
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 2px solid #3b82f6;
+  border: 2px solid var(--iris);
   border-radius: 10px;
-  background: color-mix(in srgb, #3b82f6 22%, transparent);
-  color: #dbeafe;
+  background: color-mix(in srgb, var(--iris) 22%, transparent);
+  color: var(--iris);
   font-size: 13px;
   pointer-events: none;
 }
@@ -176,7 +169,8 @@ body.workspace-tab-merging * {
   font-size: 13px;
   line-height: 1;
   color: inherit;
-  opacity: 0.7;
+  margin-left: 8px;
+  opacity: 0.6;
   flex-shrink: 0;
 }
 
@@ -200,4 +194,14 @@ body.workspace-tab-merging * {
 .workspace-create-menu [role="menuitem"],
 .workspace-create-menu [role="menuitem"] svg {
   gap: 8px;
+}
+
+.workspace-create-tab.active > svg,
+.workspace-create-tab.active .workspace-create-tab-split-icon { color: var(--iris); }
+body:not(.workspace-tab-reordering) .workspace-create-tab:not(.active):hover { background: var(--hover); }
+.workspace-create-tab > svg { flex: none; }
+.workspace-create-tabs:not(:empty) {
+  border-right: 1px solid var(--hairline);
+  margin-right: 5px;
+  padding-right: 8px;
 }

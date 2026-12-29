@@ -65,10 +65,12 @@ app.whenReady().then(async () => {
   assert.equal(modelWindows().length, 0, 'Startup instantiated a previously hidden model');
   assert(menuItem('显示模型'));
 
-  await clickMenuItem('打开窗口');
   const chat = await until(() => BrowserWindow.getAllWindows().find((window) =>
-    window.webContents.getURL().includes('window=chat')), 'open chat without the model');
+    window.isVisible() && window.webContents.getURL().includes('window=chat')), 'chat visible on startup');
   await until(() => chat.webContents.executeJavaScript('!!document.querySelector(".chat-app")'), 'chat rendered');
+  await clickMenuItem('打开窗口');
+  assert.deepEqual(BrowserWindow.getAllWindows().filter((window) =>
+    window.webContents.getURL().includes('window=chat')).map(({ id }) => id), [chat.id]);
   assert.equal(modelWindows().length, 0, 'Opening chat instantiated the hidden model');
 
   await clickMenuItem('显示模型');
@@ -76,6 +78,7 @@ app.whenReady().then(async () => {
   await until(() => model.isVisible() && model.webContents.executeJavaScript(
     '!!document.querySelector("canvas") && !document.querySelector(".live2d-status")',
   ), 'model visible and loaded');
+  assert.deepEqual(model.getSize(), [80, 160]);
   assert.equal(JSON.parse(readFileSync(visibilityPath, 'utf8')).hidden, false);
 
   await clickMenuItem('隐藏模型');

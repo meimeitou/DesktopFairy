@@ -230,21 +230,18 @@
 .topic-menu-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 5;
+  z-index: 49;
 }
 
 .topic-confirm-anchor {
   position: fixed;
-  z-index: 20;
+  z-index: 50;
 }
 
 .topic-confirm-delete {
-  position: absolute;
-  top: 4px;
-  left: 0;
-  /* Backdrop is a sibling at z-index 5 — without this the popup paints under
-     it, so every click hit the backdrop and just dismissed the prompt. */
-  z-index: 6;
+  position: relative;
+  z-index: 50;
+  color: var(--bone-200);
   background: color-mix(in srgb, var(--ink-750) 98%, transparent);
   border: 1px solid color-mix(in srgb, var(--rust) 45%, transparent);
   border-radius: 10px;
@@ -410,6 +407,7 @@
 /* ── 菜单与确认弹层 ───────────────────────────── */
 
 .agent-confirm-delete {
+  color: var(--bone-200);
   position: absolute;
   left: 50%;
   top: 40%;

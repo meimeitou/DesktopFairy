@@ -15,6 +15,19 @@ function setupCache(raw: string | null, disk: string | null) {
 }
 
 describe("Electron settings cache", () => {
+  it("uses the smallest Live2D display when no size or scale has been saved", async () => {
+    setupCache(null, null);
+    const { loadSettings } = await import("./settings");
+    expect(loadSettings()).toMatchObject({ windowWidth: 80, windowHeight: 160, modelScale: 0.5 });
+  });
+
+  it("restores the saved Live2D display on startup", async () => {
+    const display = { windowWidth: 160, windowHeight: 320, modelScale: 1.5 };
+    setupCache(null, JSON.stringify(display));
+    const { loadSettings } = await import("./settings");
+    expect(loadSettings()).toMatchObject(display);
+  });
+
   it("keeps live credentials available without serializing them to localStorage", async () => {
     const disk = JSON.stringify({
       apiKey: "model-key",

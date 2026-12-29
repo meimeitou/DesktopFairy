@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { createPersonalAssistantDefaults, getEnabledAgentBuiltinTools, type AgentEnvironment } from './agent';
 import { finalizeSettings, DEFAULT_SETTINGS } from './settings';
+import { estimateAgentSystemPromptTokens } from "./contextUsage";
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
@@ -11,6 +12,18 @@ const { executeAgentTool } = require('../../electron/agentTools.cjs');
 const { createChunkBridge } = require('../../electron/ai/chunkBridge.cjs');
 
 describe('environment capabilities', () => {
+  it('ignores old profile text and restricts profile edits to system instructions', () => {
+    const { buildAgentSystemPrompt } = require('../../electron/agentService.cjs');
+    const agent = { ...createPersonalAssistantDefaults(), soul: 'system rule', user: 'discard this text' };
+    const prompt = buildAgentSystemPrompt(agent, 'local', null, ['UpdateProfile']);
+    expect(prompt).toContain('system rule');
+    expect(prompt).not.toContain(agent.user);
+    expect(estimateAgentSystemPromptTokens(agent)).toEqual(estimateAgentSystemPromptTokens({ soul: agent.soul }));
+    const tools = getEnabledOpenAiToolDefinitions(agent, 'local');
+    const profile = tools.find((tool: { function: { name: string } }) => tool.function.name === 'UpdateProfile');
+    expect(profile.function.parameters.properties.field.enum).toEqual(['soul']);
+  });
+
   it('normal mode auto-approves web and file lookups consistently in UI and runtime', () => {
     const agent = createPersonalAssistantDefaults({ chatMode: 'normal' });
     const ui = getEnabledAgentBuiltinTools(agent, 'local');
@@ -26,11 +39,11 @@ describe('environment capabilities', () => {
     }
   });
 
-  it('drops legacy terminal/host assistants in renderer and main without changing remaining agents', () => {
+  it('drops legacy terminal/host assistants and obsolete profile data in renderer and main', () => {
     const input = {
       ...DEFAULT_SETTINGS,
       agents: [
-        createPersonalAssistantDefaults({ soul: '我的自定义 SOUL', user: '保留我的档案' }),
+        { ...createPersonalAssistantDefaults({ soul: '我的自定义 SOUL' }), user: 'legacy preference' },
         { id: 'terminal-assistant', builtinRole: 'terminal-assistant', soul: '终端人格' },
         { id: 'host-assistant', builtinRole: 'host-assistant' },
       ],
@@ -40,7 +53,8 @@ describe('environment capabilities', () => {
     expect(ui.agents.some((a) => a.id === 'terminal-assistant' || a.id === 'host-assistant')).toBe(false);
     expect(main.agents.some((a: { id: string }) => a.id === 'terminal-assistant' || a.id === 'host-assistant')).toBe(false);
     expect(ui.agents[0].soul).toBe('我的自定义 SOUL');
-    expect(ui.agents[0].user).toBe('保留我的档案');
+    expect(ui.agents[0]).not.toHaveProperty('user');
+    expect(main.agents[0]).not.toHaveProperty('user');
     expect(finalizeSettings(ui)).toEqual(ui);
   });
 

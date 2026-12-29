@@ -1,3 +1,4 @@
+import { useAnchoredPanel } from "../../hooks/useAnchoredPanel";
 import { Button } from "@cherrystudio/ui";
 
 import { useState } from "react";
@@ -12,6 +13,9 @@ export function KnowledgeCitations({
   onOpen?: (citation: KnowledgeCitation) => void;
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
+  const panelRef = useAnchoredPanel(openId, {
+    width: 280, maxHeight: 180, prefer: "above", onDismiss: () => setOpenId(null),
+  });
   if (!citations?.length) return null;
   return (
     <div className="kb-citations">
@@ -28,7 +32,7 @@ export function KnowledgeCitations({
               {c.baseName} / {c.sourceName}
             </Button>
             {openId === key && (
-              <div className="kb-citation-pop">
+              <div ref={panelRef} className="kb-citation-pop">
                 {c.kind === "semi_structured" ? (
                   <>
                     <p style={{ fontSize: 11, opacity: 0.7 }}>
@@ -40,7 +44,7 @@ export function KnowledgeCitations({
                   <pre>{c.text}</pre>
                 )}
                 {onOpen && (
-                  <Button variant="ghost" onClick={() => onOpen(c)}>
+                  <Button variant="ghost" onClick={() => { setOpenId(null); onOpen(c); }}>
                     在知识库中查看
                   </Button>
                 )}

@@ -6,7 +6,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@cherrystudio/ui";
-import { Book, Brain, Play, Thermometer, type LucideIcon } from "lucide-react";
+import { Book, Brain, ChevronDown, Play, Sparkles, type LucideIcon } from "lucide-react";
 
 import type { ChatMode } from "../../shared/chatMode";
 import { CHAT_MODE_CARDS, getChatModeCard, SMART_MODE_CONFIGURATION_HINT } from "../../shared/chatMode";
@@ -22,7 +22,7 @@ interface Props {
 }
 
 const MODE_ICON: Record<ChatMode, LucideIcon> = {
-  normal: Thermometer,
+  normal: Sparkles,
   smart: Brain,
   plan: Book,
   "full-auto": Play,
@@ -45,7 +45,7 @@ export default function ChatModeSelector({ mode, onChange, disabled = false, tas
     onChange(next as ChatMode);
   };
 
-  const TriggerIcon = MODE_ICON[current.mode] ?? Thermometer;
+  const TriggerIcon = MODE_ICON[current.mode] ?? Sparkles;
 
   return (
     <div className="chat-mode-selector">
@@ -59,12 +59,13 @@ export default function ChatModeSelector({ mode, onChange, disabled = false, tas
             aria-label={taskAuto ? "自动模式（仅本次任务）" : `当前模式：${current.title}`}
           >
             <TriggerIcon size={16} className="chat-mode-icon" />
+            <span>{current.title}</span><ChevronDown size={12} />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" side="top" className="chat-mode-menu">
           <DropdownMenuRadioGroup value={effectiveMode} onValueChange={handleSelect}>
             {CHAT_MODE_CARDS.map((card) => {
-              const Icon = MODE_ICON[card.mode] ?? Thermometer;
+              const Icon = MODE_ICON[card.mode] ?? Sparkles;
               const needsModel = card.mode === "smart" && !smartAvailable;
               return (
                 <DropdownMenuRadioItem key={card.mode} value={card.mode} disabled={disabled || needsModel}>

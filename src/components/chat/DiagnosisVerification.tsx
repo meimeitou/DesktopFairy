@@ -1,3 +1,4 @@
+import { useAnchoredPanel } from "../../hooks/useAnchoredPanel";
 import { getTerminalSessionId } from "../../shared/terminalSessionRegistry";
 import { rememberText } from "../../shared/terminalDiagnosis";
 import { useLayoutEffect, useCallback, useEffect, useRef, useState } from "react";
@@ -30,6 +31,7 @@ export default function DiagnosisVerification({ target, storedId, submit, save, 
   const [question, setQuestion] = useState("");
   const [unsent, setUnsent] = useState("");
   const [draft, setDraft] = useState(false);
+  const panelRef = useAnchoredPanel<HTMLElement>(open, { width: 440, align: "end", maxHeight: 490 });
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [stale, setStale] = useState(false);
@@ -134,7 +136,7 @@ export default function DiagnosisVerification({ target, storedId, submit, save, 
     (c.command?.trim() && (c.kind === "exit" || c.text?.trim()))));
 
   if (!open) return null;
-  return <section className="df-check-panel" role="dialog" aria-label="结果验证">
+  return <section ref={panelRef} className="df-check-panel" role="dialog" aria-label="结果验证">
       <header><strong>验证结果 · {host}</strong><span>{modeLabel}</span>
         <button aria-label="收起验证" onClick={onClose}><X size={14}/></button></header>
       {showForm ? <>

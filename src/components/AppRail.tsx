@@ -2,15 +2,24 @@ import { getTerminalSessionId, subscribeTerminalSessions } from "../shared/termi
 import { Button, warning } from "@cherrystudio/ui";
 import {
   ChevronDown,
-  MessageSquare,
+  Ellipsis,
+  Monitor,
+  Server,
+  Sun,
+  Moon,
   PanelLeft,
   Plus,
   Search,
   Settings,
   SquareTerminal,
   Plug,
+  Puzzle,
+  Trash2,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
+import { openPiPlugins } from "../shared/workspaceTabs";
+import { BUILTIN_PLUGINS, pluginEntries } from "../shared/piPlugins";
 import AgentAvatar from "./AgentAvatar";
 import AgentContextMenu from "./chat/AgentContextMenu";
 import { useSidebarWidth } from "../hooks/useSidebarWidth";
@@ -19,6 +28,7 @@ import { getChatAgents, updateAgentInSettings } from "../shared/settings";
 import {
   getWorkspaceNav,
   openWorkspaceSettings,
+  createAgentTopic,
   patchWorkspaceNav,
   requestCreateAgent,
   requestEditAgent,
@@ -59,8 +69,10 @@ export function SidebarToggle() {
 
 export default function AppRail({
   onSearch,
+  home,
 }: {
   onSearch: () => void;
+  home?: boolean;
 }) {
   const settings = useSettings();
   const nav = useWorkspaceNav();
@@ -70,7 +82,8 @@ export default function AppRail({
   const [agentMenu, setAgentMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
-  const [connectPicker, setConnectPicker] = useState<{ top: number; left: number } | null>(null);
+  const [connectPicker, setConnectPicker] = useState<React.CSSProperties | null>(null);
+  const pickerOpen = connectPicker !== null;
   const connectBtnRef = useRef<HTMLButtonElement>(null);
   const renameRef = useRef<HTMLInputElement>(null);
   const agents = getChatAgents(settings);
@@ -110,17 +123,32 @@ export default function AppRail({
 
   const openConnectPicker = () => {
     const rect = connectBtnRef.current?.getBoundingClientRect();
+    const margin = 12;
+    const gap = 6;
+    const width = Math.min(320, window.innerWidth - 2 * margin);
+    const below = window.innerHeight - (rect?.bottom ?? 80);
+    const above = rect?.top ?? 0;
+    const available = Math.max(above, below);
     setConnectPicker({
-      top: Math.max(12, (rect?.bottom ?? 80) + 6),
-      left: Math.max(12, rect?.left ?? 16),
+      position: "fixed",
+      width,
+      left: Math.max(margin, Math.min(rect?.left ?? 16, window.innerWidth - width - margin)),
+      [above > below ? "bottom" : "top"]: Math.max(margin, window.innerHeight - available + gap),
+      maxHeight: Math.min(420, available - gap - margin),
     });
   };
 
+  if (nav.settingsOpen && pickerOpen) setConnectPicker(null);
+
   useEffect(() => {
-    const onPicker = () => openConnectPicker();
-    window.addEventListener("host:connect-picker", onPicker);
-    return () => window.removeEventListener("host:connect-picker", onPicker);
-  }, []);
+    if (nav.settingsOpen) return;
+    window.addEventListener("host:connect-picker", openConnectPicker);
+    if (pickerOpen) window.addEventListener("resize", openConnectPicker);
+    return () => {
+      window.removeEventListener("host:connect-picker", openConnectPicker);
+      window.removeEventListener("resize", openConnectPicker);
+    };
+  }, [pickerOpen, nav.settingsOpen]);
 
   const connectTarget = (target: { kind: "local" } | { kind: "host"; hostId: string } | { kind: "quick"; host: SshHost }, agentId?: string) => {
     setConnectPicker(null);
@@ -166,7 +194,7 @@ export default function AppRail({
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="筛选智能体、主机、笔记"
+            placeholder="搜索对话、主机"
             aria-label="筛选导航"
           />
           <button type="button" className="app-rail-search-jump" onClick={onSearch} title="跳转">
@@ -174,6 +202,17 @@ export default function AppRail({
           </button>
         </label>
       </div>
+
+      <button
+        type="button"
+        className="app-rail-plugins"
+        aria-current={!home && nav.surface === "pi" ? "page" : undefined}
+        onClick={() => openPiPlugins()}
+      >
+        <span><Puzzle size={17} /></span>
+        Pi 插件
+        <small>{BUILTIN_PLUGINS.length + pluginEntries(settings.piExtensions).length}</small>
+      </button>
 
       <div className="app-rail-scroll">
         <section className="app-rail-section">
@@ -196,7 +235,7 @@ export default function AppRail({
               .filter((topic) => topic.agentId === agent.id && !topic.terminalTabId)
               .filter((topic) => railMatches(query, topic.name, agent.name))
               .sort((a, b) => b.orderKey - a.orderKey);
-            const active = nav.surface === "chat" && topics.some((topic) => topic.id === nav.chat.activeTopicId);
+            const active = !home && nav.surface === "chat" && topics.some((topic) => topic.id === nav.chat.activeTopicId);
             const open = searching || (folded[`agent:${agent.id}`] === undefined ? true : !folded[`agent:${agent.id}`]);
             const visibleTopics = searching || showAllTopics[agent.id] ? topics : topics.slice(0, 4);
             return (
@@ -231,16 +270,25 @@ export default function AppRail({
                     title={agent.name}
                     onClick={() => {
                       setOpen(`agent:${agent.id}`, true);
-                      selectChatAgent(agent.id);
+                      if (home && !topics.length) createAgentTopic(agent.id);
+                      else selectChatAgent(agent.id);
                     }}
                   >
                     <AgentAvatar avatar={agent.avatar} seed={agent.id} tile className="app-rail-avatar" />
                     <span className="app-rail-row-text">
-                      <strong>{agent.name}</strong>
-                      <small>{agentRailPreview(topics)}</small>
+                      <strong title={agentRailPreview(topics)}>{agent.name}</strong>
                     </span>
                   </button>
                   )}
+                  {open && <button type="button" className="app-rail-caret-btn app-rail-agent-more"
+                    aria-haspopup="menu" title="智能体操作" aria-label={agent.name + " 智能体操作"}
+                    onClick={event => {
+                      event.stopPropagation();
+                      const { right, bottom } = event.currentTarget.getBoundingClientRect();
+                      setAgentMenu(prev => prev?.id === agent.id ? null : { id: agent.id, x: right, y: bottom });
+                    }}>
+                    <Ellipsis size={16} />
+                  </button>}
                   <button
                     type="button"
                     className="app-rail-caret-btn"
@@ -259,22 +307,22 @@ export default function AppRail({
                         <button
                           key={topic.id}
                           type="button"
-                          className={`app-rail-child${nav.surface === "chat" && nav.chat.activeTopicId === topic.id ? " active" : ""}`}
+                          className={`app-rail-child${!home && nav.surface === "chat" && nav.chat.activeTopicId === topic.id ? " active" : ""}`}
                           onClick={() => selectChatTopic(topic.id)}
                         >
-                          <MessageSquare size={13} />
                           <span>{topic.name || "新对话"}</span>
                           {(awaiting || loading) && <i className={`app-rail-dot${awaiting ? " awaiting" : ""}`} />}
                           <span
                             className="app-rail-child-action"
                             role="button"
                             title="删除对话"
+                            aria-label="删除对话"
                             onClick={(event) => {
                               event.stopPropagation();
                               window.dispatchEvent(new CustomEvent("chat:delete-topic", { detail: topic.id }));
                             }}
                           >
-                            ×
+                            <Trash2 size={12} />
                           </span>
                         </button>
                       );
@@ -321,7 +369,7 @@ export default function AppRail({
             </span>
           </header>
           {hosts.filter((group) => railMatches(query, group.label, group.meta, ...group.items.map((item) => item.title))).map((group) => {
-            const active = nav.surface === "terminal" && group.items.some((item) => item.tabId && item.tabId === nav.terminal.activeTabId);
+            const active = !home && nav.surface === "terminal" && group.items.some((item) => item.tabId && item.tabId === nav.terminal.activeTabId);
             const open = searching || (folded[group.key] === undefined ? active || group.items.length > 0 : !folded[group.key]);
             return (
               <HostGroup
@@ -329,8 +377,8 @@ export default function AppRail({
                 group={group}
                 open={open}
                 query={query}
-                activeTopicId={nav.chat.activeTopicId}
-                activeTabId={nav.terminal.activeTabId}
+                activeTopicId={home ? null : nav.chat.activeTopicId}
+                activeTabId={home ? null : nav.terminal.activeTabId}
                 surface={nav.surface}
                 topicStatus={nav.terminal.topicStatus}
                 onToggle={() => toggle(group.key)}
@@ -355,11 +403,21 @@ export default function AppRail({
           <Settings size={15} />
           <span>设置</span>
         </Button>
+        <button
+          type="button"
+          className="app-rail-theme"
+          title={settings.uiTheme === "dark" ? "切换至浅色模式" : "切换至深色模式"}
+          aria-label="深色模式"
+          aria-pressed={settings.uiTheme === "dark"}
+          onClick={() => setSettings(prev => ({ ...prev, uiTheme: prev.uiTheme === "dark" ? "light" : "dark" }))}
+        >
+          {settings.uiTheme === "dark" ? <Sun size={17} /> : <Moon size={17} />}
+        </button>
       </div>
-      {connectPicker && (
+      {connectPicker && !nav.settingsOpen && createPortal(
         <TerminalHostPicker
           mode="connect"
-          style={{ position: "fixed", top: connectPicker.top, left: connectPicker.left }}
+          style={connectPicker}
           sshHosts={settings.sshHosts}
           onPickLocal={id => connectTarget({ kind: "local" }, id)}
           onPickHost={(hostId, id) => connectTarget({ kind: "host", hostId }, id)}
@@ -367,7 +425,8 @@ export default function AppRail({
           onNewConversation={() => undefined}
           onNewLocalConversation={() => undefined}
           onClose={() => setConnectPicker(null)}
-        />
+        />,
+        document.body,
       )}
       {agentMenu && (
         <div onClick={(event) => event.stopPropagation()}>
@@ -378,8 +437,7 @@ export default function AppRail({
           onDismiss={() => setAgentMenu(null)}
           onNewChat={(agentId) => {
             setAgentMenu(null);
-            patchWorkspaceNav({ surface: "chat", settingsOpen: false });
-            window.dispatchEvent(new CustomEvent("chat:create-topic", { detail: agentId }));
+            createAgentTopic(agentId);
           }}
           onRename={(agentId) => {
             const agent = agents.find((item) => item.id === agentId);
@@ -463,7 +521,7 @@ function HostGroup({
             openHost(group);
           }}
         >
-          <SquareTerminal size={15} />
+          {group.kind === "local" ? <Monitor size={18} /> : <Server size={18} />}
           <span className="app-rail-row-text">
             <strong>{group.label}</strong>
           </span>
@@ -521,33 +579,34 @@ function HostItem({
   status?: { streaming: boolean; awaiting: boolean };
 }) {
   const session = useSyncExternalStore(subscribeTerminalSessions, () => getTerminalSessionId(item.tabId));
-  const [actions, setActions] = useState(false);
   if (item.boundTabId) {
     const connected = !!session;
     const state = connected ? "已连接" : item.offline || item.connectionFailed ? "离线" : "连接中";
     const date = item.updatedAt ? new Date(item.updatedAt).toLocaleString("zh-CN", {
       month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit",
     }) : "";
-    const action = (name: string, detail: unknown) => {
-      setActions(false);
-      window.dispatchEvent(new CustomEvent(name, { detail }));
-    };
-    return <div className="app-rail-history" onBlur={e => {
-      if (!e.currentTarget.contains(e.relatedTarget as Node)) setActions(false);
-    }}>
+    return <div className="app-rail-history">
       <div className={`app-rail-child${active ? " active" : ""}`}>
-        <button type="button" className="app-rail-history-open" title={item.title}
+        <button type="button" className="app-rail-history-open" title={[item.title, state, date].filter(Boolean).join(" · ")}
           onClick={() => void openBoundHostSession(item.boundTabId!, "left", item.topicId).catch(e => warning(e.message))}>
+          <SquareTerminal size={14} />
           <span>{item.title}</span>
-          <small>{state} · {date}</small>
+          {connected ? <i className="app-rail-dot" aria-label={state} /> : <small>{state}</small>}
         </button>
-        <button type="button" title="会话操作" aria-expanded={actions} onClick={() => setActions(!actions)}>⋯</button>
+        <span
+          className="app-rail-history-delete"
+          role="button"
+          tabIndex={-1}
+          title="删除对话"
+          aria-label="删除对话"
+          onClick={(event) => {
+            event.stopPropagation();
+            window.dispatchEvent(new CustomEvent("terminal:delete-item", { detail: { ...item, kind: "host-chat" } }));
+          }}
+        >
+          <Trash2 size={13} />
+        </span>
       </div>
-      {actions && <div className="app-rail-history-actions">
-        {item.tabId && !item.offline && <button onClick={() => action("terminal:disconnect", item.tabId)}>断开</button>}
-        {item.tabId && <button onClick={() => action("terminal:delete-item", item)}>关闭</button>}
-        <button onClick={() => action("terminal:delete-item", { ...item, kind: "host-chat" })}>删除对话</button>
-      </div>}
     </div>;
   }
   return (
@@ -561,17 +620,18 @@ function HostItem({
     >
       <SquareTerminal size={13} />
       <span>{item.title}</span>
-      {(status?.streaming || status?.awaiting) && <i className={`app-rail-dot${status.awaiting ? " awaiting" : ""}`} />}
+      {(session || status?.streaming || status?.awaiting) && <i className={`app-rail-dot${status?.awaiting ? " awaiting" : ""}`} />}
       <span
         className="app-rail-child-action"
         role="button"
         title={item.kind === "host-chat" ? "删除对话" : "关闭会话"}
+        aria-label={item.kind === "host-chat" ? "删除对话" : "关闭会话"}
         onClick={(event) => {
           event.stopPropagation();
           window.dispatchEvent(new CustomEvent("terminal:delete-item", { detail: item }));
         }}
       >
-        ×
+        <Trash2 size={12} />
       </span>
     </button>
   );

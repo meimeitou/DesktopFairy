@@ -71,7 +71,7 @@ export default function TerminalCommandComposer({ blocks, focusTerminal, close }
   return <div className="tc-popover tc-composer" role="dialog" aria-label="生成命令" onKeyDown={e => {
     if (e.key === "Escape" && !e.nativeEvent.isComposing) { e.preventDefault(); e.stopPropagation(); close(); focusTerminal(); }
   }}>
-    <div className="tc-row"><Sparkles size={15}/><strong>生成命令</strong>
+    <div className="tc-row tc-dialog-heading"><Sparkles size={15}/><strong>生成命令</strong>
       <span>{sessionId.startsWith("ssh_") ? "SSH" : "本机"} · {blocks.state?.detectedShell || "Shell"}</span>
       <button aria-label="关闭生成命令" onClick={() => { close(); focusTerminal(); }}><X size={15}/></button>
     </div>

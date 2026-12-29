@@ -97,7 +97,7 @@
     },
     {
       "id": "UpdateProfile",
-      "description": "Updates the agent's SOUL.md or USER.md profile content",
+      "description": "Updates this agent's system instructions only when the user explicitly requests it. Do not store personal preferences here.",
       "category": "context",
       "defaultPrompt": true
     },

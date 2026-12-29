@@ -3,14 +3,24 @@ import type { ChatMsg } from "../../shared/chatMessages";
 export type MessageListItem =
   | { kind: "clear"; id: string; compacted?: boolean }
   | { kind: "tool"; id: string; msg: ChatMsg }
-  | { kind: "message"; id: string; msg: ChatMsg };
+  | { kind: "message"; id: string; msg: ChatMsg; recall?: ChatMsg };
 
 export function buildMessageListItems(messages: ChatMsg[]): MessageListItem[] {
-  return messages.map((msg) =>
-    msg.type === "clear"
-      ? { kind: "clear", id: msg.id, ...(msg.contextCheckpoint ? { compacted: true } : {}) }
-      : { kind: msg.type === "tool" ? "tool" : "message", id: msg.id, msg },
-  );
+  const rows: MessageListItem[] = [];
+  for (const msg of messages) {
+    if (msg.type === "clear") {
+      rows.push({ kind: "clear", id: msg.id, ...(msg.contextCheckpoint ? { compacted: true } : {}) });
+    } else if (msg.type === "tool") {
+      rows.push({ kind: "tool", id: msg.id, msg });
+    } else {
+      const previous = rows.at(-1);
+      if (msg.role === "assistant" && previous?.kind === "tool" && previous.msg.toolCallId?.startsWith("df-memory-recall-")) {
+        rows.pop();
+        rows.push({ kind: "message", id: msg.id, msg, recall: previous.msg });
+      } else rows.push({ kind: "message", id: msg.id, msg });
+    }
+  }
+  return rows;
 }
 
 /** First assistant reply after a user message or context clear keeps the avatar. */
@@ -52,6 +62,7 @@ export function reuseStableMessageListItems(
     for (let i = 0; i < minLen; i++) {
       const item = next[i], old = prev[i];
       if (old.kind !== item.kind || old.id !== item.id) { firstDiff = i; break; }
+      if (item.kind === "message" && old.kind === "message" && old.recall !== item.recall) { firstDiff = i; break; }
       if (item.kind !== "clear" && old.kind !== "clear" && old.msg !== item.msg) { firstDiff = i; break; }
     }
     if (firstDiff === minLen && next.length === prev.length) return prev;
@@ -70,6 +81,7 @@ export function reuseStableMessageListItems(
     const changed =
       old.kind !== item.kind ||
       old.id !== item.id ||
+      (item.kind === "message" && old.kind === "message" && old.recall !== item.recall) ||
       (item.kind !== "clear" && old.kind !== "clear" && old.msg !== item.msg);
     if (changed) {
       out[i] = next[i];

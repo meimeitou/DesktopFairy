@@ -71,10 +71,11 @@
    .field input / df-select border syntax (transparent borders vanish on
    flattened transparent sections). */
 .model-selector-trigger.variant-field {
-  background: var(--capsule-bg);
-  border: 1px solid var(--hairline);
-  border-radius: 12px;
-  padding: 6px 14px;
+  background: var(--field-bg);
+  border: 1px solid var(--hairline-strong);
+  border-radius: 9px;
+  padding: 6px 12px;
+  min-height: 37px;
 }
 
 .model-selector-trigger.variant-field:hover:not(:disabled) {
@@ -110,44 +111,23 @@
   transition: transform 0.15s ease;
 }
 
-.model-selector-combo.drop-up .model-selector-caret {
+.model-selector-combo.open .model-selector-caret {
   transform: rotate(180deg);
 }
 
 .model-selector-panel {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  right: auto;
+  padding: 0;
+  color: inherit;
   box-sizing: border-box;
-  min-width: 100%;
-  width: 100%;
-  max-width: 320px;
   display: flex;
   flex-direction: column;
   background: var(--ink-850);
   border: 1px solid var(--hairline-strong);
-  border-radius: 10px;
-  box-shadow: 0 8px 20px color-mix(in srgb, var(--bone-400) 18%, transparent);
+  border-radius: 13px;
+  box-shadow: var(--shadow-lg);
   z-index: 1000;
   overflow: hidden auto;
   animation: model-selector-panel-in 0.12s ease;
-}
-
-.model-selector-combo.align-end .model-selector-panel {
-  left: auto;
-  right: 0;
-  width: max(100%, 260px);
-  max-width: 320px;
-}
-
-/* Upward panels never stretch the page: cap against the trigger's own height
-   budget so absolutely-positioned children can't extend document scroll. */
-.model-selector-combo.drop-up .model-selector-panel {
-  top: auto;
-  bottom: calc(100% + 4px);
-  max-height: min(320px, 60vh);
-  animation: model-selector-panel-in-up 0.12s ease;
 }
 
 @keyframes model-selector-panel-in {
@@ -159,14 +139,6 @@
   }
 }
 
-@keyframes model-selector-panel-in-up {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
 
 .model-selector-search-wrap {
   padding: 4px 6px;

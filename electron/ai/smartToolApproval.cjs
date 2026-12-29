@@ -92,6 +92,28 @@ async function assessSmartCommand(name, command, deps) {
   }, 'lowRisk', deps);
 }
 
+// smart 模式下浏览器导航/标签页/截图仍强制走 needsApproval（agentTools.cjs 的
+// smartBrowserPrompt），但允许决策模型放行低风险操作，否则会退化成每次人工确认。
+async function mayAutoApproveSmartBrowser(name, args, deps) {
+  if (name === 'browser_navigate' && typeof args?.url === 'string') {
+    try {
+      const url = new URL(args.url);
+      if (!['http:', 'https:'].includes(url.protocol)) return false;
+    } catch {
+      return false;
+    }
+  }
+  return modelApproves({
+    state: { operation: 'browser', tool: name, args: { url: args?.url, action: args?.action, screenshot: args?.screenshot } },
+    questions: {
+      lowRisk: {
+        type: 'noul',
+        instructions: '判断这次浏览器操作是否低风险：仅打开常规网页、查看页面或切换标签页，且不涉及向页面提交表单、传输凭据或访问可疑地址时回答是；否则回答否。',
+      },
+    },
+  }, 'lowRisk', deps);
+}
+
 async function mayAutoApproveSmartWrite(name, args, deps) {
   if (!deps.nativeTool || !['write', 'edit'].includes(name) || typeof args.path !== 'string') return false;
   if (name === 'write' && !deps.nativeTool.executeNewFile) return false;
@@ -132,4 +154,4 @@ async function mayAutoApproveSmartWrite(name, args, deps) {
   }
 }
 
-module.exports = { mayAutoApproveSmartWrite, assessSmartCommand, terminalReady };
+module.exports = { mayAutoApproveSmartWrite, mayAutoApproveSmartBrowser, assessSmartCommand, terminalReady };

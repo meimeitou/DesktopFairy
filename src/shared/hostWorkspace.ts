@@ -6,6 +6,7 @@ import type { SshHost } from "./terminalSettings";
 import { getTerminalSessionId, waitForTerminalSession } from "./terminalSessionRegistry";
 import { getWorkspaceNav, subscribeWorkspaceNav } from "./workspaceNav";
 import {
+  activateWorkspaceTab,
   bindWorkspaceSplit,
   openWorkspaceTab,
   getWorkspaceTabs,
@@ -103,6 +104,11 @@ export async function connectHostWorkspace(target: HostConnectTarget, options: {
   return createBoundTopic(opened, { agentId, target });
 }
 
+// A bound session always opens with the conversation on the left.
+function bindHostPair(topicId: string, terminalId: string, focusChat: boolean) {
+  bindWorkspaceSplit(`chat:${topicId}`, `terminal:${terminalId}`, focusChat ? "left" : "right");
+}
+
 async function createBoundTopic(opened: OpenedTerminalSession, options: { agentId?: string; target?: HostConnectTarget; forDiagnosis?: boolean }) {
   const agent = connectionAgent(options.agentId);
   const result = (await window.electronAPI.invoke("chat:topics:create", {
@@ -123,7 +129,7 @@ async function createBoundTopic(opened: OpenedTerminalSession, options: { agentI
   if (options.forDiagnosis && getWorkspaceTabs().activeTabId !== `terminal:${opened.tabId}`) throw new Error("终端已切换");
   openWorkspaceTab("terminal", opened.tabId, false);
   openWorkspaceTab("chat", result.topic.id, false);
-  bindWorkspaceSplit(`chat:${result.topic.id}`, `terminal:${opened.tabId}`, "left");
+  bindHostPair(result.topic.id, opened.tabId, true);
   return { tabId: opened.tabId, topicId: result.topic.id };
 }
 
@@ -144,29 +150,42 @@ export async function ensureBoundTopic(tabId: string) {
   }
   openWorkspaceTab("terminal", tabId, false);
   openWorkspaceTab("chat", topic.id, false);
-  bindWorkspaceSplit(`chat:${topic.id}`, `terminal:${tabId}`, "left");
+  bindHostPair(topic.id, tabId, true);
   return { tabId, topicId: topic.id };
 }
 
-export async function openBoundHostSession(tabId: string, focus: "left" | "right" = "right", expectedTopicId?: string) {
+export async function openBoundHostSession(tabId: string, focus: "left" | "right" = "right", expectedTopicId?: string, reconnect = false) {
   if (typeof tabId !== "string" || !tabId) return;
+  // 查询和恢复期间用户可能已切到新对话，旧请求不能再抢回焦点。
+  const initialTab = getWorkspaceTabs().activeTabId;
+  const switchedAway = () => getWorkspaceTabs().activeTabId !== initialTab;
   const store = (await window.electronAPI.invoke("chat:topics:list")) as { topics?: ChatTopic[] };
+  if (switchedAway()) return;
   const topic = (store.topics || []).find((item) => item.terminalTabId === tabId && (!expectedTopicId || item.id === expectedTopicId));
   if (expectedTopicId && !topic) throw new Error("绑定对话已变化，请重新选择");
   if (topic && !getWorkspaceNav().terminal.groups.some(g => g.items.some(i => i.tabId === tabId))) {
     window.dispatchEvent(new CustomEvent("terminal:restore-topic", { detail: topic }));
     await waitForTerminalTab(tabId);
+    if (switchedAway() && getWorkspaceTabs().activeTabId !== `terminal:${tabId}`) return;
   }
-  openWorkspaceTab("terminal", tabId, false);
-  window.dispatchEvent(new CustomEvent("terminal:select", { detail: tabId }));
   if (!topic) {
-    openWorkspaceTab("terminal", tabId, true);
+    if (initialTab !== `terminal:${tabId}`) {
+      openWorkspaceTab("terminal", tabId, false);
+      activateWorkspaceTab(`terminal:${tabId}`, { restoreHostSplit: false });
+    }
     return;
   }
+  const beforeRefresh = getWorkspaceTabs().activeTabId;
   window.dispatchEvent(new CustomEvent("chat:topics-changed"));
   await waitForChatTopic(topic.id).catch(() => undefined);
+  if (getWorkspaceTabs().activeTabId !== beforeRefresh) return;
+  openWorkspaceTab("terminal", tabId, false);
+  window.dispatchEvent(new CustomEvent("terminal:select", { detail: tabId }));
   openWorkspaceTab("chat", topic.id, false);
-  bindWorkspaceSplit(`chat:${topic.id}`, `terminal:${tabId}`, focus);
+  bindHostPair(topic.id, tabId, focus === "left");
+  if (reconnect && !getTerminalSessionId(tabId)) {
+    window.dispatchEvent(new CustomEvent("terminal:resume-bound", { detail: topic }));
+  }
 }
 
 export function boundTerminalSessionId(topic?: Pick<ChatTopic, "terminalTabId"> | null) {

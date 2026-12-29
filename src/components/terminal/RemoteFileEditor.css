@@ -1,8 +1,9 @@
 .remote-editor {
+  order: -2;
   flex: none;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--bone-300);
-  background: var(--code-bg);
+  background: var(--content-bg);
 }
 .remote-editor [hidden],
 .remote-editor[hidden] {
@@ -14,13 +15,16 @@
   display: flex;
   align-items: center;
   gap: 5px;
+  background: var(--content-bg);
+  color: var(--bone-400);
 }
 .re-bar {
-  height: 34px;
+  height: 45px;
+  padding-inline: 10px;
   border-bottom: 1px solid var(--hairline);
   overflow: hidden;
 }
-.remote-editor button {
+:is(.remote-editor, .re-menu) button {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -29,24 +33,22 @@
   border: none;
   color: inherit;
   font: inherit;
-  border-radius: 5px;
-  padding: 5px 7px;
+  border-radius: 7px;
+  padding: 5px 10px;
   cursor: pointer;
+  gap: 6px;
+  height: 31px;
 }
-.remote-editor button:hover,
-.remote-editor button[aria-pressed="true"] {
-  background: var(--hairline-strong);
-  color: var(--bone-100);
+:is(.remote-editor, .re-menu) button:hover,
+:is(.remote-editor, .re-menu) button[aria-pressed="true"] {
+  background: var(--iris-tint);
+  color: var(--iris);
 }
-.remote-editor button:disabled {
+:is(.remote-editor, .re-menu) button:disabled {
   opacity: 0.45;
   cursor: default;
 }
-.remote-editor button.re-save:not(:disabled) {
-  background: var(--persimmon-300, #f4c7a5);
-  color: var(--ink-900);
-}
-.re-bar .re-name,
+.re-bar .re-name span,
 .re-foot span {
   display: block;
   white-space: nowrap;
@@ -61,7 +63,7 @@
 }
 .re-body {
   position: absolute;
-  inset: 34px 0 var(--terminal-bar-height);
+  inset: 45px 0 0;
   z-index: 6;
   background: var(--code-bg);
   display: flex;
@@ -82,7 +84,7 @@
   flex-shrink: 0;
 }
 .re-alert {
-  color: #f3ba90;
+  color: var(--amber);
 }
 .re-code,
 .re-diff pre {
@@ -99,7 +101,9 @@
 }
 .re-foot {
   border-top: 1px solid var(--hairline);
-  font-size: 11px;
+  font-size: 12px;
+  min-height: 34px;
+  padding-inline: 16px;
 }
 .re-body form {
   background: var(--ink-900);
@@ -133,25 +137,44 @@
   overflow-wrap: anywhere;
 }
 .re-diff [data-op="+"] {
-  color: #b2e8b9;
-  background: #386f403d;
+  color: var(--success);
+  background: var(--success-soft);
 }
 .re-diff [data-op="-"] {
-  color: #ffb5ab;
-  background: #8f433944;
+  color: var(--rust);
+  background: var(--rust-soft);
 }
 .re-diff [data-op="@"] {
   opacity: 0.65;
 }
 .re-menu {
-  position: absolute;
-  z-index: 3;
+  position: fixed;
+  z-index: 120;
+  color: var(--bone-300);
+  font-size: 13px;
   display: grid;
   gap: 4px;
   width: 134px;
   padding: 5px;
-  background: var(--ink-900);
+  background: var(--content-bg);
   border: 1px solid var(--hairline-strong);
-  border-radius: 7px;
-  box-shadow: 0 6px 20px #0005;
+  border-radius: 12px;
+  box-shadow: var(--shadow-lg);
 }
+
+.re-toolbar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  background: var(--content-bg);
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--hairline);
+  flex-wrap: wrap;
+}
+.remote-editor .re-toolbar button:not([aria-label]) { border: 1px solid var(--hairline-strong); }
+.remote-editor .re-toolbar button.re-save { background: var(--action); color: white; }
+.terminal-instance:has(.re-body:not([hidden])) > .terminal-command-bar { visibility: hidden; }
+
+.re-bar .re-name { min-width: 0; }
+.re-bar svg { flex-shrink: 0; }
+.re-code .cm-scroller { padding-block: 12px; font-family: var(--font-mono); line-height: 1.75; }

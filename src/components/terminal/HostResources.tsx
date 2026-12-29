@@ -118,8 +118,8 @@ export default function HostResources({
         {data && (
           <>
             <b data-level={level(cpu)}>CPU {percent(cpu)}</b>
-            <b data-level={level(mem)}>MEM {percent(mem)}</b>
-            <b data-level={level(disk)}>DISK {percent(disk)}</b>
+            <b data-level={level(mem)}>内存 {percent(mem)}</b>
+            <b data-level={level(disk)}>磁盘 {percent(disk)}</b>
           </>
         )}
         {error && <small>不可用</small>}
@@ -127,7 +127,8 @@ export default function HostResources({
       {visible && open && (
         <div className="tc-popover hr-panel" role="dialog" aria-label="主机资源">
           <div className="hr-head">
-            <strong>主机概览</strong>
+            <Activity size={17} aria-hidden />
+            <strong>主机资源</strong>
             <span>{data && new Date(data.sampledAt).toLocaleTimeString("zh-CN", { hour12: false })}</span>
             <button
               aria-label="刷新主机资源"

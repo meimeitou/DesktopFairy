@@ -1,3 +1,5 @@
+import MemoryProject from "../pi/MemoryProject";
+import { getMemoryQuestion } from "../chat/agentTools/askUserQuestionParse";
 import AgentPendingInputs from "../chat/AgentPendingInputs";
 import { resolveKnowledgeBaseIds } from "../../shared/knowledgeSelection";
 import { useAgentInputs } from "../../hooks/useAgentInputs";
@@ -711,6 +713,12 @@ export default function HostChatPanel({
     onStatusChange(topicId, { streaming, awaiting });
   }, [topicId, streaming, awaiting, onStatusChange]);
 
+  const firstPending = getPendingInteractions(messages)[0];
+  const interactionPanel = (<AgentInteractionPanel sessionId={`host:${topicId}`} messages={messages} visible={visible}
+            submittingApprovalId={submittingApprovalId} onApprove={handleApproveTool}
+            onDeny={handleDenyTool} onAllowForTask={(chatMode === "normal" || chatMode === "smart") && !state.taskAuto ? handleAllowForTask : undefined} onAnswer={submitToolAnswer} />);
+  const inlineTool = getMemoryQuestion(firstPending)
+    ? { id: firstPending.id, content: interactionPanel } : undefined;
   return (
     <div
       className={`host-chat-panel${visible ? " active" : ""}${isActive ? " focused" : ""}`}
@@ -727,10 +735,12 @@ export default function HostChatPanel({
           <span className="host-chat-header-topic">
             {topic.name || "新对话"}
           </span>
+          <MemoryProject topicId={topicId}/>
         </header>
         <ToolCancelContext.Provider value={handleCancelTool}>
           <MessageList
             ref={messageListRef}
+            inlineTool={inlineTool}
             pendingContent={<AgentPendingInputs pending={agentInputs.pending} streaming={streaming} withdraw={agentInputs.withdraw}
               onContinue={handleContinue} onRestore={(message) => {
                 patchState((s) => ({ ...s, input: [s.input, message.content].filter(Boolean).join('\n') }));
@@ -782,10 +792,8 @@ export default function HostChatPanel({
         )}
         <ChatInputBar
         mcp={agent ? { topicId, defaultServerIds: agent.mcpServerIds, streaming } : undefined}
-          awaitingInteraction={getPendingInteractions(messages).length > 0}
-          interactionPanel={<AgentInteractionPanel sessionId={`host:${topicId}`} messages={messages} visible={visible}
-            submittingApprovalId={submittingApprovalId} onApprove={handleApproveTool}
-            onDeny={handleDenyTool} onAllowForTask={(chatMode === "normal" || chatMode === "smart") && !state.taskAuto ? handleAllowForTask : undefined} onAnswer={submitToolAnswer} />}
+          awaitingInteraction={!!firstPending}
+          interactionPanel={inlineTool ? undefined : interactionPanel}
           selectedHosts={state.selectedHosts} hostErrors={state.hostErrors}
           onSelectedHostsChange={(hosts) => {
             patchState((s) => ({ ...s, selectedHosts: hosts, hostErrors: undefined }));

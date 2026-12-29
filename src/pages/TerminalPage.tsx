@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { readTerminalAgentRecovery, forgetTerminalAgent, hydrateTerminalAgent } from "../shared/terminalAgentRecovery";
 import { Button, warning } from "@cherrystudio/ui";
 
@@ -13,7 +14,7 @@ import "@xterm/xterm/css/xterm.css";
 import "./TerminalPage.css";
 import { publishWorkspaceStatus } from "../shared/workspaceStatus";
 import { openWorkspaceSettings, publishTerminalRail } from "../shared/workspaceNav";
-import { activateWorkspaceTab, getWorkspaceTabs } from "../shared/workspaceTabs";
+import { activateWorkspaceTab, getWorkspaceTabs, registerTerminalCloseHandler } from "../shared/workspaceTabs";
 import { connectHostWorkspace, openBoundHostSession, publicTerminalTarget, type HostConnectTarget } from "../shared/hostWorkspace";
 import { chooseReferenceTarget } from "../shared/conversationReference";
 import { setTerminalSession } from "../shared/terminalSessionRegistry";
@@ -110,6 +111,8 @@ function refreshOpenedTerminal(xterm: TerminalType | null, focus = false) {
 }
 
 function TerminalInstance({
+  sessionLabel,
+  onSearch,
   isActive,
   visible = isActive,
   tabId,
@@ -134,6 +137,8 @@ function TerminalInstance({
   children,
   onMouseDown,
 }: {
+  sessionLabel: string;
+  onSearch: () => void;
   isActive: boolean;
   visible?: boolean;
   tabId: string;
@@ -217,16 +222,17 @@ function TerminalInstance({
         // Ambiguous-width glyphs (roman numerals, some CJK punctuation) need
         // horizontal rescale for GB18030-style column alignment.
         rescaleOverlappingGlyphs: true,
+        lineHeight: 1.35,
         theme: {
           background,
-          foreground: "#e6e9ef",
-          cursor: "#d7dae0",
+          foreground: "#d7dcf1",
+          cursor: "#cabaff",
           cursorAccent: background,
           selectionBackground: "rgba(171, 190, 222, 0.28)",
           selectionInactiveBackground: "rgba(171, 190, 222, 0.16)",
-          black: "#1e2127", red: "#e06c75", green: "#98c379", yellow: "#e5c07b",
-          blue: "#61afef", magenta: "#c678dd", cyan: "#56b6c2", white: "#abb2bf",
-          brightBlack: "#828997", brightRed: "#ff858f", brightGreen: "#b0db8f", brightYellow: "#f6d597",
+          black: "#373951", red: "#f78fa4", green: "#79ddbb", yellow: "#f4cb83",
+          blue: "#89beff", magenta: "#b7a6ff", cyan: "#80d7db", white: "#d6d9ea",
+          brightBlack: "#99a2bc", brightRed: "#ff858f", brightGreen: "#b0db8f", brightYellow: "#f6d597",
           brightBlue: "#85c8ff", brightMagenta: "#dc98f1", brightCyan: "#7bd6df", brightWhite: "#ffffff",
         },
       });
@@ -648,7 +654,8 @@ function TerminalInstance({
         showHistory(false);
         xtermRef.current?.focus();
       }}/>}
-      {blocks && <TerminalCommandBar previous={archive ? () => { xtermRef.current?.blur(); showHistory(true); } : undefined} key={blocks.sessionId} blocks={blocks} visible={visible}
+      {blocks && <TerminalCommandBar sessionLabel={sessionLabel} onSearch={onSearch}
+        previous={archive ? () => { xtermRef.current?.blur(); showHistory(true); } : undefined} key={blocks.sessionId} blocks={blocks} visible={visible}
         focusTerminal={() => {
           if (sessionIdRef.current === blocks.sessionId && shellRef.current?.getClientRects().length) xtermRef.current?.focus();
         }}
@@ -1342,18 +1349,9 @@ export default function TerminalPage({
     return { tabId: newId, title: newTitle };
   }, [activateTab]);
 
-  const requestCloseTab = useCallback(async (id: string, disconnectOnly = false) => {
-    const tab = tabsRef.current.find((t) => t.id === id);
-    if (!tab) return;
-    if (tab.kind === "host-chat") {
-      // Closing the tab only detaches; the background stream keeps running.
-      closeTabById(id);
-      return;
-    }
-    if (tab.kind === "settings") {
-      closeTabById(id);
-      return;
-    }
+  const canCloseTab = useCallback(async (id: string) => {
+    const tab = tabsRef.current.find(t => t.id === id);
+    if (!tab || tab.kind === "host-chat" || tab.kind === "settings") return true;
     const session = sessionMapRef.current.get(id);
     let detail = "";
     if (session) {
@@ -1376,10 +1374,16 @@ export default function TerminalPage({
     }
     if (remoteDrafts.has(id)) detail += "关闭后会丢失未保存的远程文件草稿。";
     if (hasReportDraft(id)) detail += "关闭后会丢失未保存的排障报告。";
-    if (detail && !(await confirm({title:"关闭终端",content:detail+"确定关闭此标签页吗？"}))) return;
+    return !detail || await confirm({ title: "关闭终端", content: detail + "确定关闭此标签页吗？" });
+  }, [confirm]);
+
+  useEffect(() => registerTerminalCloseHandler({ canClose: canCloseTab, close: closeTabById }), [canCloseTab, closeTabById]);
+
+  const requestCloseTab = useCallback(async (id: string, disconnectOnly = false) => {
+    if (!await canCloseTab(id)) return;
     if (disconnectOnly && disconnectBound(id)) return;
     closeTabById(id);
-  }, [closeTabById, confirm, disconnectBound]);
+  }, [canCloseTab, closeTabById, disconnectBound]);
 
   const handleNewTerminalForGroup = useCallback(
     (group: SidebarGroup) => {
@@ -1470,7 +1474,7 @@ export default function TerminalPage({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!isActive) return;
 
-      if (e.metaKey && e.key === "t") {
+      if (!e.shiftKey && e.metaKey && e.key === "t") {
         e.preventDefault();
         handleAddTab("本机");
       } else if (!hideSidebar && (e.metaKey || e.ctrlKey) && e.key === "w") {
@@ -1509,7 +1513,7 @@ export default function TerminalPage({
         left = window.innerWidth - PICKER_WIDTH - MARGIN;
       }
       if (left < MARGIN) left = MARGIN;
-      const top = Math.max(MARGIN, rect.top - MARGIN);
+      const top = Math.max(MARGIN, Math.min(rect.top - MARGIN, window.innerHeight - 420 - MARGIN));
       setPicker({
         mode,
         style: {
@@ -1536,7 +1540,7 @@ export default function TerminalPage({
     [tabs, topics, settings.sshHosts, activityAt],
   );
 
-  const resume = async (topic: ChatTopic, target?: HostConnectTarget) => {
+  const resume = useCallback(async (topic: ChatTopic, target?: HostConnectTarget) => {
     const id = topic.terminalTabId!;
     let binding = topic.terminalBinding;
     try {
@@ -1571,7 +1575,19 @@ export default function TerminalPage({
     } catch (err) {
       warning(err instanceof Error ? err.message : "恢复终端失败");
     }
-  };
+  }, [confirm, settings.sshHosts]);
+
+  useEffect(() => {
+    const reconnect = (event: Event) => {
+      const topic = (event as CustomEvent<ChatTopic>).detail;
+      const tab = tabsRef.current.find(t => t.id === topic?.terminalTabId);
+      if (tab?.offline && topic.terminalBinding && topic.terminalBinding.kind !== "unassigned") {
+        void resume(topic);
+      }
+    };
+    window.addEventListener("terminal:resume-bound", reconnect);
+    return () => window.removeEventListener("terminal:resume-bound", reconnect);
+  }, [resume]);
 
   const settingsActive = tabs.some(
     (t) => t.kind === "settings" && t.id === activeTabId,
@@ -1842,8 +1858,14 @@ export default function TerminalPage({
                 </div>
               </div>;
             }
+            const endpoint = tab.sshHost ?? settings.sshHosts.find(h => h.id === tab.sshHostId);
             return (
               <TerminalInstance
+                sessionLabel={endpoint ? endpoint.user + "@" + endpoint.host : tab.title || "本机"}
+                onSearch={() => {
+                  const entry = searchRegistryRef.current.get(tab.id);
+                  if (entry) setSearchEntry(entry);
+                }}
                 key={tab.id}
                 tabId={tab.id}
                 visible={paneVisible(tab.id)}
@@ -1903,7 +1925,7 @@ export default function TerminalPage({
               </TerminalInstance>
             );
           })}
-          {contextMenu && contextMenu.tabId === activeTabId && (
+          {contextMenu && contextMenu.tabId === activeTabId && (isActive || visibleTabIds?.includes(activeTabId)) && createPortal(
             <TerminalContextMenu
               key={contextMenu.sessionId}
               tabId={contextMenu.tabId}
@@ -1922,21 +1944,22 @@ export default function TerminalPage({
               onSearch={handleContextSearch}
               onFillPassword={handleContextFillPassword}
               onClose={() => setContextMenu(null)}
-            />
+            />,
+            document.body,
           )}
         </div>
       </div>
 
-      {bindingTopic && <TerminalHostPicker
-        mode="terminal" style={{ top: "20%", left: "50%", transform: "translateX(-50%)" }}
+      {isActive && bindingTopic && createPortal(<TerminalHostPicker
+        mode="terminal" style={{ position: "fixed", top: "20%", left: "50%", transform: "translateX(-50%)", maxHeight: "min(420px, 80vh - 12px)" }}
         sshHosts={settings.sshHosts}
         onPickLocal={() => void resume(bindingTopic, { kind: "local" })}
         onPickHost={hostId => void resume(bindingTopic, { kind: "host", hostId })}
         onQuickConnect={host => void resume(bindingTopic, { kind: "quick", host })}
         onNewConversation={() => {}} onNewLocalConversation={() => {}}
         onClose={() => setBindingTopic(null)}
-      />}
-      {picker && (
+      />, document.body)}
+      {isActive && picker && createPortal(
         <TerminalHostPicker
           mode={picker.mode}
           style={picker.style}
@@ -1947,7 +1970,8 @@ export default function TerminalPage({
           onNewConversation={(hostId) => void handleNewConversation(hostId)}
           onNewLocalConversation={() => void handleNewLocalConversation()}
           onClose={() => setPicker(null)}
-        />
+        />,
+        document.body,
       )}
 
       <AgentSettingsModal

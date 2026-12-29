@@ -36,6 +36,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       'pi:extensions:pick',
       'pi:extensions:search',
       'pi:extensions:install',
+      'pi:memory',
       'open_chat_window',
       'open_chat_with_text',
       'quit_app',
@@ -218,6 +219,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('chat:navigate', listener);
   },
 
+  onPiMemoryUpdated: (callback) => {
+    const listener = () => callback();
+    ipcRenderer.on('pi:memory:updated', listener);
+    return () => ipcRenderer.removeListener('pi:memory:updated', listener);
+  },
   onSettingsUpdated: (callback) => {
     const listener = (_event, settings) => callback(settings);
     ipcRenderer.on('settings:updated', listener);

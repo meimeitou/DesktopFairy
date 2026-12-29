@@ -4,8 +4,8 @@
 .terminal-command-bar .hr-toggle {
   anchor-name: --resources;
   flex: none;
-  gap: 10px;
-  color: var(--bone-400);
+  gap: 8px;
+  color: inherit;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
@@ -16,32 +16,25 @@
 .hr-toggle small {
   font-size: inherit;
 }
-.hr-toggle[data-compact="false"] svg,
 .hr-toggle[data-compact="true"] b {
   display: none;
 }
 @container terminal-bar (max-width: 560px) {
-  .terminal-command-bar .hr-toggle svg {
-    display: block;
-  }
   .hr-toggle :is(b, small) {
     display: none;
   }
 }
-.hr-toggle [data-level="high"],
-.hr-meter[data-level="high"] {
-  color: var(--persimmon-bright);
-}
-.hr-toggle [data-level="critical"],
-.hr-meter[data-level="critical"] {
-  color: #ff858f;
-}
+/* The terminal bar stays dark, while the popover follows the app theme. */
+.hr-toggle [data-level="high"] { color: #eebe82; }
+.hr-toggle [data-level="critical"] { color: #ff939f; }
+.hr-meter[data-level="high"] { color: var(--amber); }
+.hr-meter[data-level="critical"] { color: var(--rust); }
 .terminal-command-bar .hr-panel {
   position-anchor: --resources;
-  --panel-width: 340px;
-  --panel-height: 400px;
+  --panel-width: 354px;
+  --panel-height: 450px;
   font-variant-numeric: tabular-nums;
-  padding: 0 14px;
+  padding: 4px 18px;
 }
 .hr-panel .hr-head,
 .hr-panel .hr-foot {
@@ -53,8 +46,10 @@
 .hr-head {
   border-bottom: 1px solid var(--hairline);
 }
+.hr-head > svg { color: var(--iris); margin-right: 4px; }
 .hr-panel .hr-head strong {
   margin: 0 6px 0 0;
+  font-size: 14px;
 }
 .hr-head span,
 .hr-panel small,
@@ -78,31 +73,32 @@
 .hr-meter {
   display: grid;
   align-items: center;
-  grid-template-columns: 56px 1fr 38px;
-  margin-block: 11px;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  margin-block: 14px;
+  gap: 6px 8px;
 }
 .hr-track {
-  height: 5px;
+  height: 6px;
   background: var(--hairline-strong);
   border-radius: 3px;
   overflow: hidden;
+  grid-area: 2 / 1 / 3 / -1;
 }
 .hr-track div {
-  background: currentColor;
+  background: var(--iris);
   height: 100%;
 }
-.hr-meter b:last-of-type,
+.hr-meter b:last-of-type { grid-area: 1 / 3; }
 .hr-meter small {
+  grid-area: 1 / 2;
   text-align: right;
-}
-.hr-meter small {
-  grid-column: 2/-1;
-  margin-top: 3px;
+  overflow-wrap: anywhere;
 }
 .hr-panel dl {
   display: grid;
   grid-template-columns: auto 1fr;
   gap: 8px;
+  margin-bottom: 14px;
 }
 .hr-panel dd {
   text-align: right;
@@ -119,4 +115,8 @@
 .hr-toggle:disabled {
   opacity: 0.6;
   cursor: default;
+}
+
+.hr-meter:is([data-level="high"], [data-level="critical"]) .hr-track > div {
+  background: currentColor;
 }

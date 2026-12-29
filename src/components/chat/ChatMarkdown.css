@@ -106,24 +106,23 @@
 /* Code blocks — layout utilities are Tailwind classes compiled into JS and
  * inert without Tailwind; layout comes from these attribute selectors. */
 .chat-markdown [data-streamdown="code-block"] {
-  /* Cherry structure: ONE outer card (subtle surface), inner body panel
-   * carries the code background. No border on the wrapper itself. */
   margin: 1em 0;
-  gap: 0.5em;
-  padding: 0.5em;
+  gap: 0;
+  padding: 0;
   overflow: hidden;
-  background: color-mix(in srgb, var(--bone-400) 4%, transparent);
-  border: 0.5px solid var(--hairline);
-  border-radius: 10px;
+  background: var(--code-bg);
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
 }
 .chat-markdown [data-streamdown="code-block-header"] {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 1.75rem;
-  padding: 0 6px;
+  height: 39px;
+  padding: 0 14px;
   color: var(--bone-500);
   font-size: 0.78em;
+  border-bottom: 1px solid var(--hairline);
 }
 .chat-markdown [data-streamdown="code-block-header"] span {
   font-size: inherit;
@@ -159,18 +158,16 @@
   color: var(--code-fg);
 }
 .chat-markdown [data-streamdown="code-block-body"] {
-  /* Cherry: the body is the inner panel with the code surface + its own
-   * subtle border, sitting inside the outer card. */
   margin: 0;
   padding: 0.8em 1em;
   overflow-x: auto;
-  font-size: 12px;
-  line-height: 1.5;
+  font-size: 13px;
+  line-height: 1.7;
   background: var(--code-bg);
   color: var(--code-fg);
   font-family: var(--font-mono);
-  border: 0.5px solid var(--hairline);
-  border-radius: var(--radius-base, 8px);
+  border: none;
+  border-radius: 0;
 }
 .chat-markdown [data-streamdown="code-block-body"] pre {
   margin: 0;
@@ -183,12 +180,12 @@
   border: none;
   padding: 0;
 }
-/* Shiki tokens set inline CSS vars (--sdm-c/--sdm-tbg light, --shiki-dark* dark).
- * Consume the same fallback chain as streamdown's dark: utilities — we are a
- * fixed dark UI, so prefer the dark token first. */
 .chat-markdown [data-streamdown="code-block-body"] span {
-  color: var(--shiki-dark, var(--sdm-c, inherit));
-  background-color: var(--shiki-dark-bg, var(--sdm-tbg, transparent));
+  color: var(--sdm-c, inherit);
+  background: transparent;
+}
+.dark .chat-markdown [data-streamdown="code-block-body"] span {
+  color: var(--shiki-dark, inherit);
 }
 /* Line spans rely on Tailwind's `block` class (display:block) for line
  * breaks — inert without Tailwind; non-empty lines carry no "\n" text. */

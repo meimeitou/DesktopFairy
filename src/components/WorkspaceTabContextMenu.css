@@ -3,11 +3,11 @@
   z-index: 80;
   min-width: 228px;
   padding: 6px;
-  border: 1px solid #ffffff14;
-  border-radius: 12px;
-  background: #1c1c1e;
-  color: #f3f3f3;
-  box-shadow: 0 16px 40px #00000066;
+  border: 1px solid var(--hairline);
+  border-radius: 13px;
+  background: var(--content-bg);
+  color: var(--bone-100);
+  box-shadow: var(--shadow-lg);
   -webkit-app-region: no-drag;
 }
 
@@ -15,9 +15,9 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 11px;
   width: 100%;
-  min-height: 30px;
+  min-height: 35px;
   padding: 0 8px;
   border: 0;
   border-radius: 8px;
@@ -30,7 +30,8 @@
 
 .workspace-tab-menu-item:hover,
 .workspace-tab-menu-item.has-sub:hover {
-  background: #ffffff14;
+  background: var(--iris-tint);
+  color: var(--iris);
 }
 
 .workspace-tab-menu-item.disabled {
@@ -47,47 +48,45 @@
 }
 
 .workspace-tab-menu-item kbd {
-  color: #9a9a9a;
+  color: var(--bone-500);
   font-size: 12px;
   font-family: inherit;
 }
 
 .workspace-tab-menu-arrow {
   flex: 0 0 auto !important;
-  color: #9a9a9a;
+  color: var(--bone-500);
 }
 
 .workspace-tab-menu-sep {
   height: 1px;
   margin: 5px 6px;
-  background: #ffffff14;
+  background: var(--hairline);
 }
 
 .workspace-tab-submenu {
   position: absolute;
   top: -6px;
+  left: 100%;
   min-width: 132px;
   padding: 6px;
-  border: 1px solid #ffffff14;
-  border-radius: 12px;
-  background: #1c1c1e;
-  box-shadow: 0 16px 40px #00000066;
+  border: 1px solid var(--hairline);
+  border-radius: 13px;
+  background: var(--content-bg);
+  box-shadow: var(--shadow-lg);
 }
 
-.workspace-tab-submenu.right {
-  left: calc(100% + 4px);
-}
-
-.workspace-tab-submenu.left {
-  right: calc(100% + 4px);
+.workspace-tab-menu.opens-left .workspace-tab-submenu {
+  left: auto;
+  right: 100%;
 }
 
 .workspace-tab-submenu button {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 11px;
   width: 100%;
-  min-height: 30px;
+  min-height: 35px;
   padding: 0 8px;
   border: 0;
   border-radius: 8px;
@@ -98,7 +97,8 @@
 }
 
 .workspace-tab-submenu button:hover {
-  background: #ffffff14;
+  background: var(--iris-tint);
+  color: var(--iris);
 }
 
 .workspace-tab-menu-colors {
@@ -107,14 +107,14 @@
 
 .workspace-tab-menu-colors-label {
   margin-bottom: 8px;
-  color: #9a9a9a;
+  color: var(--bone-500);
   font-size: 12px;
 }
 
 .workspace-tab-menu-swatches {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 11px;
 }
 
 .workspace-tab-swatch {
@@ -128,7 +128,7 @@
 
 .workspace-tab-swatch.none {
   background:
-    linear-gradient(#1c1c1e, #1c1c1e) padding-box,
+    linear-gradient(var(--content-bg), var(--content-bg)) padding-box,
     linear-gradient(#8a8a8a, #8a8a8a) border-box;
   position: relative;
 }
@@ -145,5 +145,5 @@
 }
 
 .workspace-tab-swatch.selected {
-  box-shadow: 0 0 0 2px #1c1c1e, 0 0 0 3px #f3f3f3;
+  box-shadow: 0 0 0 2px var(--content-bg), 0 0 0 3px var(--bone-100);
 }

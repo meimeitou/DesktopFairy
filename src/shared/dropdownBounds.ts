@@ -1,39 +1,34 @@
-/**
- * 下拉面板（absolute 定位）会被最近的 overflow 祖先（弹窗体、滚动容器）裁剪，
- * z-index 无法解决。打开时用触发器与该祖先的边界计算上下可用空间，
- * 让调用方据此压缩面板高度 / 选择展开方向。
- */
-export function measureDropdownSpace(triggerEl: HTMLElement): {
-  spaceAbove: number;
-  spaceBelow: number;
-} {
-  let topEdge = 0;
-  let bottomEdge = window.innerHeight;
-  for (
-    let el: HTMLElement | null = triggerEl.parentElement;
-    el && typeof el.getBoundingClientRect === "function";
-    el = el.parentElement
-  ) {
-    const style =
-      typeof getComputedStyle === "function"
-        ? getComputedStyle(el)
-        : ({ overflowY: "" } as CSSStyleDeclaration);
-    const { overflowY } = style;
-    if (
-      overflowY === "auto" ||
-      overflowY === "scroll" ||
-      overflowY === "hidden"
-    ) {
-      const rect = el.getBoundingClientRect();
-      topEdge = rect.top;
-      bottomEdge = rect.bottom;
-      break;
-    }
-  }
-  const rect = triggerEl.getBoundingClientRect();
-  const gap = 8; // 面板与触发器的间距 + 余量
+type Anchor = Pick<DOMRect, "left" | "right" | "top" | "bottom" | "width">;
+
+export interface DropdownOptions {
+  width?: number;
+  minWidth?: number;
+  maxWidth?: number;
+  maxHeight?: number;
+  align?: "start" | "end";
+  prefer?: "above" | "below";
+  gap?: number;
+}
+
+// Top-layer panels use viewport coordinates, even inside a scrolling dialog.
+export function dropdownBounds(anchor: Anchor, viewport: { width: number; height: number }, options: DropdownOptions = {}) {
+  const margin = 8;
+  const { gap = 4, maxHeight = Infinity } = options;
+  const width = Math.min(
+    Math.max(options.minWidth ?? 0, options.width ?? anchor.width),
+    options.maxWidth ?? Infinity,
+    Math.max(0, viewport.width - 2 * margin),
+  );
+  const x = options.align === "end" ? anchor.right - width : anchor.left;
+  const left = Math.max(margin, Math.min(x, viewport.width - width - margin));
+  const above = anchor.top - gap - margin;
+  const below = viewport.height - anchor.bottom - gap - margin;
+  const up = (options.prefer === "above" && above >= maxHeight)
+    || (above > below && (options.prefer !== "below" || below < maxHeight));
   return {
-    spaceAbove: rect.top - topEdge - gap,
-    spaceBelow: bottomEdge - rect.bottom - gap,
+    left, width,
+    top: up ? undefined : Math.max(margin, anchor.bottom + gap),
+    bottom: up ? Math.max(margin, viewport.height - anchor.top + gap) : undefined,
+    maxHeight: Math.max(0, Math.min(maxHeight, up ? above : below, viewport.height - 2 * margin)),
   };
 }

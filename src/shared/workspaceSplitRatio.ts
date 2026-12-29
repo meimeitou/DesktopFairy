@@ -2,7 +2,7 @@ export const SPLIT_PANE_MIN_PX = 240;
 export const HOST_TERMINAL_SHARE = 2 / 3;
 export const EVEN_SPLIT_SHARE = 0.5;
 
-export type WorkspaceSplitPaneKind = "chat" | "terminal" | "browser";
+export type WorkspaceSplitPaneKind = "chat" | "terminal" | "browser" | "pi";
 
 export function splitLayoutKey(
   leftKind: WorkspaceSplitPaneKind,

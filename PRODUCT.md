@@ -26,7 +26,7 @@ DesktopFairy 是基于 Pi Coding Agent 构建的 macOS 智能体终端服务，�
 - 划词助手：选中文本快捷键/自动弹出工具栏，动作可跳转聊天
 - 区域截图（`screencapture -i`）作为视觉输入入口
 - 多会话管理、`/compact` 上下文压缩、对话模式（普通/计划/自动编辑/全自动）
-- SOUL.md / USER.md 人格系统；智能体可通过 UpdateProfile 自动学习用户偏好
+- 智能体设置仅管理系统提示词，个人偏好由可选的 Pi 插件管理
 - 详细架构见 docs/arch.md
 
 ## Capabilities and Constraints

@@ -45,7 +45,7 @@ function toolUpdateProfile(args, deps) {
   const action = args?.action;
   const content = String(args?.content ?? '').trim();
 
-  if (field !== 'soul' && field !== 'user') return fail('field must be "soul" or "user"');
+  if (field !== 'soul') return fail('只能修改智能体的系统提示词');
   if (action !== 'replace' && action !== 'append') return fail('action must be "replace" or "append"');
   if (!content) return fail('content must not be empty');
 
@@ -65,10 +65,10 @@ function toolUpdateProfile(args, deps) {
       : null;
   if (!agent) return fail('智能体配置不存在或已删除');
   if (action === 'replace') {
-    agent[field] = content;
+    agent.soul = content;
   } else {
-    const existing = typeof agent[field] === 'string' ? agent[field] : '';
-    agent[field] = existing ? existing.trimEnd() + '\n\n' + content : content;
+    const existing = typeof agent.soul === 'string' ? agent.soul : '';
+    agent.soul = existing ? existing.trimEnd() + '\n\n' + content : content;
   }
 
   try {
@@ -79,9 +79,8 @@ function toolUpdateProfile(args, deps) {
 
   broadcastSettingsUpdated(settings, deps.getWindows);
 
-  const label = field === 'soul' ? 'SOUL.md' : 'USER.md';
   const verb = action === 'replace' ? '已替换' : '已追加到';
-  return ok({ message: `${verb} ${label}`, field, action });
+  return ok({ message: `${verb}系统提示词`, field, action });
 }
 
 
@@ -379,7 +378,7 @@ async function toolTerminal(args, deps = {}) {
           },
           toolCallId: deps.toolCallId,
           command: commandToRun,
-          timeout: timeout === undefined ? 600_000 : timeout * 1000,
+          timeout: timeout === undefined ? timeoutSec * 1000 || 600_000 : timeout * 1000,
           signal,
         });
         if (terminalResult.output) onData(Buffer.from(terminalResult.output));

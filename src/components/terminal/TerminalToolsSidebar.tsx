@@ -25,7 +25,7 @@ export default function TerminalToolsSidebar({
   slot: (node: HTMLDivElement | null) => void;
   children: ReactNode;
 }) {
-  const [width, setWidth] = useState(() => Number(localStorage.getItem("sf.width")) || 320);
+  const [width, setWidth] = useState(() => Number(localStorage.getItem("sf.width")) || 355);
   useLayoutEffect(() => {
     const resize = () => {
       const size = sidebarLayout(host.clientWidth, width);

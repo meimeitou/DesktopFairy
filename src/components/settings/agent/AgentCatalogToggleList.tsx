@@ -1,5 +1,11 @@
+import { FilePen, FileText, Globe, Search, SquareTerminal, Wrench, type LucideIcon } from "lucide-react";
 import { Switch } from "@cherrystudio/ui";
 import Select from "../../Select";
+
+const toolIcons: Record<string, LucideIcon> = {
+  bash: SquareTerminal, Terminal: SquareTerminal, edit: FilePen, read: FileText, write: FilePen,
+  grep: Search, find: Search, WebFetch: Globe, WebSearch: Globe,
+};
 
 interface CatalogItem {
   id: string;
@@ -19,12 +25,16 @@ interface Props {
   emptyLabel?: string;
   /** Ids force-disabled by context rules; switch hidden, no interaction. */
   forcedDisabledIds?: Set<string>;
-  /** `list` = divided rows; `card` = cherry-style 2-col bordered grid. */
+  /** `list` = divided rows; `card` = bordered group with icons. */
   layout?: "list" | "card";
+  icon?: LucideIcon;
+  disabled?: boolean;
 }
 
 export default function AgentCatalogToggleList({
   items,
+  icon,
+  disabled,
   enabledIds,
   onToggle,
   search = "",
@@ -51,9 +61,11 @@ export default function AgentCatalogToggleList({
   return (
     <ul className={`agent-toggle-list agent-toggle-list-${layout}`}>
       {filtered.map((item) => {
+        const Icon = icon ?? toolIcons[item.id] ?? Wrench;
         const enabled = enabledIds.has(item.id);
         return (
           <li key={item.id} className="agent-toggle-item">
+            {layout === "card" && <Icon className="agent-catalog-icon" size={34} aria-hidden />}
             <div className="agent-toggle-main">
               <div className="agent-toggle-title-row">
                 <strong>{item.name}</strong>
@@ -61,7 +73,7 @@ export default function AgentCatalogToggleList({
                   <span className="agent-tool-auto-badge">{item.badge}</span>
                 )}
               </div>
-              {item.description && <p>{item.description}</p>}
+              {item.description && <p title={item.description}>{item.description}</p>}
             </div>
             {forcedDisabledIds?.has(item.id) ? (
               <span className="agent-tool-auto-badge">场景强制</span>
@@ -79,9 +91,10 @@ export default function AgentCatalogToggleList({
               </div>
             ) : (
               <Switch
+                disabled={disabled}
                 checked={enabled}
                 onCheckedChange={(checked) => onToggle(item.id, checked)}
-                aria-label={enabled ? "禁用" : "启用"}
+                aria-label={item.name}
               />
             )}
           </li>

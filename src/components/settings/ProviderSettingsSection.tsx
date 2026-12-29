@@ -1,5 +1,5 @@
 import { Button, Input, Switch, warning } from "@cherrystudio/ui";
-import { Eye, Trash2 } from "lucide-react";
+import { Aperture, Asterisk, Bot, Cloud, Eye, Plus, Search, Sparkle, Trash2, Waves } from "lucide-react";
 
 import { useConfirm } from "../../hooks/useConfirm";
 import { useEffect, useState } from "react";
@@ -44,6 +44,22 @@ type CheckStatus = "idle" | "checking" | "success" | "failed";
 interface Props {
   settings: AppSettings;
   onChange: (next: AppSettings) => void;
+}
+
+const providerIcons = [
+  [/openai/i, Aperture, "#218576"],
+  [/anthropic|claude/i, Asterisk, "#cf7955"],
+  [/deepseek/i, Waves, "#547ae5"],
+  [/gemini|google/i, Sparkle, "#7f67e2"],
+  [/ollama/i, Bot, "#59627b"],
+] as const;
+
+function ProviderIcon({ name }: { name: string }) {
+  const match = providerIcons.find(([pattern]) => pattern.test(name));
+  const Icon = match?.[1] ?? Cloud;
+  return <span className="provider-icon" style={{ background: match?.[2] ?? "var(--action)" }}>
+    <Icon size={18} aria-hidden />
+  </span>;
 }
 
 export default function ProviderSettingsSection({ settings, onChange }: Props) {
@@ -178,10 +194,8 @@ export default function ProviderSettingsSection({ settings, onChange }: Props) {
       <div className="provider-settings-layout">
         <aside className="provider-list-pane">
           <div className="provider-list-toolbar">
-            <Input placeholder="搜索…" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="搜索模型服务" />
-            <Button variant="outline" size="sm" className="provider-add-btn" onClick={() => setShowAddProvider(true)}>
-              添加
-            </Button>
+            <Search size={15} aria-hidden />
+            <Input placeholder="搜索服务商" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="搜索模型服务" />
           </div>
           <div className="provider-list">
             {rows.length === 0 ? (
@@ -193,41 +207,29 @@ export default function ProviderSettingsSection({ settings, onChange }: Props) {
                   className={`provider-list-item${selected?.id === p.id ? " active" : ""}${!p.enabled ? " disabled" : ""}`}
                   onClick={() => selectProvider(p)}
                 >
+                  <ProviderIcon name={p.name} />
                   <div className="provider-item-info">
                     <span className="provider-list-name">{p.name}</span>
                     <span className="provider-list-meta">
                       {getProviderTypeLabel(p.type)}{!p.enabled ? " 停用" : ""}
                     </span>
                   </div>
-                  <Button variant="outline" size="sm" className="provider-item-del" title={`删除 ${p.name}`} aria-label={`删除 ${p.name}`} onClick={(e) => {
-                      e.stopPropagation();
-                      void handleRemoveProvider(p);
-                    }}><Trash2 size={12} /></Button>
+                  {p.enabled && <i className="provider-online" />}
                 </div>
               ))
             )}
+            <Button variant="outline" className="provider-add-btn" onClick={() => setShowAddProvider(true)}>
+              <Plus size={15} /> 添加服务商
+            </Button>
           </div>
         </aside>
 
         <div className="provider-detail-pane">
           {selected ? <>
           <div className="provider-detail-header">
+            <ProviderIcon name={selected.name} />
             <div className="provider-detail-id">
-              {selected.isSystem ? (
-                <h4>{selected.name}</h4>
-              ) : (
-                <>
-                  <FieldHead
-                    htmlFor="provider-name"
-                    hint="显示在服务商列表和模型选择器里。"
-                  >
-                    服务商名称
-                  </FieldHead>
-                  <Input className="provider-name-input" type="text" value={selected.name} onChange={(e) =>
-                    patchProvider(selected.id, { name: e.target.value })
-                  } aria-label="服务商名称" />
-                </>
-              )}
+              <h4>{selected.name}</h4>
               <span className="provider-detail-type">
                 {getProviderTypeLabel(selected.type)}
               </span>
@@ -244,9 +246,15 @@ export default function ProviderSettingsSection({ settings, onChange }: Props) {
                   aria-label="启用此服务商"
                 />
               </div>
+              <Button variant="ghost" size="icon" title={'删除 ' + selected.name} aria-label={'删除 ' + selected.name}
+                onClick={() => void handleRemoveProvider(selected)}><Trash2 size={15}/></Button>
             </div>
           </div>
 
+          {!selected.isSystem && <div className="field">
+            <FieldHead htmlFor="provider-name" hint="显示在服务商列表和模型选择器里。">服务商名称</FieldHead>
+            <Input id="provider-name" value={selected.name} onChange={(e) => patchProvider(selected.id, { name: e.target.value })} />
+          </div>}
           <div className="field">
             <FieldHead
               htmlFor="provider-api-host"
@@ -414,7 +422,7 @@ export default function ProviderSettingsSection({ settings, onChange }: Props) {
               </table>
             </div>
           )}
-          </> : <p className="provider-empty">点击左侧「添加」配置模型服务。</p>}
+          </> : <p className="provider-empty">点击左侧「添加服务商」配置模型服务。</p>}
         </div>
       </div>
 

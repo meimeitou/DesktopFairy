@@ -1,3 +1,5 @@
+import type { WorkbenchMessage } from "../shared/workbench";
+import MemoryProject, { HostMemoryHeader } from "../components/pi/MemoryProject";
 import ConversationReference from "../components/chat/ConversationReference";
 import {
   assertReferenceTarget, checkReferenceResume, checkReferenceTerminal, getReference, pruneReferences, putReference,
@@ -8,11 +10,12 @@ import { locatingTopic, registerChatTarget, TerminalTopicContext } from "../shar
 import AgentPendingInputs from "../components/chat/AgentPendingInputs";
 import { resolveKnowledgeBaseIds } from "../shared/knowledgeSelection";
 import { useAgentInputs } from "../hooks/useAgentInputs";
+import { getMemoryQuestion } from "../components/chat/agentTools/askUserQuestionParse";
 import AgentInteractionPanel from "../components/chat/AgentInteractionPanel";
 import { getPendingInteractions } from "../components/chat/agentTools/interactionState";
 import { hasReferenceTask, retainedReferences } from "../shared/composerReferences";
 import { Button, error, warning } from "@cherrystudio/ui";
-import { PanelLeftClose, PanelLeftOpen, Settings } from "lucide-react";
+import { PanelLeftClose, PanelLeftOpen, Ellipsis, SquarePen } from "lucide-react";
 
 import "../pages/ChatPage.css";
 import { useConfirm } from "../hooks/useConfirm";
@@ -89,10 +92,10 @@ import {
 import { stashKnowledgeReveal } from "../shared/panelHandoff";
 import { notifyLive2DScene } from "../shared/live2dReactions";
 import { publishWorkspaceStatus } from "../shared/workspaceStatus";
-import { getWorkspaceNav, publishChatRail, requestEditAgent, subscribeWorkspaceNav } from "../shared/workspaceNav";
+import { getWorkspaceNav, openCreatedChatTopic, publishChatRail, requestEditAgent, subscribeWorkspaceNav } from "../shared/workspaceNav";
 import DiagnosisActions from "../components/chat/DiagnosisActions";
 import { type Verification, listenForDiagnosis, assertDiagnosisTarget, type DiagnosisInput } from "../shared/terminalDiagnosis";
-import { subscribeTerminalSessions, getTerminalSessionId } from "../shared/terminalSessionRegistry";
+import { subscribeTerminalSessions, getTerminalSessionId, waitForTerminalSession } from "../shared/terminalSessionRegistry";
 import { boundTerminalHostInfo, formatBoundTerminalHost } from "../shared/hostWorkspace";
 import { saveChatMode } from "../services/saveChatMode";
 import type { ChatMode } from "../shared/chatMode";
@@ -173,6 +176,8 @@ export default function ChatPage({
   splitActive = false,
   paneTopicId,
   owner = true,
+  workbenchMessage,
+  consumeWorkbenchMessage,
   clearRef,
   onMetaChange,
 }: {
@@ -183,6 +188,8 @@ export default function ChatPage({
   splitActive?: boolean;
   paneTopicId?: string | null;
   owner?: boolean;
+  workbenchMessage?: WorkbenchMessage | null;
+  consumeWorkbenchMessage?: (message: null) => void;
   clearRef?: MutableRefObject<(() => void) | null>;
   onMetaChange?: (meta: { streaming: boolean; hasMessages: boolean }) => void;
 }) {
@@ -325,9 +332,11 @@ export default function ChatPage({
       ? findAgentById(chatSettings.agents, activeTopic.agentId)
       : undefined) ?? (activeTopic?.terminalTabId ? null : currentAgent);
   const workspaceNav = useSyncExternalStore(subscribeWorkspaceNav, getWorkspaceNav, getWorkspaceNav);
-  const boundHostLabel = formatBoundTerminalHost(
-    boundTerminalHostInfo(activeTopic?.terminalTabId, workspaceNav.terminal.groups),
-  );
+  const boundHost = boundTerminalHostInfo(activeTopic?.terminalTabId, workspaceNav.terminal.groups);
+  const boundHostLabel = formatBoundTerminalHost(boundHost);
+  const pair = getWorkspaceTabs().split;
+  const showHostHeader = boundHost && splitActive && pair &&
+    [pair.leftTabId, pair.rightTabId].includes("terminal:" + activeTopic?.terminalTabId);
   /** Session-level chat mode for the active topic. */
   const activeChatMode: ChatMode =
     activeTopic?.chatMode ?? currentAgent?.chatMode ?? "normal";
@@ -625,10 +634,13 @@ export default function ChatPage({
         && !(currentTopic.name || "").trim()
         && currentState?.sessionReady
         && currentState.messages.length === 0
+        && !currentState.input
+        && !currentState.attachments.length
+        && !currentState.selectedSkillIds?.length
         && !getReference(currentTopic.id)
         && !currentState.streaming
       ) {
-        window.dispatchEvent(new CustomEvent("workspace:open-tab", { detail: { kind: "chat", refId: currentTopic.id } }));
+        openCreatedChatTopic(currentTopic);
         return currentTopic.id;
       }
       try {
@@ -665,7 +677,7 @@ export default function ChatPage({
           return next;
         });
         setActiveTopicId(topic.id);
-        window.dispatchEvent(new CustomEvent("workspace:open-tab", { detail: { kind: "chat", refId: topic.id } }));
+        openCreatedChatTopic(topic);
         window.dispatchEvent(new CustomEvent("chat:topics-changed"));
         return topic.id;
       } catch (e) {
@@ -1490,6 +1502,36 @@ export default function ChatPage({
     };
   }, [handleSend]);
 
+  // Only the owning pane can accept the initial message, once its session has
+  // loaded. Do not send to whichever chat happens to be active after SSH login.
+  const acceptedMessage = useRef<WorkbenchMessage | null>(null);
+  useEffect(() => {
+    const message = workbenchMessage;
+    if (!message || message === acceptedMessage.current || !owner) return;
+    if (getWorkspaceTabs().activeTabId !== "chat:" + message.topicId) {
+      consumeWorkbenchMessage?.(null);
+      return;
+    }
+    if (!activeSessionReady || activeTopicId !== message.topicId || !activeTopic ||
+        activeTopic.terminalTabId !== message.tabId) return;
+    acceptedMessage.current = message;
+    consumeWorkbenchMessage?.(null);
+    const { topicId, text, attachments, tabId } = message;
+    patchTopicState(topicId, state => ({ ...state, input: text, attachments }));
+    scheduleTopicSave(topicId);
+    void (async () => {
+      const session = tabId ? await waitForTerminalSession(tabId) : undefined;
+      const state = topicStatesRef.current[topicId];
+      if (activeTopicIdRef.current !== topicId || getWorkspaceTabs().activeTabId !== "chat:" + topicId ||
+          !state || state.input !== text || state.attachments !== attachments || state.streaming) return;
+      if (tabId && (!session || getTerminalSessionId(tabId) !== session)) {
+        warning("终端尚未连接，消息已保留在输入框中");
+        return;
+      }
+      handleSendRef.current();
+    })();
+  }, [workbenchMessage, owner, activeSessionReady, activeTopicId, activeTopic, consumeWorkbenchMessage, patchTopicState, scheduleTopicSave]);
+
   useEffect(() => api.onBrowserResume?.((task) => {
     if (!topicsRef.current.some((topic) => topic.id === task.topicId)) return;
     void (async () => {
@@ -1772,7 +1814,8 @@ export default function ChatPage({
           agentId: topic.agentId,
           updatedAt: topic.updatedAt,
           orderKey: topic.orderKey,
-          ...(topic.terminalTabId ? { terminalTabId: topic.terminalTabId } : {}),
+          hasHistory: topic.hasHistory,
+          ...(topic.terminalTabId ? { terminalTabId: topic.terminalTabId, terminalBinding: topic.terminalBinding } : {}),
         })),
       activeTopicId,
       loadingTopicIds: [...streamingTopicIds],
@@ -1836,6 +1879,17 @@ export default function ChatPage({
     void handleSend(COMPACT_PROMPT);
   }, [handleSend]);
 
+  const pendingInteractions = getPendingInteractions(messages);
+  const firstPending = pendingInteractions[0];
+  const interactionPanel = (
+    <AgentInteractionPanel sessionId={`chat:${activeTopicId}`} messages={messages} visible={visible}
+      submittingApprovalId={submittingApprovalId} onApprove={handleApproveTool}
+      onDeny={handleDenyTool} onAllowForTask={(activeChatMode === "normal" || activeChatMode === "smart") && !activeState.taskAuto ? handleAllowForTask : undefined} onAnswer={submitToolAnswer} />
+  );
+  const inlineTool = getMemoryQuestion(firstPending)
+    ? { id: firstPending.id, content: interactionPanel }
+    : undefined;
+
   return (
     <div className={`chat-page${embedded ? " chat-page-embedded" : ""}`}>
       {topicsLoaded && !hideSidebar && (
@@ -1862,7 +1916,10 @@ export default function ChatPage({
             {!hideSidebar && (
               <Button variant="ghost" size="sm" className="chat-sidebar-toggle" title={sidebarCollapsed ? "展开侧边栏" : "收起侧边栏"} onClick={() => setSidebarCollapsed((v) => !v)}>{sidebarCollapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}</Button>
             )}
-            {topicAgent && (
+            {topicAgent && showHostHeader ? (
+              <HostMemoryHeader topicId={activeTopic.id} terminalId={activeTopic.terminalTabId} host={boundHost}
+                create={() => void handleCreateTopic(topicAgent.id)} settings={() => requestEditAgent(topicAgent.id)}/>
+            ) : topicAgent && (
               <>
                 <AgentAvatar
                   avatar={topicAgent.avatar}
@@ -1871,20 +1928,18 @@ export default function ChatPage({
                   className="chat-agent-header-avatar"
                 />
                 <div className="chat-agent-header-main">
-                  <strong>{topicAgent.name}</strong>
+                  <strong title={topicAgent.description}>{topicAgent.name}</strong>
                   <small>
-                    {getPendingInteractions(messages).length > 0
+                    {pendingInteractions.length > 0
                       ? "在听"
                       : streaming
                         ? "在想"
                         : messages.length > 0
                           ? "刚做完"
                           : "在旁边"}
-                    {!boundHostLabel && topicAgent.description
-                      ? ` · ${topicAgent.description}`
-                      : ""}
                   </small>
                 </div>
+                {activeTopicId && <MemoryProject topicId={activeTopicId}/>}
                 {boundHostLabel && (
                   <span className="chat-agent-header-host" title={`已绑定 ${boundHostLabel}`}>
                     已绑定 {boundHostLabel}
@@ -1893,7 +1948,8 @@ export default function ChatPage({
                 {!hideSidebar && !splitActive && (
                   <Button variant="ghost" size="sm" title="在旁边打开终端" onClick={() => window.dispatchEvent(new CustomEvent("workspace:split-terminal"))}>终端</Button>
                 )}
-                <Button variant="ghost" size="sm" className="chat-agent-header-settings" title="智能体设置" onClick={() => requestEditAgent(topicAgent.id)}><Settings size={14} /></Button>
+                <Button variant="ghost" size="sm" className="chat-agent-header-settings" title="新建对话" aria-label="新建对话" onClick={() => void handleCreateTopic(topicAgent.id)}><SquarePen size={17} /></Button>
+                <Button variant="ghost" size="sm" className="chat-agent-header-settings" title="智能体设置" onClick={() => requestEditAgent(topicAgent.id)}><Ellipsis size={18} /></Button>
               </>
             )}
           </header>
@@ -1903,6 +1959,7 @@ export default function ChatPage({
           <MessageList
             key={activeTopicId}
             ref={messageListRef}
+            inlineTool={inlineTool}
             topics={topics}
             pendingContent={<AgentPendingInputs pending={pendingInputs} streaming={streaming} withdraw={agentInputs.withdraw}
               onContinue={() => { if (activeTopicId) void handleContinue(activeTopicId); }}
@@ -1971,7 +2028,7 @@ export default function ChatPage({
           <DiagnosisActions key={JSON.stringify([activeTopicId,activeTopic.terminalTabId,diagnosisTarget.sessionId,diagnosisTarget.requestId])}
             target={{topicId:activeTopicId,tabId:activeTopic.terminalTabId,sessionId:diagnosisTarget.sessionId,rootRequestId:diagnosisTarget.requestId}}
             mode={activeChatMode} visible={isActive} streaming={streaming} host={boundHostLabel} submit={submitTerminalDiagnosis}
-            awaiting={getPendingInteractions(messages).length > 0}
+            awaiting={pendingInteractions.length > 0}
             preflight={() => {
               const state = topicStatesRef.current[activeTopicId];
               if (activeTopicIdRef.current !== activeTopicId || !state?.sessionReady || state.streaming ||
@@ -2000,10 +2057,8 @@ export default function ChatPage({
           }} /> : <ChatInputBar key={activeTopicId}
           terminalOffline={Boolean(activeTopic?.terminalTabId && !activeSession)}
           mcp={activeTopicId && topicAgent ? { topicId: activeTopicId, defaultServerIds: topicAgent.mcpServerIds, streaming } : undefined}
-          awaitingInteraction={getPendingInteractions(messages).length > 0}
-          interactionPanel={<AgentInteractionPanel sessionId={`chat:${activeTopicId}`} messages={messages} visible={visible}
-            submittingApprovalId={submittingApprovalId} onApprove={handleApproveTool}
-            onDeny={handleDenyTool} onAllowForTask={(activeChatMode === "normal" || activeChatMode === "smart") && !activeState.taskAuto ? handleAllowForTask : undefined} onAnswer={submitToolAnswer} />}
+          awaitingInteraction={pendingInteractions.length > 0}
+          interactionPanel={inlineTool ? undefined : interactionPanel}
           selectedSkillIds={activeState.selectedSkillIds} skillErrors={activeState.skillErrors}
           onSelectedSkillIdsChange={(ids) => {
             if (!activeTopicId) return;
@@ -2032,7 +2087,7 @@ export default function ChatPage({
           onReasoningEffortChange={handleReasoningEffortChange}
           onSend={handleSendClick}
           onStop={handleStop}
-          onNewConversation={() => void handleCreateTopic(topicAgent?.id)}
+          onNewConversation={topicAgent ? undefined : () => void handleCreateTopic()}
           onClearContext={handleClearContext}
           onClearMessages={handleClearMessages}
           onCompact={handleCompactClick}

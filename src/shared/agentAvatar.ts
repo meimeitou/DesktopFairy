@@ -2,6 +2,17 @@ const IMG_PREFIX = "img:";
 
 export const DEFAULT_AGENT_AVATAR = "🧚‍♀️";
 
+export const AGENT_ICONS = [
+  { id: "icon:code", name: "代码", color: "#5587ce", icon: "code", emoji: "💻" },
+  { id: "icon:feather", name: "羽毛", color: "#d88453", icon: "feather", emoji: "🪶" },
+  { id: "icon:cat", name: "小猫", color: "#639b8b", icon: "cat", emoji: "🐱" },
+  { id: "icon:bot", name: "机器人", color: "#59627e", icon: "bot", emoji: "🤖" },
+  { id: "icon:rocket", name: "火箭", color: "#cf698d", icon: "rocket", emoji: "🚀" },
+  { id: "icon:coffee", name: "咖啡", color: "#93705c", icon: "coffee", emoji: "☕" },
+  { id: "icon:orbit", name: "轨道", color: "#6669b5", icon: "orbit", emoji: "🪐" },
+  { id: "icon:cloud", name: "云朵", color: "#549db9", icon: "cloud", emoji: "☁️" },
+] as const;
+
 export const AGENT_AVATARS = [
   { id: "face:peach", name: "蜜桃微笑", color: "#f5c6a5", face: "smile", emoji: "🙂" },
   { id: "face:sky", name: "晴空微笑", color: "#b3dbf4", face: "smile", emoji: "🙂" },
@@ -14,7 +25,7 @@ export const AGENT_AVATARS = [
 ] as const;
 
 export function getAvatarPreset(avatar: string) {
-  return AGENT_AVATARS.find((preset) => preset.id === avatar);
+  return AGENT_ICONS.find((preset) => preset.id === avatar) ?? AGENT_AVATARS.find((preset) => preset.id === avatar);
 }
 
 export function isImageAvatar(avatar: string): boolean {

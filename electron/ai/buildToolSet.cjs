@@ -88,7 +88,15 @@ function buildToolSet(definitions, deps) {
             throw new Error('工具调用已被用户取消');
           }
           if (result.denied) {
-            return { ok: false, error: 'User denied tool execution' };
+            // Policy blocks (plan mode, diagnosis scope, environment rules)
+            // carry their reason in resultText — pass it through so the model
+            // adjusts instead of reading every denial as a user refusal.
+            let error = 'User denied tool execution';
+            try {
+              const parsed = JSON.parse(result.resultText || '');
+              if (typeof parsed?.error === 'string' && parsed.error) error = parsed.error;
+            } catch { /* keep default message */ }
+            return { ok: false, error };
           }
           if (result.nativeResult) return result.nativeResult;
           const text = result.resultText || '';

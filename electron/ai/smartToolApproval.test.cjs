@@ -243,3 +243,30 @@ it('returns the actual local working directory for approved pwd', async () => {
   expect(approvals).toHaveLength(0);
   expect(result.nativeResult.content[0].text.trim()).toBe(await fs.realpath(directory));
 });
+
+it('lets the decision model auto-approve low-risk browser navigation in smart mode', async () => {
+  const { commandMentionsSudo } = require('../agentTools.cjs');
+  expect(commandMentionsSudo('sudo ls')).toBe(true);
+  expect(commandMentionsSudo('ls')).toBe(false);
+  expect(commandMentionsSudo('su\\do ls')).toBe(true);
+  expect(commandMentionsSudo('sud""o -s')).toBe(true);
+  expect(commandMentionsSudo("'sudo' -s")).toBe(true);
+  expect(commandMentionsSudo('echo sudo docs')).toBe(true);
+  // Assignments and quote concatenation still contain the literal word after
+  // unquoting — a conservative false positive is safe.
+  expect(commandMentionsSudo('s=sudo; $s -s')).toBe(true);
+
+  // Browser tools are safe-listed in normal mode; smart mode must not be stricter
+  // than normal when the decision model approves.
+  const result = await run('browser_navigate', { url: 'https://example.com' }, 'smart');
+  expect(result.approvals).toHaveLength(0);
+  request.mockResolvedValueOnce(decision(0.1));
+  const rejected = await run('browser_navigate', { url: 'https://example.com' }, 'smart');
+  expect(rejected.approvals).toHaveLength(1);
+});
+
+it('carries the policy reason through denied results to the model', async () => {
+  const result = await run('bash', { command: 'pwd' }, 'plan');
+  expect(result.result.denied).toBe(true);
+  expect(JSON.parse(result.result.resultText).error).toBe('只读模式禁止执行该操作');
+});

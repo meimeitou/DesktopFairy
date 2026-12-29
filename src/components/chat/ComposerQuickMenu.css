@@ -1,6 +1,6 @@
 .composer-quick {
   display: inline-flex;
-  position: static; /* 面板改锚 .chat-input-dock（最近的 positioned 祖先） */
+  position: static;
 }
 
 .composer-quick .chat-tool-btn {
@@ -19,18 +19,15 @@
   font-weight: 600;
   line-height: 12px;
   text-align: center;
-  color: var(--bone-100);
-  background: var(--persimmon);
+  color: white;
+  background: var(--action);
   pointer-events: none;
 }
 
 /* Cherry QuickPanel 定位：铺满输入框宽度、悬浮在其正上方（-top-1 -translate-y-full）。 */
 .composer-quick-panel {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: calc(100% + 4px);
-  z-index: 1200;
+  padding: 0;
+  color: inherit;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
@@ -38,7 +35,7 @@
   border-radius: 12px;
   background: var(--popover, var(--ink-750));
   border: 0.5px solid var(--hairline-strong);
-  box-shadow: 0 12px 32px color-mix(in srgb, #000 45%, transparent);
+  box-shadow: var(--shadow-lg);
   animation: composer-quick-in 0.14s cubic-bezier(0.16, 1, 0.3, 1);
 }
 

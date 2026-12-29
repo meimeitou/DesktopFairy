@@ -21,6 +21,34 @@ function deletePiSession(topicId) {
   else rmSync(piSessionPath(topicId), { force: true });
 }
 
+// Apply branch-local edits before Pi projects the transcript for either a prompt
+// or compaction. This also covers legacy sessions, rewinds and disabled plugins.
+// Keep the call/result pairing and ordinary chat text intact.
+function redactMemoryHistory(manager) {
+  const hidden = '历史记忆工具结果已隐藏，请以当前对话的共享记忆为准。';
+  const calls = new Set();
+  for (const { sourceEntry, messages } of manager.buildSessionProjection().entries) {
+    const [message] = messages;
+    if (sourceEntry.type !== 'message' || !message) continue;
+    if (message.role === 'assistant') {
+      let changed = false;
+      const content = message.content.map(part => {
+        if (part.type !== 'toolCall' || !['memory_read', 'memory_write'].includes(part.name)) return part;
+        calls.add(part.id);
+        if (!Object.keys(part.arguments ?? {}).length) return part;
+        changed = true;
+        return { ...part, arguments: {} };
+      });
+      if (changed) manager.appendContextEdit(sourceEntry.id, { content });
+    } else if (message.role === 'toolResult' &&
+      (['memory_read', 'memory_write'].includes(message.toolName) || calls.has(message.toolCallId))) {
+      if (message.content.length !== 1 || message.content[0].text !== hidden) {
+        manager.appendContextEdit(sourceEntry.id, { content: hidden });
+      }
+    }
+  }
+}
+
 function openPiHistory(sdk, { topicId, cwd, history, contextEpoch = '', rewindMessageId }) {
   const manager = sdk.SessionManager.open(piSessionPath(topicId), undefined, cwd);
   const entries = manager.getEntries();
@@ -35,7 +63,8 @@ function openPiHistory(sdk, { topicId, cwd, history, contextEpoch = '', rewindMe
     manager.appendCustomEntry('desktopfairy-context', contextEpoch);
     for (const message of history) manager.appendMessage(message);
   }
+  redactMemoryHistory(manager);
   return manager;
 }
 
-module.exports = { openPiHistory, retainPiSession, deletePiSession };
+module.exports = { openPiHistory, redactMemoryHistory, retainPiSession, deletePiSession };

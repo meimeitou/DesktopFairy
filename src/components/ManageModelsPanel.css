@@ -11,7 +11,16 @@
   color: var(--bone-100);
 }
 
-/* 弹窗内的块拉满可用宽度。 */
+.manage-models-modal {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 32px);
+  gap: 10px;
+}
+
+.manage-models-modal > :not(.manage-models-list) {
+  flex-shrink: 0;
+}
 
 .manage-models-desc,
 .manage-models-toolbar,
@@ -46,7 +55,9 @@
 }
 
 .manage-models-list {
-  flex: 1;
+  flex: 0 1 auto;
+  min-height: 84px;
+  overscroll-behavior: contain;
   overflow-y: auto;
   margin: 0;
   padding: 8px 0;
@@ -81,7 +92,10 @@
 }
 
 .manage-models-item {
-  display: block;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 96px;
+  align-items: center;
+  gap: 8px;
   width: 100%;
   color: inherit;
   text-align: left;
@@ -89,12 +103,10 @@
   padding: 4px 12px;
 }
 
-/* 库 Button 会把 children 包进一层 <span>；网格作用于该内层。 */
-.manage-models-item > span {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 96px;
-  align-items: center;
-  gap: 8px;
+.manage-models-id {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .manage-models-item.selected {

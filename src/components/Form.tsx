@@ -159,18 +159,20 @@ export function FormItem({
     const child = children as ReactElement<Record<string, unknown>>;
     control = cloneElement(child, {
       [valuePropName]:
-        valuePropName === "checked" ? Boolean(current) : (current ?? child.props[valuePropName]),
+        valuePropName === "checked" ? Boolean(current) : (current ?? child.props[valuePropName] ?? ""),
       onChange: (eventOrValue: unknown) => {
         const raw = readEventValue(eventOrValue);
         store.set(name, normalize ? normalize(raw) : raw);
         const own = child.props.onChange;
         if (typeof own === "function") own(eventOrValue);
       },
-      onCheckedChange: (checked: boolean) => {
-        store.set(name, checked);
-        const own = child.props.onCheckedChange;
-        if (typeof own === "function") own(checked);
-      },
+      ...(valuePropName === "checked" && {
+        onCheckedChange: (checked: boolean) => {
+          store.set(name, checked);
+          const own = child.props.onCheckedChange;
+          if (typeof own === "function") own(checked);
+        },
+      }),
     });
   }
 

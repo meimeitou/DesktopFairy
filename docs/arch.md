@@ -18,7 +18,7 @@ DesktopFairy 是基于 Pi Coding Agent 的 macOS 应用，提供桌面智能体�
 | 透明悬浮主窗 | ✓ | Live2D 渲染、自定义拖动、跨 Space 置顶 |
 | 聊天窗口 | ✓ | 流式对话、Markdown、附件、清除上下文、AI 压缩上下文 |
 | 多会话管理 | ✓ | 侧边栏新建 / 切换 / 重命名 / 删除；每会话独立持久化 |
-| 智能体配置 | ✓ | 各智能体独立配置模型、SOUL.md、USER.md、工具、技能、MCP 与知识库 |
+| 智能体配置 | ✓ | 各智能体独立配置模型、系统提示词、工具、技能、MCP 与知识库 |
 | 快捷指令 | ✓ | `/compact` 压缩上下文、`/<skill-id>` 指定技能 |
 | 执行模式 | ✓ | 审批 / 智能 / 只读 / 自动 |
 | 统一设置壳 | ✓ | 左侧导航 + 设置覆盖层，工作区 keep-alive |
@@ -238,11 +238,10 @@ interface LlmProvider {
 
 **智能体系统提示词**（主进程 `buildAgentSystemPrompt()` in `agentService.cjs`）：
 
-组装顺序：`soul` → `user`（`# 用户档案` 头部）→ skills block → 工具指引 → UpdateProfile 引导 → chat-mode suffix
+组装顺序：`soul` → skills block → 工具指引 → UpdateProfile 引导 → chat-mode suffix
 
 - **`soul`**（SOUL.md）：智能体人格、用途、执行规则。智能体设置弹窗可编辑，有恢复默认按钮
-- **`user`**（USER.md）：用户偏好与习惯。留空则不注入
-- **`UpdateProfile` 工具**：将学到的用户偏好追加到 USER.md，或替换 SOUL.md。审批模式下需确认
+- **`UpdateProfile` 工具**：仅编辑智能体的系统提示词。审批模式下需确认
 - **`mergeSystemMessage`**：主进程剥离渲染端传入的 system 消息，替换为主进程构建的完整提示词
 
 **对话模式**（会话级，`ChatTopic.chatMode`，agent 默认值作初值）：
@@ -311,7 +310,7 @@ interface LlmProvider {
 | ssh_read / ssh_glob / ssh_grep / ssh_write / ssh_edit / ssh_cwd | 文件（主机对话） | 读取/搜索自动，写入/编辑/切目录确认 | SFTP 远程文件六件套；相对路径基于对话 cwd；非自动模式下跨主机首次需用户确认 |
 | browser_tabs / browser_navigate / browser_snapshot / browser_act | 浏览器 | 审批模式下网页交互须确认，只读模式仅开放读取 | Chromium CDP 和 Puppeteer 操作 Electron 内嵌标签页；应用维护标签页、快照引用和人工接管 |
 | read_tool_result / search_tool_result | 工具结果 | 自动 | 依据当前话题的结果 ID 补读或用 SQLite FTS5 检索，返回原文字符位置 |
-| AskUserQuestion / UpdateProfile / McpManager | 应用交互与设置 | 按操作 | 聊天询问卡、智能体档案和 DesktopFairy MCP 配置 |
+| AskUserQuestion / UpdateProfile / McpManager | 应用交互与设置 | 按操作 | 聊天询问卡、系统提示词和 DesktopFairy MCP 配置 |
 
 本地文件与 Shell 工具直接采用 Pi SDK 的参数和执行逻辑。DesktopFairy 负责工具开关、审批、停止和写入边界。已保存的 `glob` 开关映射到 `find`。SSH 命令通过 Pi `bash` 调用现有 SSH 传输。远程文件读取、写入、编辑与路径查找通过 Pi SDK 及 SFTP 实现，glob 使用 picomatch 匹配路径。内容搜索分批暂存远程文件，由 Pi 的 ripgrep 在本地搜索并清理临时目录。SSH 操作沿用主机绑定的工作目录与审批。
 
@@ -332,9 +331,13 @@ interface LlmProvider {
 - `Skills` 工具支持 load / list / search / install / remove / init / register。搜索与安装由 Vercel Skills SDK 执行，安装写入 Pi 的全局技能目录。安装与删除继续使用应用的审批规则。
 - 导入、安装、注册不会自动打开设置开关
 
-**Pi 扩展**
+**Pi 插件**
 
-- 设置页通过 Pi 的 `DefaultPackageManager` 安装 npm 和 HTTPS Git 包，也可登记本地文件和目录。扩展安装后处于停用状态，启用后在后续本地聊天会话加载。
+- 首页左侧上方的「Pi 插件」打开独立工作区标签页。通过 Pi 的 `DefaultPackageManager` 安装 npm 和 HTTPS Git 包，也可登记本地文件和目录。扩展安装后处于停用状态，启用后在后续本地聊天会话加载。
+- 随附的「共享记忆」默认启用。主进程用 `pi-memory` 为每次请求加载可见内容，长期记忆与回收站保存在本机 `pi-chat/plugins/pi-memory/library.md`。本地对话默认写入全局，终端对话默认写入当前主机。原 `preferences.json` 有内容时会一次性导入，保留原文件并默认关闭主机读取全局记忆。
+- 按智能体 ID、对话绑定的项目 ID、主机 ID 和连接指纹筛选后，再把选中的记忆交给模型。可在对话标题栏绑定项目。保存前默认确认，主机对话扩大共享范围时始终确认。计划模式和多主机任务只读，多主机任务不加载任一主机的专属记忆。回收站内容不再参与新请求，已经发送的历史消息不会被改写。
+- `memory_read` 的正文仅在当前请求中交给模型。Pi 打开历史分支时会遮蔽旧记忆工具参数和结果，后续对话和压缩都使用处理后的上下文。历史引用卡按最新作用范围过滤。用户和助手已经写入普通聊天消息的文字仍会保留。
+- 可手动运行 `node_modules/.bin/electron scripts/smoke-pi-memory-electron.cjs` 验证共享范围。追加 `--tools` 可验证工具调用和同一对话中途变更权限。这两种测试都使用默认助手配置的真实模型，会产生 API 用量。对话、记忆库和回环 SSH 连接均为临时测试数据。
 - 用户扩展的工具调用走现有审批。Pi 的 `select`、`confirm` 和 `input` 使用聊天问答卡，可随请求停止。
 
 **MCP 服务器**（`electron/ai/piMcp.cjs` + `mcpServerService.cjs`）：
@@ -410,6 +413,7 @@ macOS 自动模式需辅助功能权限（`selection:check_accessibility`）。
 | `window:get_position` / `window:set_position` | 当前窗位置 |
 | `screen:get_cursor_point` | 全局光标（Live2D 跟随） |
 | **聊天** | |
+| `pi:memory` | 管理共享记忆、作用范围、项目绑定与回收站 |
 | `pi:extensions:pick` / `install` | 选择本地 Pi 扩展或通过 Pi SDK 安装 npm / HTTPS Git 包 |
 | `chat:session:load` / `chat:session:save` | 单会话 JSON 读写 |
 | `chat:topics:list` / `create` / `delete` / `rename` | 多会话管理；create 接收 `{ name, agentId, chatMode, knowledgeBaseIds, hostId?, origin?, terminalTabId? }`（`terminalTabId` 时创建绑定终端的对话）；list 接收 `{ scope: 'chat' | 'host' }` |
@@ -541,7 +545,7 @@ src/
     settings/
       agent/                # 智能体设置子组件（AgentSettingsModal 内复用）
         AgentBasicSection.tsx
-        AgentPromptSection.tsx   # SOUL.md / USER.md 编辑
+        AgentPromptSection.tsx   # 系统提示词编辑与预览
         AgentToolsSection.tsx    # 工具/MCP 面板（context 强制规则）
         AgentAdvancedSection.tsx
   live2d/
@@ -738,7 +742,6 @@ interface AgentConfig {
   providerId: string;
   modelName: string;
   soul: string;                 // SOUL.md — 人格与执行规则
-  user: string;                 // USER.md — 用户偏好（留空则不注入）
   disabledToolIds: string[];    // 旧配置兼容；统一后优先使用 toolOverrides
   toolOverrides?: Record<string, boolean>; // 缺省跟随环境默认，true/false 为用户偏好
   mcpServerIds: string[];
@@ -776,10 +779,10 @@ interface AgentConfig {
 | 三 | OpenAI 兼容流式对话、Markdown | ✓ |
 | 四 | 多 Provider（OpenAI + Ollama）、管理模型、检测 | ✓ |
 | 五 | 划词助手、聊天输入栏、附件 | ✓ |
-| 六 | 智能体模式：SOUL.md / USER.md、工具调用、技能、MCP | ✓ |
+| 六 | 智能体模式：系统提示词、工具调用、技能、MCP | ✓ |
 | 七 | 多会话管理、快捷指令、AI 压缩上下文 | ✓ |
 | 八 | 对话模式（计划 / 自动编辑 / 全自动） | ✓ |
-| 九 | UpdateProfile 自动记忆持久化 | ✓ |
+| 九 | Pi 插件管理与共享记忆 | ✓ |
 | 十 | 网络搜索（多 Provider） | ✓ |
 | 十一 | TTS 播放与嘴型同步 | 待做 |
 | 十二 | ASR | 待做 |

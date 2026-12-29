@@ -1,18 +1,40 @@
-/* Cherry Dialog 渲染：DialogContent 本体就是弹窗卡片。固定高度，
-   不随当前分区内容伸缩（切换菜单时高度跳动）。 */
 .agent-settings-modal {
-  height: min(80vh, 700px);
-  /* header + 可滚动的 body：内容超高时在 body 里滚，卡片不变。 */
+  width: min(860px, 94vw);
+  height: min(646px, 90dvh);
+  padding: 0;
+  gap: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  /* DialogContent 默认居中在 top:50%。聊天窗口底部有悬浮输入框（约 96px + 8px 间距
-     = 104px），弹窗底边会落到输入框下方约 48px 处。
-     将垂直中心点上移 60px，让弹窗底边高于输入框顶部，同时防止极短窗口裁切。
-     该规则优先级高于 Tailwind @layer utilities 的 .top-[50%]，无需 !important。 */
-  top: calc(50% - 60px);
-  max-height: calc(100dvh - 150px);
+  color: var(--bone-100);
+  font-size: 13.5px;
 }
+
+.agent-settings-heading {
+  padding-right: 18px;
+  margin-right: 6px;
+  font-size: 16px;
+  line-height: 18px;
+  border-right: 1px solid var(--hairline);
+}
+.agent-settings-modal-head-main strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-settings-modal-head .agent-tool-auto-badge {
+  flex-shrink: 0;
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: var(--iris);
+  background: var(--iris-tint);
+}
+.agent-settings-body > h3 {
+  margin: 0 0 20px;
+  font-size: 17px;
+  font-weight: 650;
+}
+.agent-settings-modal [data-slot="dialog-close"] { top: 21px; right: 21px; }
 
 .agent-settings-modal-body {
   display: flex;
@@ -34,19 +56,22 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 0 10px;
-  border-bottom: 1px solid color-mix(in srgb, var(--bone-400) 18%, transparent);
+  padding: 0 56px 0 22px;
+  border-bottom: 1px solid var(--hairline);
+  height: 66px;
+  flex-shrink: 0;
 }
 
 .agent-settings-modal-head .agent-avatar-preview {
-  width: 36px;
-  height: 36px;
+  width: 32px;
+  height: 32px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-size: 22px;
-  border-radius: 12px;
+  border-radius: 10px;
   background: color-mix(in srgb, var(--bone-400) 10%, transparent);
+  overflow: hidden;
 }
 
 .agent-settings-modal-head-main {
@@ -66,12 +91,13 @@
 .agent-settings-panel .agent-settings-nav {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  width: 140px;
+  gap: 3px;
+  width: clamp(154px, 22%, 190px);
   flex-shrink: 0;
-  padding: 10px 8px 10px 2px;
+  padding: 20px 11px;
   overflow-y: auto;
   border-right: 1px solid var(--hairline);
+  background: var(--surface-soft);
 }
 
 .agent-settings-panel .agent-settings-nav-item {
@@ -80,18 +106,19 @@
   align-items: center;
   gap: 10px;
   width: 100%;
-  height: 36px;
+  height: 41px;
   padding: 0 12px;
   text-align: left;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 13.5px;
+  font-weight: 500;
   white-space: nowrap;
-  color: var(--bone-500);
+  color: var(--bone-200);
   background: none;
   border: 1px solid transparent;
-  border-radius: 12px;
+  border-radius: 9px;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
+  flex-shrink: 0;
 }
 
 .agent-settings-panel .agent-settings-nav-item:hover:not(.active) {
@@ -101,20 +128,9 @@
 /* Active: mint soft bg + left-edge marker — same syntax as .settings-menu-item.active. */
 .agent-settings-panel .agent-settings-nav-item.active,
 .agent-settings-panel .agent-settings-nav-item.active:hover {
-  color: var(--bone-100);
-  background: var(--persimmon-softer);
-  border-color: color-mix(in srgb, var(--persimmon) 28%, transparent);
-}
-
-.agent-settings-panel .agent-settings-nav-item.active::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 9px;
-  bottom: 9px;
-  width: 2px;
-  border-radius: 2px;
-  background: var(--persimmon-bright);
+  color: var(--iris);
+  background: var(--iris-selected);
+  font-weight: 600;
 }
 
 .agent-settings-panel .agent-settings-nav-item.active .agent-settings-nav-icon {
@@ -136,7 +152,7 @@
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
-  padding: 14px 4px 4px 16px;
+  padding: 26px 29px;
 }
 
 .agent-settings-panel .settings-section.agent-subsection {
@@ -172,12 +188,67 @@
 }
 
 .agent-chatmode-card.active {
-  border-color: var(--bone-400);
-  background: color-mix(in srgb, var(--bone-400) 12%, transparent);
+  border-color: var(--iris);
+  background: var(--iris-tint);
 }
+
+.agent-chatmode-card.active strong { color: var(--iris); }
 
 .agent-chatmode-card span {
   font-size: 12px;
   color: var(--bone-500);
   line-height: 1.4;
 }
+
+.agent-legacy-avatars { margin-top: 7px; color: var(--bone-500); font-size: 12px; }
+.agent-legacy-avatars summary { cursor: pointer; }
+.agent-legacy-avatars[open] summary { margin-bottom: 7px; }
+.agent-model-fields { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px; }
+.agent-model-fields .model-selector { min-width: 0; }
+.agent-model-help { padding: 12px; color: var(--bone-400); background: var(--surface-soft); border-radius: 9px; font-size: 12px; margin-top: 16px; }
+.agent-identity-fields .field textarea { background: var(--field-bg); }
+.agent-identity-fields [data-slot=input] { min-height: 37px; }
+@media (max-width: 750px) {
+  .agent-model-fields { grid-template-columns: 100%; gap: 8px; }
+  .agent-settings-panel .agent-settings-body { padding: 18px; }
+}
+
+.agent-prompt-head, .agent-prompt-bar, .agent-prompt-status, .agent-prompt-route {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.agent-prompt-head h3 { font-size: 17px; font-weight: 650; }
+.agent-prompt-head button, .agent-prompt-route button { margin-left: auto; }
+.agent-prompt-intro, .agent-prompt-route { color: var(--bone-400); font-size: 13px; }
+.agent-prompt-intro { margin: 6px 0 20px; }
+.agent-prompt-editor { border: 1px solid var(--hairline-strong); border-radius: 12px; overflow: hidden; }
+.agent-prompt-editor:focus-within { border-color: var(--iris); box-shadow: var(--focus-ring); }
+.agent-prompt-bar {
+  background: var(--surface-soft);
+  height: 46px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 13px;
+}
+.agent-prompt-bar svg, .agent-prompt-route svg, .agent-prompt-route button { color: var(--iris); }
+.agent-prompt-bar .iris-segments { margin-left: auto; border: 1px solid var(--hairline); background: var(--content-bg); padding: 2px; }
+.agent-prompt-bar .iris-segments button { padding: 2px 11px; height: 24px; font-size: 12px; }
+.agent-prompt-bar .iris-segments button[aria-pressed=true] { background: var(--iris-tint); color: var(--iris); box-shadow: none; }
+.agent-prompt-content {
+  display: block;
+  width: 100%;
+  height: clamp(205px, 34vh, 310px);
+  overflow: auto;
+  padding: 15px 18px;
+  resize: none;
+  border: 0;
+  outline: none;
+  color: var(--bone-100);
+  background: var(--content-bg);
+  font: 13.5px/1.85 var(--font-mono);
+}
+.agent-prompt-status { padding: 9px 17px; color: var(--bone-500); font-size: 12px; }
+.agent-prompt-status span { margin-right: auto; }
+.agent-prompt-status svg { color: var(--success); }
+.agent-prompt-route { margin-top: 15px; flex-wrap: wrap; }

@@ -1,14 +1,17 @@
 import { useTerminalMenu } from "./useTerminalMenu";
-import FileList from "./TerminalFileList";
+import FileList, { FileGlyph } from "./TerminalFileList";
 import FilePathInput from "./FilePathInput";
 import { createPortal } from "react-dom";
 import "../WorkspaceTabContextMenu.css";
-import { Link2, Link2Off, Trash2 } from "lucide-react";
 import { useEffectEvent, useImperativeHandle, type Ref, useLayoutEffect, useMemo, useState, useRef, useEffect, useCallback } from "react";
 import {
+  CircleCheck,
+  Link2,
+  Link2Off,
+  Trash2,
   Shield,
   FolderOpen,
-  Folder as Directory,
+  ChevronDown,
   File,
   ArrowUp,
   RefreshCw,
@@ -341,8 +344,9 @@ export default function SftpPanel({
     return (
       <div className="sf-job" key={j.id}>
         <div className="sf-row">
-          <b aria-label={j.direction === "upload" ? "上传" : "下载"}>
-            {j.direction === "upload" ? "↑" : "↓"}{" "}
+          <b className="sf-job-icon" aria-label={j.direction === "upload" ? "上传" : "下载"}>
+            {j.status === "completed" ? <CircleCheck size={14} className="sf-complete" /> :
+              j.direction === "upload" ? <Upload size={14} /> : <Download size={14} />}
             {!expanded && jobs.length > 1 ? finished + "/" + jobs.length : ""}
           </b>
           {j.elevated && <b className="sf-root">root</b>}
@@ -353,7 +357,7 @@ export default function SftpPanel({
             "扫描目录…"
           ) : j.status === "running" ? (
             <>
-              <progress max={j.total || 1} value={j.bytes} />
+              <progress aria-label={j.fileName} max={j.total || 1} value={j.bytes} />
               {Math.floor((j.bytes * 100) / (j.total || 1))}% · {size(j.speed)}/s
             </>
           ) : (
@@ -468,6 +472,11 @@ export default function SftpPanel({
   }
   const progress = current && (!hidden || expanded) && (
     <div className={open ? "sf-progress" : "tc-popover sf-progress"}>
+      {open && <button className="sf-progress-heading" aria-expanded={expanded} onClick={() => expand(!expanded)}>
+        <ArrowUpDown size={14} /> 文件传输
+        {active && <small>{jobs.filter(job => ["running", "queued"].includes(job.status)).length} 进行中</small>}
+        <ChevronDown size={15}/>
+      </button>}
       {expanded ? <>{jobs.map(task)}</> : task(current)}
       {failed && !active && !conflict && (
         <button onClick={() => {
@@ -666,7 +675,7 @@ export default function SftpPanel({
                   {accessError}
                 </div>
               )}
-              <div className="sf-row">
+              <div className="sf-row sf-directory">
                 <button
                   title="上级目录"
                   onClick={() => load(view.folder.slice(0, view.folder.lastIndexOf("/")) || "/").catch(fail)}
@@ -698,6 +707,7 @@ export default function SftpPanel({
                 <input
                   type="checkbox"
                   aria-label="全选"
+                  ref={node => { if (node) node.indeterminate = selection.length > 0 && selection.length < rows.length; }}
                   disabled={!rows.length}
                   checked={!!rows.length && selection.length === rows.length}
                   onChange={(e) => {
@@ -706,7 +716,8 @@ export default function SftpPanel({
                     setSelection(e.target.checked ? rows.map((item) => item.path) : []);
                   }}
                 />
-                <span>{selection.length ? "已选 " + selection.length + " 项" : rows.length + " 项"}</span>
+                <span>{selection.length ? "已选 " + selection.length + " 项" : "名称 · " + rows.length + " 项"}</span>
+                {!selection.length && <small>大小</small>}
                 {selection.length > 0 && (
                   <button onClick={() => download(selection)}>
                     <Download size={14} />
@@ -720,7 +731,6 @@ export default function SftpPanel({
                   count={rows.length}
                   render={(index) => {
                     const { name, path, dir: isDir, size: bytes } = rows[index];
-                    const Icon = isDir ? Directory : File;
                     const selected = selectedPaths.has(path);
                     return (
                       <div
@@ -759,7 +769,7 @@ export default function SftpPanel({
                               }
                             }}
                           >
-                            <Icon size={15} />
+                            <FileGlyph name={name} folder={isDir} />
                             <span>{name}</span>
                           </button>
                           {!isDir && size(bytes)}
@@ -800,7 +810,7 @@ export default function SftpPanel({
                 </>
               ) : (
                 <button
-                  className="tc-cta"
+                  className="sf-upload"
                   disabled={!view.folder || switching}
                   onClick={() => select(undefined, view.folder).catch(fail)}
                 >

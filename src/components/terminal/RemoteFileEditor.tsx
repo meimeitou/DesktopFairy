@@ -1,7 +1,10 @@
+import { createPortal } from "react-dom";
+import { useTerminalMenu } from "./useTerminalMenu";
+import { useSettings } from "../../shared/settingsStore";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { CodeEditor as LazyCodeEditor, type CodeEditorHandles, warning } from "@cherrystudio/ui";
 import { structuredPatch } from "diff";
-import { X, RotateCw, MessageSquareQuote } from "lucide-react";
+import { FileCode2, Save, Sparkles, SquareTerminal, X, RotateCw, MessageSquareQuote } from "lucide-react";
 import { ensureBoundTopic } from "../../shared/hostWorkspace";
 import { stageDiagnosis } from "../../shared/terminalDiagnosis";
 import { useConfirm } from "../../hooks/useConfirm";
@@ -60,6 +63,7 @@ export function RemoteFileEditor({
   sessionId?: string;
   active: boolean;
 }) {
+  const { uiTheme } = useSettings();
   const [doc, setDoc] = useState<FileDoc>();
   const [draft, setDraft] = useState("");
   const [reloadId, bumpReload] = useState(0);
@@ -83,6 +87,8 @@ export function RemoteFileEditor({
   const locked = !!busy || !!proposal || !!diff;
   const writable = online && !conflict && !unknown && !doc?.base.readOnly;
   const opened = shown && !!doc;
+  const menuRef = useTerminalMenu(active && opened ? menu : undefined,
+    () => setMenu(undefined), () => editor.current?.focus?.());
   const payload = { tabId, sessionId, documentId: doc?.id, grant: doc?.grant };
   const call = async (action: string, extra = {}) => {
     const r = (await window.electronAPI.invoke("sftp:editor:" + action, {
@@ -355,6 +361,8 @@ export function RemoteFileEditor({
       className="remote-editor"
       hidden={!doc && !busy}
       onKeyDownCapture={(e) => {
+        // A portalled menu still bubbles through this editor in React.
+        if (menuRef.current?.contains(e.target as Node)) return;
         if (e.key === "Escape" && (menu || proposal || diff)) {
           e.stopPropagation();
           e.preventDefault();
@@ -400,14 +408,13 @@ export function RemoteFileEditor({
             );
           }}
         >
-          终端
+          <SquareTerminal size={15}/> 终端
         </button>
         {doc && (
           <>
             <button className="re-name" aria-pressed={shown} title={doc.file} onClick={() => show(true)}>
-              {dirty ? "● " : ""}
-              {doc.grant ? "root · " : ""}
-              {filename}
+              <FileCode2 size={15} />
+              <span>{dirty ? "● " : ""}{doc.grant ? "root · " : ""}{filename}</span>
             </button>
             <button aria-label="关闭远程文件" disabled={!!busy} onClick={close}>
               <X size={13} />
@@ -416,8 +423,10 @@ export function RemoteFileEditor({
         )}
         <span className="re-space" />
         {busy && <span>{busy}</span>}
-        {opened && (
-          <>
+      </div>
+      {doc && (
+        <div className="re-body" hidden={!shown}>
+          <div className="re-toolbar">
             <button
               aria-label="核对远端"
               title="重新读取并核对远端"
@@ -434,8 +443,9 @@ export function RemoteFileEditor({
             >
               <MessageSquareQuote size={14} />
             </button>
+            <span className="re-space" />
             <button title="修改选区或全文 ⌘I" disabled={!writable || locked || !!doc.grant} onClick={start}>
-              Pi 修改
+              <Sparkles size={15}/> Pi 修改
             </button>
             <button
               className="re-save"
@@ -443,13 +453,9 @@ export function RemoteFileEditor({
               onClick={save}
               disabled={!dirty || !writable || locked}
             >
-              保存
+              <Save size={14}/> 保存
             </button>
-          </>
-        )}
-      </div>
-      {doc && (
-        <div className="re-body" hidden={!shown}>
+          </div>
           {(!online || conflict || unknown || doc.base.readOnly) && (
             <div className="re-row re-alert">
               <span>
@@ -497,11 +503,7 @@ export function RemoteFileEditor({
             }}
             onContextMenu={(e) => {
               e.preventDefault();
-              const r = e.currentTarget.getBoundingClientRect();
-              setMenu({
-                x: Math.max(0, Math.min(e.clientX - r.x, r.width - 145)),
-                y: Math.max(0, Math.min(e.clientY - r.y, r.height - 90)),
-              });
+              setMenu({ x: e.clientX, y: e.clientY });
             }}
           >
             <LazyCodeEditor
@@ -513,7 +515,7 @@ export function RemoteFileEditor({
               expanded={false}
               height="100%"
               options={options}
-              theme="dark"
+              theme={uiTheme}
               fontSize={13}
               readOnly={doc.base.readOnly}
               onChange={(text) => {
@@ -522,15 +524,18 @@ export function RemoteFileEditor({
               }}
               onSave={save}
             />
-            {menu && (
-              <div className="re-menu" onMouseDown={(e) => e.stopPropagation()}>
+            {menu && active && opened && createPortal(
+              <div className="re-menu" ref={menuRef} role="menu" aria-label="远程文件操作"
+                onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); }}
+                onMouseDown={(event) => event.stopPropagation()}>
                 <button disabled={!writable || !!doc.grant} onClick={start}>
                   Pi 修改 ⌘I
                 </button>
                 <button disabled={!online || !!doc.grant} onClick={() => send(true)}>
                   引用到聊天
                 </button>
-              </div>
+              </div>,
+              document.body,
             )}
           </div>
           {diff && (

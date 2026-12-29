@@ -10,6 +10,7 @@ for (const _s of [process.stdout, process.stderr]) {
 const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, screen, globalShortcut, clipboard, shell, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const [smallestModelWindow] = require('./live2dDisplay.json').windowSizes;
 
 /** Dev + DMG share one settings dir (matches package.json name). Must run before app.ready. */
 const USER_DATA_DIR = path.join(app.getPath('appData'), 'desktop-fairy');
@@ -49,6 +50,7 @@ const { registerMcpRuntimeHandlers, disposeAll: disposeAllMcpClients } = require
 const { registerAgentAvatarHandlers } = require('./agentAvatarService.cjs');
 const { installBuiltinSkills } = require('./builtinSkills.cjs');
 const {
+  resolveStartupModelPosition,
   resolveChatWindowPosition,
   presentChatWindow,
   hideChatWindow,
@@ -549,10 +551,13 @@ const createMainWindow = (showWhenReady = !modelHiddenByUser) => {
     return mainWindow;
   }
 
+  const { windowWidth, windowHeight } = settingsSnapshot.getSnapshot() || {};
   mainWindow = new BrowserWindow({
     title: 'DesktopFairy',
-    width: 380,
-    height: 400,
+    width: Number.isInteger(windowWidth) && windowWidth >= smallestModelWindow.width
+      ? windowWidth : smallestModelWindow.width,
+    height: Number.isInteger(windowHeight) && windowHeight >= smallestModelWindow.height
+      ? windowHeight : smallestModelWindow.height,
     frame: false,
     transparent: true,
     alwaysOnTop: false,
@@ -572,7 +577,8 @@ const createMainWindow = (showWhenReady = !modelHiddenByUser) => {
   }
 
   mainWindow.once('ready-to-show', () => {
-    if (showWhenReady) showMainWindow();
+    // The workspace may have already shown the model and taken focus.
+    if (showWhenReady && !mainWindow.isVisible()) showMainWindow();
   });
 
   // Restart the native hook after the renderer loads to pick up Accessibility grants.
@@ -688,9 +694,9 @@ const setupIPC = () => {
   });
   ipcMain.handle('pi:extensions:pick', async () => {
     const result = await dialog.showOpenDialog({
-      title: '选择本地 Pi 扩展或包',
+      title: '选择本地 Pi 插件或包',
       properties: ['openFile', 'openDirectory'],
-      filters: [{ name: 'Pi 扩展', extensions: ['js', 'mjs', 'ts'] }],
+      filters: [{ name: 'Pi 插件', extensions: ['js', 'mjs', 'ts'] }],
     });
     return result.canceled ? null : result.filePaths[0];
   });
@@ -763,7 +769,10 @@ const setupIPC = () => {
       const { manager } = require('./aiStreamService.cjs');
       const { abortRequestApprovals } = require('./agentToolApproval.cjs');
       try { manager.abort(topicId); } catch { /* no stream */ }
-      try { abortRequestApprovals(topicId); } catch { /* none pending */ }
+      // Approvals are keyed by requestId, not topicId. manager.abort's signal
+      // already unblocks the local waiter; this covers any stragglers.
+      const requestId = manager.activeStreams.get(topicId)?.requestId;
+      try { if (requestId) abortRequestApprovals(requestId); } catch { /* none pending */ }
     },
     getSshHosts: () => settingsSnapshot.getSnapshot()?.sshHosts || [],
     getDefaultAgentId: () => settingsSnapshot.getSnapshot()?.activeChatAgentId || "personal-assistant",
@@ -1316,6 +1325,12 @@ app.whenReady().then(() => {
   }
   if (!modelHiddenByUser || process.platform !== 'darwin') createMainWindow();
   setupIPC();
+  const workspace = createChatWindow();
+  if (mainWindow && !modelHiddenByUser) {
+    const { workArea } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+    const pos = resolveStartupModelPosition(workArea, mainWindow.getBounds(), workspace.getBounds().width);
+    mainWindow.setPosition(pos.x, pos.y);
+  }
   if (startupMigrationError) {
     console.error('[startup] settings migration failed:', startupMigrationError.code || startupMigrationError.name);
     void dialog.showMessageBox({

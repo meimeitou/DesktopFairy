@@ -11,7 +11,7 @@ import {
   getAgentBackendLabel,
   type AgentConfig,
 } from './agent'
-import { AGENT_AVATARS } from './agentAvatar'
+import { AGENT_AVATARS, AGENT_ICONS } from './agentAvatar'
 import { DEFAULT_CHAT_MODE } from './chatMode'
 
 function makeAgent(overrides: Partial<AgentConfig> = {}): AgentConfig {
@@ -282,7 +282,7 @@ describe('agent', () => {
     })
   })
 
-  it.each(AGENT_AVATARS)('preserves $name and uses a readable text label', ({ id, emoji }) => {
+  it.each([...AGENT_AVATARS, ...AGENT_ICONS])('preserves $name and uses a readable text label', ({ id, emoji }) => {
     const agent = normalizeAgentConfig({ name: 'TestAgent', avatar: id })
     expect(agent.avatar).toBe(id)
     expect(getAgentBackendLabel(agent)).toBe(`${emoji} TestAgent`)

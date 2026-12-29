@@ -8,6 +8,15 @@ import {
 import type { ChatMsg } from "../../shared/chatMessages";
 
 describe("buildMessageListItems", () => {
+  it("groups a memory reference only with the immediately following reply", () => {
+    const recall: ChatMsg = { id: "r", role: "assistant", type: "tool", toolCallId: "df-memory-recall-1", content: "", timestamp: 1 };
+    const reply: ChatMsg = { id: "a", role: "assistant", content: "ok", timestamp: 2 };
+    const rows = buildMessageListItems([recall, reply]);
+    expect(rows).toEqual([{ kind: "message", id: "a", msg: reply, recall }]);
+    expect(buildMessageListItems([recall, { ...reply, role: "user" }])).toHaveLength(2);
+    expect(reuseStableMessageListItems(buildMessageListItems([reply]), rows)[0]).not.toHaveProperty("recall");
+  });
+
   it("keeps consecutive tool calls independent and ordered", () => {
     const messages: ChatMsg[] = [
       { id: "u1", role: "user", content: "hi", timestamp: 1 },

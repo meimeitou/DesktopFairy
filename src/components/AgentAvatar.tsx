@@ -1,5 +1,6 @@
+import { Bot, Cat, Cloud, CodeXml, Coffee, Feather, Orbit, Rocket } from "lucide-react";
 import { useEffect, useState } from "react";
-import { getAvatarPreset, isImageAvatar, toAvatarDisplay } from "../shared/agentAvatar";
+import { DEFAULT_AGENT_AVATAR, getAvatarPreset, isImageAvatar, toAvatarDisplay } from "../shared/agentAvatar";
 
 const api = window.electronAPI;
 
@@ -62,13 +63,24 @@ const faces = {
   ),
 };
 
+const icons = { bot: Bot, cat: Cat, cloud: Cloud, code: CodeXml, coffee: Coffee, feather: Feather, orbit: Orbit, rocket: Rocket };
+
 function AgentMascot({ seed, preset }: { seed: string; preset?: ReturnType<typeof getAvatarPreset> }) {
+  if (preset && "icon" in preset) {
+    const Icon = icons[preset.icon];
+    return (
+      <svg className="avatar-symbol" viewBox="0 0 40 40" width="100%" height="100%" color={preset.color} aria-hidden>
+        <rect width="40" height="40" rx="10" fill="currentColor" />
+        <Icon x={11} y={11} size={18} color="white" strokeWidth={1.8} />
+      </svg>
+    );
+  }
   const color = preset?.color ?? tileColor(seed);
   return (
     <svg viewBox="0 0 24 24" width="100%" height="100%" aria-hidden color={color}>
       <rect width="24" height="24" rx="6" fill={color} />
       <g stroke="#1f2933" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" fill="none">
-        {faces[preset?.face ?? "smile"]}
+        {faces[preset && "face" in preset ? preset.face : "smile"]}
       </g>
     </svg>
   );
@@ -115,6 +127,14 @@ export default function AgentAvatar({
     <span className={tileClass} aria-hidden>
       {image && src ? (
         <img src={src} alt="" />
+      ) : avatar === DEFAULT_AGENT_AVATAR ? (
+        <svg width="100%" height="100%" viewBox="0 0 40 40" aria-hidden>
+          <rect x="1" y="1" width="38" height="38" rx="13" fill="#7565e8" />
+          <path d="M11 19Q0 12 7 24Q10 28 14 27M29 19Q40 12 33 24Q30 28 26 27" fill="#cec9ff" />
+          <path d="M10 28c-1-15 5-15 11-16q4-1 4-5 4 4 1 8 5 3 4 13-1 5-6 2-4 5-8 0-5 3-6-2" fill="white" />
+          <path d="M16 21v2m8-2v2" stroke="#433483" strokeWidth="2.6" strokeLinecap="round" />
+          <path d="M8 10q5 0 5-6 0 6 5 6-5 0-5 6 0-6-5-6" fill="#ffe18c" />
+        </svg>
       ) : tile || preset ? (
         <AgentMascot preset={preset} seed={seed || avatar || "agent"} />
       ) : (

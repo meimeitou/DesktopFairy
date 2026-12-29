@@ -1,3 +1,4 @@
+import { useAnchoredPanel } from "../../hooks/useAnchoredPanel";
 import { rememberText } from "../../shared/terminalDiagnosis";
 import { useEffect, useLayoutEffect, useEffectEvent, useRef, useState } from "react";
 import { warning } from "@cherrystudio/ui";
@@ -19,6 +20,7 @@ type Props = {
 
 export default function DiagnosisPlan({ target, mode, host, streaming, visible, submit, plan, open,
   onClose, allow, modeLabel, running }: Props) {
+  const panelRef = useAnchoredPanel<HTMLElement>(open, { width: 440, align: "end", maxHeight: 490 });
   const [editing, edit] = useState<Step[]>();
   const [proposal, propose] = useState<Step[]>();
   const [confirmation, setConfirm] = useState("");
@@ -99,7 +101,7 @@ export default function DiagnosisPlan({ target, mode, host, streaming, visible, 
   const single = plan.steps.find(s => s.state === "pending" && !s.batch);
   const patch = (id: string, changes: Partial<Step>) => edit(old => old?.map(s => s.id === id ? {...s,...changes} : s));
   const complete = plan.steps.filter(s => ["exited","skipped"].includes(s.state));
-  const panel = open && <section className="df-check-panel df-plan" role="dialog" aria-label="排障计划">
+  const panel = open && <section ref={panelRef} className="df-check-panel df-plan" role="dialog" aria-label="排障计划">
     <header><strong>排障计划 · {host}</strong>
       <span>{modeLabel}</span>
       <button aria-label="收起计划" onClick={onClose}>收起</button>

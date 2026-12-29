@@ -19,6 +19,22 @@ const tool: ChatMsg = {
 };
 
 describe("compact agent display", () => {
+  it("renders one inline memory card only for an internal Pi memory dialog", () => {
+    const msg: ChatMsg = {
+      ...tool, toolName: "AskUserQuestion", toolCallId: "df-memory-ask-test", toolApprovalId: "pref",
+      toolStatus: "awaiting_input", toolArgs: JSON.stringify({ questions: [{
+        extensionDialog: true, question: "记住这条内容？", memory: { scope: "global", label: "全局共享", text: "中文回复" }, options: ["仅本次", "记住"],
+      }] }),
+    };
+    const render = (message: ChatMsg) => renderToStaticMarkup(
+      <AgentInteractionPanel sessionId="pref" messages={[message]}
+        onApprove={() => {}} onDeny={() => {}} onAnswer={() => {}} />,
+    );
+    expect(render(msg)).toContain("共享记忆");
+    expect(render(msg)).not.toContain("agent-interaction-header");
+    expect(render({ ...msg, toolCallId: "regular" })).not.toContain("共享记忆");
+  });
+
   it.each(["{}", "{ }", "", undefined])("allows approving a parameterless MCP tool (args=%s)", (toolArgs) => {
     const msg: ChatMsg = {
       ...tool, toolName: "mcp_mwk1h3zo_0__dns_get_security_summary",

@@ -4,19 +4,22 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuPortal,
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@cherrystudio/ui";
-import { Book, Bot, Globe, MessageSquare, Plus, SquareTerminal } from "lucide-react";
+import { Book, Bot, Columns2, Ellipsis, Globe, History, MessageSquare, Plug, SlidersHorizontal, Plus, Puzzle, SquareTerminal, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
+import { usePointerDrag } from "../hooks/usePointerDrag";
 import { browserTabLabel, type BrowserTab } from "../shared/browser";
 import { getChatAgents } from "../shared/settings";
 import { useSettings } from "../shared/settingsStore";
 import {
+  createAgentTopic,
   getWorkspaceNav,
   openWorkspaceSettings,
   requestCreateAgent,
@@ -27,6 +30,7 @@ import { activeChatAgentId, activeHostGroup, workspaceTabTitle } from "../shared
 import {
   activateWorkspaceTab,
   clearWorkspaceSplit,
+  closeAllWorkspaceTabs,
   closeOtherWorkspaceTabs,
   closeWorkspaceTab,
   getWorkspaceTabs,
@@ -38,14 +42,14 @@ import {
   setWorkspaceTabTitle,
   splitWorkspaceTab,
   subscribeWorkspaceTabs,
-  tabDropIndex,
-  tabDropIndicator,
+  tabDragLayout,
   workspaceTabGroups,
   type WorkspaceTab,
   type WorkspaceTabGroup,
 } from "../shared/workspaceTabs";
 import { mergeHostRailGroups } from "../shared/workspaceRail";
 import { connectHostWorkspace, requestHostConnectPicker } from "../shared/hostWorkspace";
+import type { WorkbenchController } from "../hooks/useWorkbench";
 import WorkspaceTabContextMenu from "./WorkspaceTabContextMenu";
 import "./WorkspaceCreateMenu.css";
 
@@ -55,11 +59,6 @@ function useWorkspaceNav() {
 
 function useWorkspaceTabs() {
   return useSyncExternalStore(subscribeWorkspaceTabs, getWorkspaceTabs, getWorkspaceTabs);
-}
-
-function createAgentTopic(agentId: string) {
-  showWorkspaceSurface("chat");
-  window.dispatchEvent(new CustomEvent("chat:create-topic", { detail: agentId }));
 }
 
 function connectHostGroup(groupKey: string) {
@@ -79,6 +78,7 @@ function tabTitle(
   knowledgeName?: string,
 ) {
   if (tab.title) return tab.title;
+  if (tab.kind === "pi") return "Pi 插件";
   if (tab.kind === "chat") {
     const topic = nav.chat.topics.find((item) => item.id === tab.refId);
     return workspaceTabTitle({ surface: "chat", topicName: topic?.name, agentName: topic ? undefined : "对话" });
@@ -96,10 +96,11 @@ function tabTitle(
 }
 
 function TabIcon({ kind }: { kind: WorkspaceTab["kind"] }) {
-  if (kind === "browser") return <Globe size={12} />;
-  if (kind === "terminal") return <SquareTerminal size={12} />;
-  if (kind === "knowledge") return <Book size={12} />;
-  return <MessageSquare size={12} />;
+  if (kind === "pi") return <Puzzle size={16} />;
+  if (kind === "browser") return <Globe size={16} />;
+  if (kind === "terminal") return <SquareTerminal size={16} />;
+  if (kind === "knowledge") return <Book size={16} />;
+  return <MessageSquare size={16} />;
 }
 
 function SplitTabIcon({ kinds }: { kinds: WorkspaceTab["kind"][] }) {
@@ -119,7 +120,7 @@ function groupTitle(
 ) {
   const titles = group.tabs.map((tab) => tabTitle(tab, nav, browserTabs));
   if (titles.every((title) => title === titles[0])) return titles[0] || "标签";
-  return titles[0] || titles[1] || "标签";
+  return titles.filter(Boolean).join(" / ") || "标签";
 }
 
 function groupActive(group: WorkspaceTabGroup, activeTabId: string | null) {
@@ -190,12 +191,49 @@ function pageDropBox(clientX: number, clientY: number) {
   };
 }
 
+function measureTabStrip(tabs: HTMLDivElement) {
+  const items = Array.from(tabs.querySelectorAll<HTMLButtonElement>("[data-tab-id]"), (node) => {
+    const { left, width } = node.getBoundingClientRect();
+    return { node, id: node.dataset.tabId!, left, width, pinned: node.classList.contains("pinned") };
+  });
+  return { items, scrollLeft: tabs.scrollLeft };
+}
+
+type TabStrip = ReturnType<typeof measureTabStrip>;
+
+function clearTabOffsets(strip: TabStrip | null) {
+  strip?.items.forEach(({ node }) => { node.style.transform = ""; });
+}
+
+// Keep each tab at its current visual position across the DOM reorder, then
+// animate just the remaining distance, even if the neighbours are mid-slide.
+function settleTabStrip(strip: TabStrip, commit: () => void) {
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    commit();
+    return;
+  }
+  const before = strip.items.map(({ node }) => node.getBoundingClientRect().left);
+  commit();
+  const deltas = strip.items.map(({ node }, i) => before[i] - node.getBoundingClientRect().left);
+  strip.items.forEach(({ node }, i) => {
+    if (!node.isConnected || Math.abs(deltas[i]) < 0.5) return;
+    node.animate(
+      [{ transform: "translateX(" + deltas[i] + "px)" }, { transform: "none" }],
+      { id: "workspace-tab-settle", duration: 150, easing: "cubic-bezier(0.2, 0.75, 0.25, 1)" },
+    );
+  });
+}
+
 export default function WorkspaceCreateMenu({
   browserTabs,
   onNewBrowserTab,
+  workbench,
+  children,
 }: {
+  children?: React.ReactNode;
   browserTabs: BrowserTab[];
   onNewBrowserTab: () => void;
+  workbench: WorkbenchController;
 }) {
   const nav = useWorkspaceNav();
   const workspaceTabs = useWorkspaceTabs();
@@ -209,34 +247,25 @@ export default function WorkspaceCreateMenu({
   const agent = agents.find((item) => item.id === agentId) ?? agents[0];
   const host = activeHostGroup(hosts, nav.terminal.activeTabId) ?? hosts[0];
   const tabsRef = useRef<HTMLDivElement>(null);
+  const startTabDrag = usePointerDrag();
   const dragRef = useRef<{
     tabId: string;
-    pointerId: number;
-    startScreenX: number;
-    startScreenY: number;
+    button: HTMLButtonElement;
     startClientX: number;
     startClientY: number;
-    startWinX: number | null;
-    startWinY: number | null;
-    lastScreenX: number;
-    lastScreenY: number;
     lastClientX: number;
-    lastClientY: number;
+    scrollFrame: number | null;
+    strip: TabStrip | null;
+    dropIndex: number | null;
     offsetX: number;
     offsetY: number;
     previewWidth: number;
     previewHeight: number;
     hoverTabId: string | null;
-    windowOriginScreenX: number | null;
-    windowOriginScreenY: number | null;
-    mode: "pending" | "reorder" | "window" | "merge";
+    mode: "pending" | "reorder" | "merge";
   } | null>(null);
   const suppressClickRef = useRef(false);
-  const dropIndexRef = useRef<number | null>(null);
   const pageDropRef = useRef<{ targetId: string; side: "left" | "right" } | null>(null);
-  const [draggingTabId, setDraggingTabId] = useState<string | null>(null);
-  const [dragMode, setDragMode] = useState<"reorder" | "window" | "merge" | null>(null);
-  const [dropIndex, setDropIndex] = useState<number | null>(null);
   const [pageDrop, setPageDrop] = useState<{
     side: "left" | "right";
     x: number;
@@ -257,6 +286,17 @@ export default function WorkspaceCreateMenu({
   const [renamingTabId, setRenamingTabId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const renameRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const tabs = tabsRef.current;
+    const active = tabs?.querySelector<HTMLElement>(".workspace-create-tab.active");
+    if (!tabs || !active) return;
+    const reveal = () => active.scrollIntoView?.({ inline: "nearest", block: "nearest" });
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(tabs);
+    return () => observer.disconnect();
+  }, [workspaceTabs.activeTabId, workspaceTabs.tabs.length]);
 
   useEffect(() => {
     if (!renamingTabId) return;
@@ -305,70 +345,19 @@ export default function WorkspaceCreateMenu({
     }
   };
 
-  useEffect(() => () => {
-    document.body.classList.remove("workspace-tab-reordering", "workspace-window-dragging", "workspace-tab-merging");
-  }, []);
-
-  const applyWindowDrag = () => {
-    const drag = dragRef.current;
-    if (
-      drag?.mode !== "window"
-      || drag.startWinX == null
-      || drag.startWinY == null
-      || drag.windowOriginScreenX == null
-      || drag.windowOriginScreenY == null
-    ) return;
-    const x = Math.round(drag.startWinX + (drag.lastScreenX - drag.windowOriginScreenX));
-    const y = Math.round(drag.startWinY + (drag.lastScreenY - drag.windowOriginScreenY));
-    void window.electronAPI?.windowSetPosition(x, y);
-  };
-
-  const beginWindowDrag = () => {
-    const drag = dragRef.current;
-    if (!drag || drag.mode === "window") return;
-    drag.mode = "window";
-    drag.windowOriginScreenX = drag.lastScreenX;
-    drag.windowOriginScreenY = drag.lastScreenY;
-    drag.startWinX = null;
-    drag.startWinY = null;
-    setDragMode("window");
-    setPreview(null);
-    clearPageDrop();
-    setDropIndex(null);
-    dropIndexRef.current = null;
-    document.body.classList.remove("workspace-tab-reordering", "workspace-tab-merging");
-    document.body.classList.add("workspace-window-dragging");
-    const pointerId = drag.pointerId;
-    void window.electronAPI?.windowGetPosition().then((pos) => {
-      const current = dragRef.current;
-      if (!pos || !current || current.pointerId !== pointerId || current.mode !== "window") return;
-      current.startWinX = pos.x;
-      current.startWinY = pos.y;
-      applyWindowDrag();
-    });
-  };
-
-  const revealHoveredTab = (clientX: number, clientY: number, dragTabId: string) => {
-    const hovered = document.elementFromPoint(clientX, clientY)?.closest<HTMLElement>("[data-tab-id]");
-    const hoveredId = hovered?.dataset.tabId || null;
+  const resetTabDrag = () => {
     const drag = dragRef.current;
     if (!drag) return;
-    if (!hoveredId || hoveredId === dragTabId) {
-      drag.hoverTabId = hoveredId;
-      return;
-    }
-    if (drag.hoverTabId === hoveredId) return;
-    drag.hoverTabId = hoveredId;
-    const activeId = getWorkspaceTabs().activeTabId;
-    const group = workspaceTabGroups().find((item) => item.id === hoveredId);
-    if (group?.tabs.some((tab) => tab.id === activeId)) return;
-    activateWorkspaceTab(hoveredId);
+    if (drag.scrollFrame != null) cancelAnimationFrame(drag.scrollFrame);
+    suppressClickRef.current = drag.mode !== "pending";
+    dragRef.current = null;
+    clearTabOffsets(drag.strip);
+    pageDropRef.current = null;
+    delete drag.button.dataset.dragging;
+    setPageDrop(null);
+    setPreview(null);
+    document.body.classList.remove("workspace-tab-reordering", "workspace-tab-merging");
   };
-
-  const tabRects = () => [...(tabsRef.current?.querySelectorAll<HTMLElement>("[data-tab-id]") ?? [])].map((node) => {
-    const rect = node.getBoundingClientRect();
-    return { id: node.dataset.tabId || "", left: rect.left, width: rect.width };
-  });
 
   const movePreview = (clientX: number, clientY: number) => {
     const drag = dragRef.current;
@@ -385,19 +374,40 @@ export default function WorkspaceCreateMenu({
     setPageDrop(null);
   };
 
-  const updateTabDropTarget = (clientX: number, clientY: number) => {
+  const updateTabDropTarget = () => {
     const drag = dragRef.current;
-    if (drag?.mode !== "reorder") return;
-    const nextIndex = tabDropIndex(tabRects(), drag.tabId, clientX);
-    dropIndexRef.current = nextIndex;
-    setDropIndex(nextIndex);
-    movePreview(clientX, clientY);
+    const tabs = tabsRef.current;
+    if (drag?.mode !== "reorder" || !drag.strip || !tabs) return;
+    const { lastClientX: clientX, strip } = drag;
+    const x = clientX + tabs.scrollLeft - strip.scrollLeft;
+    const layout = tabDragLayout(strip.items, drag.tabId, x - drag.startClientX);
+    if (!layout) return;
+    const hovered = strip.items.find((item) => x >= item.left && x <= item.left + item.width);
+    if (hovered) drag.hoverTabId = hovered.id;
+
+    const { left, right } = tabs.getBoundingClientRect();
+    const step = clientX < left + 24 ? -10 : clientX > right - 24 ? 10 : 0;
+    strip.items.forEach(({ id, node }, i) => {
+      if (id !== drag.tabId && drag.dropIndex === layout.index) return;
+      const dx = layout.offsets[i];
+      node.style.transform = dx ? "translate3d(" + dx + "px, 0, 0)" : "";
+    });
+    drag.dropIndex = layout.index;
+
+    // Continue scrolling while the pointer rests at the edge of an overflowing strip.
+    if (!step || drag.scrollFrame != null || tabs.scrollWidth <= tabs.clientWidth) return;
+    drag.scrollFrame = requestAnimationFrame(() => {
+      drag.scrollFrame = null;
+      if (dragRef.current !== drag || drag.mode !== "reorder") return;
+      const previous = tabs.scrollLeft;
+      tabs.scrollLeft += step;
+      if (tabs.scrollLeft !== previous) updateTabDropTarget();
+    });
   };
 
   const updatePageDropTarget = (clientX: number, clientY: number) => {
     const drag = dragRef.current;
     if (drag?.mode !== "merge") return;
-    movePreview(clientX, clientY);
     const box = pageDropBox(clientX, clientY);
     const targetId = mergeTargetTabId(drag.tabId);
     if (!box || !targetId || draggedTabIsPaired(drag.tabId)) {
@@ -408,136 +418,128 @@ export default function WorkspaceCreateMenu({
     setPageDrop(box);
   };
 
-  const finishTabDrag = (event: ReactPointerEvent<HTMLButtonElement>) => {
+  const finishTabDrag = () => {
     const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    if (drag.mode !== "pending") suppressClickRef.current = true;
-    if (drag.mode === "reorder" && dropIndexRef.current != null && event.type !== "pointercancel") {
-      reorderWorkspaceTabs(drag.tabId, dropIndexRef.current);
-      activateWorkspaceTab(drag.tabId);
+    if (!drag) return;
+    if (drag.mode === "reorder" && drag.strip && drag.dropIndex != null) {
+      const index = drag.dropIndex;
+      settleTabStrip(drag.strip, () => {
+        flushSync(() => {
+          reorderWorkspaceTabs(drag.tabId, index);
+          const { splits, activeTabId } = getWorkspaceTabs();
+          const group = workspaceTabGroups().find((item) => item.id === drag.tabId);
+          if (group && !groupActive(group, activeTabId)) activateGroup(group, splits);
+          resetTabDrag();
+        });
+        drag.button.scrollIntoView({ inline: "nearest", block: "nearest" });
+      });
+      return;
     }
-    if (drag.mode === "merge" && pageDropRef.current && event.type !== "pointercancel") {
+    if (drag.mode === "merge" && pageDropRef.current) {
       mergeWorkspaceTabOntoPage(drag.tabId, pageDropRef.current.targetId, pageDropRef.current.side);
     }
-    dragRef.current = null;
-    dropIndexRef.current = null;
-    pageDropRef.current = null;
-    setDraggingTabId(null);
-    setDragMode(null);
-    setDropIndex(null);
-    setPageDrop(null);
-    setPreview(null);
-    document.body.classList.remove("workspace-tab-reordering", "workspace-window-dragging", "workspace-tab-merging");
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
+    resetTabDrag();
   };
 
   const onTabPointerDown = (tabId: string, event: ReactPointerEvent<HTMLButtonElement>) => {
-    if (event.button !== 0) return;
-    if ((event.target as HTMLElement).closest(".workspace-create-tab-close")) return;
+    if (!event.isPrimary || event.button !== 0 || dragRef.current) return;
     suppressClickRef.current = false;
-    const rect = event.currentTarget.getBoundingClientRect();
+    for (const animation of tabsRef.current?.getAnimations({ subtree: true }) ?? []) {
+      if (animation.id === "workspace-tab-settle") animation.cancel();
+    }
+    const button = event.currentTarget;
+    const rect = button.getBoundingClientRect();
     dragRef.current = {
       tabId,
-      pointerId: event.pointerId,
-      startScreenX: event.screenX,
-      startScreenY: event.screenY,
+      button,
       startClientX: event.clientX,
       startClientY: event.clientY,
-      startWinX: null,
-      startWinY: null,
-      lastScreenX: event.screenX,
-      lastScreenY: event.screenY,
       lastClientX: event.clientX,
-      lastClientY: event.clientY,
+      scrollFrame: null,
+      strip: null,
+      dropIndex: null,
       offsetX: event.clientX - rect.left,
       offsetY: event.clientY - rect.top,
       previewWidth: rect.width,
       previewHeight: rect.height,
       hoverTabId: null,
-      windowOriginScreenX: null,
-      windowOriginScreenY: null,
       mode: "pending",
     };
-    event.currentTarget.setPointerCapture(event.pointerId);
+    startTabDrag(event, {
+      move: onTabPointerMove,
+      end: finishTabDrag,
+      cancel: () => {
+        const drag = dragRef.current;
+        if (drag?.mode === "reorder" && drag.strip && button.isConnected) {
+          settleTabStrip(drag.strip, resetTabDrag);
+        } else {
+          resetTabDrag();
+        }
+      },
+    });
   };
 
-  const onTabPointerMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
+  const onTabPointerMove = (event: PointerEvent) => {
     const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    drag.lastScreenX = event.screenX;
-    drag.lastScreenY = event.screenY;
-    drag.lastClientX = event.clientX;
-    drag.lastClientY = event.clientY;
-    const dx = Math.abs(event.clientX - drag.startClientX);
-    const dy = Math.abs(event.clientY - drag.startClientY);
-    const tabBar = tabsRef.current?.getBoundingClientRect() ?? null;
-    const body = workspaceBody();
-    const bodyRect = body?.getBoundingClientRect() ?? null;
-    const onTabBar = pointInRect(tabBar, event.clientX, event.clientY, 10);
-    const inBody = pointInRect(bodyRect, event.clientX, event.clientY);
-    const outsideWindow = event.clientX < 0
-      || event.clientY < 0
-      || event.clientX > window.innerWidth
-      || event.clientY > window.innerHeight;
-    const canReorder = workspaceTabGroups().length > 1;
-    const showPreview = () => {
-      const dragged = workspaceTabGroups().find((group) => group.tabs.some((tab) => tab.id === drag.tabId));
-      if (!dragged) return;
-      setPreview({
-        x: event.clientX - drag.offsetX,
-        y: event.clientY - drag.offsetY,
-        width: drag.previewWidth,
-        height: drag.previewHeight,
-        title: groupTitle(dragged, nav, browserTabs),
-        kind: dragged.tabs[0]?.kind ?? "chat",
-        kinds: dragged.split ? dragged.tabs.map((tab) => tab.kind) : undefined,
-      });
-    };
-    const applyTabMode = (mode: "reorder" | "merge") => {
-      if (drag.mode === mode) return;
-      document.body.classList.remove("workspace-tab-reordering", "workspace-window-dragging", "workspace-tab-merging");
-      drag.mode = mode;
-      setDragMode(mode);
-      document.body.classList.add(mode === "reorder" ? "workspace-tab-reordering" : "workspace-tab-merging");
-      showPreview();
-      if (mode === "reorder") clearPageDrop();
-      else {
-        setDropIndex(null);
-        dropIndexRef.current = null;
-      }
-    };
+    if (!drag) return;
+    const { clientX, clientY } = event;
     if (drag.mode === "pending") {
-      if (Math.hypot(dx, dy) < 4) return;
-      setDraggingTabId(drag.tabId);
+      if (Math.hypot(clientX - drag.startClientX, clientY - drag.startClientY) < 4) return;
+      drag.button.dataset.dragging = "true";
     }
-    if (outsideWindow) {
-      beginWindowDrag();
-      applyWindowDrag();
-      return;
+    drag.lastClientX = clientX;
+    const tabs = tabsRef.current;
+    if (!tabs) return;
+    const topbar = tabs.closest(".chat-app-topbar");
+    const onTabBar = pointInRect(topbar?.getBoundingClientRect() ?? null, clientX, clientY);
+    const mode = onTabBar ? "reorder" : "merge";
+    if (drag.mode !== mode) {
+      drag.mode = mode;
+      document.body.classList.toggle("workspace-tab-reordering", onTabBar);
+      document.body.classList.toggle("workspace-tab-merging", !onTabBar);
+      clearPageDrop();
+      drag.dropIndex = null;
+      if (onTabBar) {
+        drag.strip ??= measureTabStrip(tabs);
+        setPreview(null);
+      } else {
+        // Keep the same coordinates if the pointer returns during the slide back.
+        clearTabOffsets(drag.strip);
+        const dragged = workspaceTabGroups().find((group) => group.id === drag.tabId);
+        if (!dragged) return;
+        setPreview({
+          x: clientX - drag.offsetX,
+          y: clientY - drag.offsetY,
+          width: drag.previewWidth,
+          height: drag.previewHeight,
+          title: groupTitle(dragged, nav, browserTabs),
+          kind: dragged.tabs[0]?.kind ?? "chat",
+          kinds: dragged.split ? dragged.tabs.map((tab) => tab.kind) : undefined,
+        });
+      }
     }
-    if (drag.mode === "window") {
-      document.body.classList.remove("workspace-window-dragging");
+    if (onTabBar) {
+      updateTabDropTarget();
+    } else {
+      // Only reveal another page when entering the workspace to split. Passing
+      // over tabs during a horizontal reorder must not switch sessions.
+      if (drag.hoverTabId && drag.hoverTabId !== drag.tabId && !draggedTabIsPaired(drag.tabId)
+          && pointInRect(workspaceBody()?.getBoundingClientRect() ?? null, clientX, clientY)) {
+        const target = workspaceTabGroups().find((group) => group.id === drag.hoverTabId);
+        if (target && !groupActive(target, getWorkspaceTabs().activeTabId)) {
+          activateWorkspaceTab(target.id, { restoreHostSplit: false });
+        }
+        drag.hoverTabId = null;
+      }
+      updatePageDropTarget(clientX, clientY);
+      movePreview(clientX, clientY);
     }
-    revealHoveredTab(event.clientX, event.clientY, drag.tabId);
-    if (inBody) applyTabMode("merge");
-    else if (canReorder && (onTabBar || drag.mode === "pending" || drag.mode === "reorder" || drag.mode === "window")) {
-      applyTabMode("reorder");
-    } else if (drag.mode === "pending" || drag.mode === "window") {
-      applyTabMode(canReorder ? "reorder" : "merge");
-    }
-    if (drag.mode === "reorder") updateTabDropTarget(event.clientX, event.clientY);
-    else if (drag.mode === "merge") updatePageDropTarget(event.clientX, event.clientY);
   };
 
   const tabGroups = workspaceTabGroups(workspaceTabs.tabs, workspaceTabs.splits);
-  const dropIndicator = draggingTabId != null && dropIndex != null
-    ? tabDropIndicator(tabGroups, draggingTabId, dropIndex)
-    : null;
-
-  return (
-    <div className={`workspace-create${dragMode === "reorder" ? " is-reordering" : ""}${dragMode === "window" ? " is-window-dragging" : ""}${dragMode === "merge" ? " is-merging" : ""}`}>
+  const currentGroup = tabGroups.find(group => groupActive(group, workspaceTabs.activeTabId));
+  return <>
+    <div className="workspace-create">
       <div className="workspace-create-tabs" role="tablist" aria-label="工作区标签" ref={tabsRef}>
         {tabGroups.map((group) => {
           const tab = group.tabs[0];
@@ -556,20 +558,17 @@ export default function WorkspaceCreateMenu({
               data-tab-id={group.id}
               data-split-ids={group.split ? group.tabs.map((item) => item.id).join(" ") : undefined}
               draggable={false}
-              className={`workspace-create-tab${active ? " active" : ""}${tab.pinned ? " pinned" : ""}${group.split ? " in-split" : ""}${draggingTabId === group.id ? " dragging" : ""}${dropIndicator?.id === group.id ? (dropIndicator.side === "left" ? " drop-before" : " drop-after") : ""}`}
+              className={`workspace-create-tab${active ? " active" : ""}${group.tabs.some((item) => item.pinned) ? " pinned" : ""}${group.split ? " in-split" : ""}`}
               style={tab.color ? { boxShadow: `inset 0 -2px 0 ${tab.color}` } : undefined}
               title={browser?.control ? `${title} · 智能体正在操作` : title}
               onPointerDown={(event) => onTabPointerDown(group.id, event)}
-              onPointerMove={onTabPointerMove}
-              onPointerUp={finishTabDrag}
-              onPointerCancel={finishTabDrag}
               onContextMenu={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
                 setMenu({ tabId: group.id, x: event.clientX, y: event.clientY });
               }}
-              onClick={() => {
-                if (suppressClickRef.current) {
+              onClick={(event) => {
+                if (event.detail && suppressClickRef.current) {
                   suppressClickRef.current = false;
                   return;
                 }
@@ -611,20 +610,32 @@ export default function WorkspaceCreateMenu({
                   closeWorkspaceTab(group.id);
                 }}
               >
-                ×
+                <X size={13} />
               </span>
             </button>
           );
         })}
       </div>
-      <DropdownMenu>
+      <DropdownMenu open={workbench.createOpen} onOpenChange={workbench.setCreateOpen}>
         <DropdownMenuTrigger asChild>
           <Button variant="ghost" size="sm" className="workspace-create-plus" title="新建" aria-label="新建">
             <Plus size={16} />
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="start" className="workspace-create-menu">
-          {nav.surface === "browser" ? (
+          {!currentGroup ? (
+            <>
+              <DropdownMenuLabel>新建标签页</DropdownMenuLabel>
+              <DropdownMenuItem onSelect={() => void workbench.start({ text: "", attachments: [] })}>
+                <MessageSquare size={14} /> 新建对话
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void workbench.terminal()}>
+                <SquareTerminal size={14}/> 本地终端
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => workbench.setModal("hosts")}><Plug size={14}/> 连接主机</DropdownMenuItem>
+              <DropdownMenuItem onSelect={onNewBrowserTab}><Globe size={14}/> 浏览器</DropdownMenuItem>
+            </>
+          ) : nav.surface === "browser" ? (
             <>
               <DropdownMenuLabel>浏览器</DropdownMenuLabel>
               <DropdownMenuItem onSelect={() => onNewBrowserTab()}>
@@ -663,38 +674,42 @@ export default function WorkspaceCreateMenu({
               <Bot size={14} />
               智能体对话
             </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent>
-              {agents.map((item) => (
-                <DropdownMenuItem key={item.id} onSelect={() => createAgentTopic(item.id)}>
-                  为 {item.name} 新建对话
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuSubContent>
+            <DropdownMenuPortal>
+              <DropdownMenuSubContent collisionPadding={8}>
+                {agents.map((item) => (
+                  <DropdownMenuItem key={item.id} onSelect={() => createAgentTopic(item.id)}>
+                    为 {item.name} 新建对话
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuSubContent>
+            </DropdownMenuPortal>
           </DropdownMenuSub>
 
-          {!(nav.surface === "terminal" && host && host.kind !== "quick") && (
+          {currentGroup && !(nav.surface === "terminal" && host && host.kind !== "quick") && (
             <DropdownMenuItem onSelect={() => requestHostConnectPicker()}>
               <MessageSquare size={14} />
               连接主机
             </DropdownMenuItem>
           )}
 
-          {!(nav.surface === "terminal" && host) && (
+          {currentGroup && !(nav.surface === "terminal" && host) && (
             <DropdownMenuSub>
               <DropdownMenuSubTrigger>
                 <SquareTerminal size={14} />
                 新建终端
               </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent>
-                <DropdownMenuItem onSelect={() => createHostTerminal("local")}>
-                  本机
-                </DropdownMenuItem>
-                {settings.sshHosts.map((item) => (
-                  <DropdownMenuItem key={item.id} onSelect={() => createHostTerminal(`host:${item.id}`)}>
-                    {item.name || item.host}
+              <DropdownMenuPortal>
+                <DropdownMenuSubContent collisionPadding={8}>
+                  <DropdownMenuItem onSelect={() => createHostTerminal("local")}>
+                    本机
                   </DropdownMenuItem>
-                ))}
-              </DropdownMenuSubContent>
+                  {settings.sshHosts.map((item) => (
+                    <DropdownMenuItem key={item.id} onSelect={() => createHostTerminal(`host:${item.id}`)}>
+                      {item.name || item.host}
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuSubContent>
+              </DropdownMenuPortal>
             </DropdownMenuSub>
           )}
 
@@ -714,14 +729,49 @@ export default function WorkspaceCreateMenu({
             <Book size={14} />
             添加知识库目录
           </DropdownMenuItem>
-          {nav.surface !== "browser" && (
+          {currentGroup && nav.surface !== "browser" && (
             <DropdownMenuItem onSelect={() => onNewBrowserTab()}>
               <Globe size={14} />
               新建浏览器标签页
             </DropdownMenuItem>
           )}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={workbench.restore}><History size={14}/> 重新打开关闭的标签页</DropdownMenuItem>
+          {currentGroup && <DropdownMenuItem onSelect={closeAllWorkspaceTabs}>关闭所有标签页</DropdownMenuItem>}
         </DropdownMenuContent>
       </DropdownMenu>
+    </div>
+    <div className="chat-app-topbar-drag" aria-hidden />
+    <Button variant="ghost" className="chat-browser-toggle" aria-label="左右分屏"
+      title={currentGroup?.split ? "取消分屏" : "左右分屏"}
+      aria-pressed={!!currentGroup?.split}
+      disabled={!currentGroup || workspaceTabs.tabs.length < 2}
+      onClick={() => {
+        if (currentGroup?.split) clearWorkspaceSplit();
+        else if (currentGroup) splitWorkspaceTab(currentGroup.id, "right");
+      }}>
+      <Columns2 size={16} />
+    </Button>
+    {children}
+    {!currentGroup ? <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" className="chat-browser-toggle" aria-label="工作台操作" title="工作台操作"><Ellipsis size={17}/></Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="workspace-create-menu">
+        <DropdownMenuItem onSelect={workbench.restore}><History size={14}/> 重新打开关闭的标签页</DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={workbench.togglePet}>{workbench.prefs.pet ? "隐藏工作台桌宠" : "显示工作台桌宠"}</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => workbench.setModal("preferences")}><SlidersHorizontal size={14}/> 工作台偏好</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu> : <Button variant="ghost" className="chat-browser-toggle" aria-label="标签操作" title="标签操作"
+      aria-haspopup="menu" disabled={!currentGroup}
+      onClick={event => {
+        if (!currentGroup) return;
+        const { left, bottom } = event.currentTarget.getBoundingClientRect();
+        setMenu({ tabId: currentGroup.id, x: left, y: bottom + 4 });
+      }}>
+      <Ellipsis size={17} />
+    </Button>}
       {menu && (() => {
         const group = tabGroups.find((item) => item.id === menu.tabId);
         const tab = group?.tabs[0] ?? workspaceTabs.tabs.find((item) => item.id === menu.tabId);
@@ -742,6 +792,8 @@ export default function WorkspaceCreateMenu({
             onCopyId={() => { void navigator.clipboard?.writeText(tab.id); }}
             onClose={() => closeWorkspaceTab(tab.id)}
             onCloseOthers={() => closeOtherWorkspaceTabs(tab.id)}
+            onCloseAll={closeAllWorkspaceTabs}
+            onRestore={workbench.restore}
             onRename={() => {
               setRenamingTabId(tab.id);
               setRenameValue(title);
@@ -782,6 +834,5 @@ export default function WorkspaceCreateMenu({
         </div>,
         document.body,
       )}
-    </div>
-  );
+  </>;
 }

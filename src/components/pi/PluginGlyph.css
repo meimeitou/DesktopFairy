@@ -1,0 +1,19 @@
+.pi-glyph {
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 28%;
+  color: white;
+  background: linear-gradient(150deg, var(--from), var(--to) 94%);
+  box-shadow: inset 0 1px 1px #fff5, inset 0 -1px 1px #11132812, 0 2px 3px #2321470c;
+}
+.pi-glyph-0 { --from: #81b3ff; --to: #4270d8; }
+.pi-glyph-1 { --from: #ffa57e; --to: #ea6253; }
+.pi-glyph-2 { --from: #62daca; --to: #149a93; }
+.pi-glyph-3 { --from: #ffca69; --to: #e99235; }
+.pi-glyph-4 { --from: #9f99ff; --to: #6352d9; }
+.pi-glyph-5 { --from: #ff9fbb; --to: #e3578e; }
+.pi-glyph-6 { --from: #79c9db; --to: #348dae; }
+.pi-glyph-7 { --from: #87a8fa; --to: #4f63be; }
+.pi-glyph-8 { --from: #a696ca; --to: #6c6688; }
+.pi-glyph-9 { --from: #af94fd; --to: #7053d9; }

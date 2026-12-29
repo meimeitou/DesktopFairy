@@ -1,4 +1,5 @@
 import { Input } from "@cherrystudio/ui";
+import SettingRow from "../SettingRow";
 import { FieldHead } from "../../HintTip";
 
 import type { AgentConfig } from "../../../shared/agent";
@@ -32,19 +33,13 @@ function parseEnvVarsText(text: string): Record<string, string> {
 export default function AgentAdvancedSection({ agent, onChange, children }: Props) {
   return (
     <section className="settings-section agent-subsection">
-      <div className="field">
-        <FieldHead
-          htmlFor="agent-max-turns"
-          hint="单次用户消息内，模型调用工具的最大循环次数。"
-        >
-          最大工具轮次
-        </FieldHead>
-        <div className="field-number-row">
+      <div className="settings-rows agent-max-turns">
+        <SettingRow htmlFor="agent-max-turns" label="最大工具轮次"
+          hint="单次用户消息内，允许模型调用工具的最大轮次。">
           <Input id="agent-max-turns" type="number" min={1} max={100} value={agent.maxTurns} onChange={(e) =>
             onChange({ maxTurns: Math.max(1, Number(e.target.value) || 30) })
           } />
-          <span className="field-number-suffix">次</span>
-        </div>
+        </SettingRow>
       </div>
 
       <div className="field">
@@ -57,7 +52,7 @@ export default function AgentAdvancedSection({ agent, onChange, children }: Prop
         <textarea
           id="agent-env-vars"
           className="field-textarea-mono"
-          rows={6}
+          rows={4}
           defaultValue={envVarsToText(agent.envVars)}
           key={JSON.stringify(agent.envVars)}
           onBlur={(e) =>

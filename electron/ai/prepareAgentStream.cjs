@@ -6,6 +6,7 @@ const {
   getCurrentWebSearchConfig,
 } = require('../agentService.cjs');
 const { getServersByIds } = require('../mcpServerService.cjs');
+const memory = require('./plugins/memoryStore.cjs');
 const settingsSnapshot = require('../settingsSnapshot.cjs');
 const { createTerminalContextTool } = require('./terminalContext.cjs');
 
@@ -146,6 +147,12 @@ function createAgentTextStream(ctx) {
     };
     toolDeps.diagnostic = ctx.diagnostic;
     if (!ctx.diagnostic) toolDeps.diagnosisGuard = ctx.diagnosisGuard;
+    const snapshot = settingsSnapshot.getSnapshot();
+    const useMemory = !ctx.compact && !ctx.diagnostic && !ctx.diagnosisGuard && memory.enabled(snapshot);
+    const memoryContext = useMemory
+      ? memory.memoryContext(environment, topicId, agentConfig, hostConversationService?.getTopic?.(topicId))
+      : undefined;
+    if (memoryContext && readOnly) memoryContext.readOnly = true;
     return createPiAgentStream({
       messages: apiMessages,
       topicId,
@@ -154,7 +161,8 @@ function createAgentTextStream(ctx) {
       contextEpoch: ctx.contextEpoch,
       rewindMessageId: ctx.rewindMessageId,
       userMessageId: ctx.userMessageId,
-      extensionSettings: !readOnly && context === 'local' ? settingsSnapshot.getSnapshot()?.piExtensions : undefined,
+      memoryContext,
+      extensionSettings: !readOnly && context === 'local' ? snapshot?.piExtensions?.filter(entry => !memory.isMemory(entry)) : undefined,
       queuedInitialInput: ctx.queuedInitialInput,
       inputs: ctx.inputs,
       systemPrompt,

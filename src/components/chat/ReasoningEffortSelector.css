@@ -6,9 +6,10 @@
 
 .reasoning-effort-trigger {
   min-width: 32px;
-  height: 26px;
+  height: 32px;
   padding: 0 6px;
   color: var(--bone-500);
+  font-size: 12px;
 }
 
 .reasoning-effort-trigger.open {
@@ -16,16 +17,12 @@
 }
 
 .reasoning-effort-panel {
-  position: absolute;
-  bottom: calc(100% + 8px);
-  right: 0;
-  z-index: 50;
-  width: 200px;
-  padding: 10px 12px;
+  color: inherit;
+  padding: 14px 16px;
   border-radius: 12px;
-  background: var(--ink-800);
-  border: 1px solid var(--hairline-strong);
-  box-shadow: 0 4px 16px color-mix(in srgb, var(--bone-400) 18%, transparent);
+  background: var(--content-bg);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--shadow-lg);
 }
 
 .reasoning-effort-panel-header {
@@ -67,4 +64,9 @@
 .reasoning-effort-ticks .selected {
   font-weight: 700;
   color: var(--bone-100);
+}
+
+@container composer (max-width: 400px) {
+  .reasoning-effort-trigger svg { display: none; }
+  .reasoning-effort-panel { right: -50px; max-width: calc(100cqw - 20px); }
 }

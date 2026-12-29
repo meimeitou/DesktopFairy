@@ -45,8 +45,13 @@ function resolveAgentEnvironment({
     const hostRuntime = hostConversationService.resolveTerminalRuntime(session, terminalSessionId, assertValid);
     // Bound local and SSH terminals share one tool scene; prompts distinguish the host.
     const context = 'terminal';
+    const { LOCAL_HOST, hostTarget } = require('./ai/plugins/memoryStore.cjs');
+    const memoryHost = !terminalSessionId.startsWith('ssh_') ? LOCAL_HOST
+      : !session.savedHostId && session.remoteHost ? hostTarget('quick',
+        JSON.stringify([session.remoteUser, session.remoteHost, session.remotePort || 22]),
+        [session.remoteUser, session.remoteHost].filter(Boolean).join('@')) : undefined;
     return {
-      context,
+      context, memoryHost,
       hostRuntime,
       getTerminalState: () => terminalSessionId.startsWith('ssh_')
         ? Promise.resolve({ kind: 'remote', reconnected: session.reconnected, remoteHost: `${session.remoteUser}@${session.remoteHost}` })

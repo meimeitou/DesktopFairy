@@ -1,7 +1,8 @@
-import { Input, NormalTooltip } from "@cherrystudio/ui";
-import { Book, Plus, Trash2 } from "lucide-react";
-
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useAnchoredPanel } from "../../hooks/useAnchoredPanel";
+import { Button, Input } from "@cherrystudio/ui";
+import { Book, Plus } from "lucide-react";
+import { useEffect, useState } from "react";
+import AgentCatalogToggleList from "../settings/agent/AgentCatalogToggleList";
 import { useKnowledgeBases } from "../../hooks/useKnowledgeBases";
 import "./AgentKnowledgeField.css";
 
@@ -11,18 +12,19 @@ interface Props {
   disabled?: boolean;
 }
 
-/**
- * Cherry-studio 式知识库关联字段：
- * 头部行（标签 + 「添加」小按钮）→ 添加 Popover（搜索 + 未关联列表）
- * → 已关联卡片列表（图标 + 名称 + N 文档 + hover 删除钮）→ 虚线空态。
- */
 export default function AgentKnowledgeField({ selectedIds, onChange, disabled }: Props) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const { bases, loaded } = useKnowledgeBases();
-  const rootRef = useRef<HTMLDivElement>(null);
+  const panelRef = useAnchoredPanel(open, {
+    align: "end", width: 310, maxHeight: 330, gap: 6,
+    onDismiss() {
+      setOpen(false);
+      setSearch("");
+    },
+  });
 
-  // 失效引用收敛：知识库删除后清掉悬空 id（cherry 同款行为）。
+  // Only prune removed vaults after the first successful load.
   useEffect(() => {
     const valid = new Set(bases.map((b) => b.id));
     if (loaded && selectedIds.some((id) => !valid.has(id))) {
@@ -30,30 +32,9 @@ export default function AgentKnowledgeField({ selectedIds, onChange, disabled }:
     }
   }, [bases, loaded, selectedIds, onChange]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onDoc = (e: MouseEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) {
-        setOpen(false);
-        setSearch("");
-      }
-    };
-    document.addEventListener("mousedown", onDoc);
-    return () => document.removeEventListener("mousedown", onDoc);
-  }, [open]);
-
-  const byId = useMemo(() => new Map(bases.map((b) => [b.id, b])), [bases]);
-
-  const linked = selectedIds.map(
-    (id) => byId.get(id) ?? { id, name: `${id.slice(0, 8)}... (已失效)`, fileCount: 0, kind: "vault" as const },
-  );
-  const addable = bases.filter(
-    (b) =>
-      !selectedIds.includes(b.id) &&
-      (search.trim()
-        ? b.name.toLowerCase().includes(search.trim().toLowerCase())
-        : true),
-  );
+  const enabledIds = new Set(selectedIds);
+  const query = search.trim().toLowerCase();
+  const addable = bases.filter((base) => !enabledIds.has(base.id) && base.name.toLowerCase().includes(query));
 
   const add = (id: string) => {
     onChange([...selectedIds, id]);
@@ -63,98 +44,52 @@ export default function AgentKnowledgeField({ selectedIds, onChange, disabled }:
   const remove = (id: string) => onChange(selectedIds.filter((x) => x !== id));
 
   return (
-    <div className="agent-kb-field" ref={rootRef}>
+    <>
       <div className="agent-kb-head">
-        <FieldHeadInline hint="智能体可以在关联的本地知识库中搜索、读取、新建、编辑和删除笔记。">已关联知识库</FieldHeadInline>
-        <button
-          type="button"
-          className="agent-kb-add-btn"
+        <p className="agent-section-summary">
+          智能体可以在关联的本地知识库中搜索、读取、新建、编辑和删除笔记。
+        </p>
+        <Button
+          variant="outline"
+          size="sm"
           disabled={disabled}
+          aria-expanded={open}
           onClick={() => setOpen((v) => !v)}
         >
-          <Plus size={12} />
-          添加知识库
-        </button>
-      </div>
-
-      {open && (
-        <div className="agent-kb-pop" role="menu" aria-label="添加知识库">
-          <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="搜索知识库..." />
-          {addable.length === 0 ? (
-            <p className="agent-kb-pop-empty">没有更多可用的知识库</p>
-          ) : (
-            addable.map((b) => (
-              <button
-                key={b.id}
-                type="button"
-                role="menuitem"
-                className="agent-kb-pop-row"
-                disabled={disabled}
-                onClick={() => add(b.id)}
-              >
-                <span className="agent-kb-icon agent-kb-icon-sm">
-                  <Book size={12} />
-                </span>
-                <span className="agent-kb-pop-row-main">
-                  <span className="agent-kb-pop-row-name">{b.name}</span>
-                  <span className="agent-kb-pop-row-desc">{b.fileCount} 文档</span>
-                </span>
-
-              </button>
-            ))
-          )}
-        </div>
-      )}
-
-      {linked.length === 0 ? (
-        <div className="agent-kb-empty">
-          <Book size={20} />
-          <p>暂未关联知识库</p>
-          <p>关联知识库后，智能体可以根据文档内容回答问题</p>
-        </div>
-      ) : (
-        <div className="agent-kb-list">
-          {linked.map((kb) => (
-            <div key={kb.id} className="agent-kb-row">
-              <span className="agent-kb-icon">
-                <Book size={14} />
-              </span>
-              <div className="agent-kb-row-main">
-                <div className="agent-kb-row-name">{kb.name}</div>
-                <div className="agent-kb-row-count">
-                  {kb.fileCount} 文档
-
-                </div>
-              </div>
-              <NormalTooltip content="移除">
-                <button
-                  type="button"
-                  className="agent-kb-remove"
-                  disabled={disabled}
-                  aria-label="移除"
-                  onClick={() => remove(kb.id)}
-                >
-                  <Trash2 size={12} />
+          <Plus size={14} />添加知识库
+        </Button>
+        {open && (
+          <div ref={panelRef} className="agent-kb-pop" role="group" aria-label="添加知识库">
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="搜索知识库…"
+              aria-label="搜索知识库"
+            />
+            {addable.length === 0 ? (
+              <p className="agent-catalog-empty">{query ? "未找到可添加的知识库" : "没有更多可用的知识库"}</p>
+            ) : (
+              addable.map((base) => (
+                <button key={base.id} type="button" className="agent-kb-pop-row"
+                  disabled={disabled} onClick={() => add(base.id)}>
+                  <Book size={15} />
+                  <span>{base.name}</span>
+                  <small>{base.fileCount} 篇笔记</small>
                 </button>
-              </NormalTooltip>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
+              ))
+            )}
+          </div>
+        )}
+      </div>
+      <AgentCatalogToggleList
+        layout="card"
+        icon={Book}
+        items={bases.map(({ id, name, fileCount }) => ({ id, name, description: fileCount + " 篇笔记" }))}
+        enabledIds={enabledIds}
+        onToggle={(id, enabled) => enabled ? add(id) : remove(id)}
+        disabled={disabled}
+        emptyLabel={loaded ? "请先在「设置 → 知识库」中添加笔记目录。" : "正在加载知识库…"}
+      />
+    </>
   );
-}
-
-/** FieldHead 但右对齐布局用（不占用 htmlFor）。 */
-function FieldHeadInline({ hint, children }: { hint?: string; children: React.ReactNode }) {
-  return (
-    <div className="field-head">
-      <span>{children}</span>
-      {hint ? <HintTipInline tip={hint} /> : null}
-    </div>
-  );
-}
-
-function HintTipInline({ tip }: { tip: string }) {
-  return <NormalTooltip content={tip}><span className="agent-kb-hint">?</span></NormalTooltip>;
 }

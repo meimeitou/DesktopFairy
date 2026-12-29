@@ -1,6 +1,8 @@
+import AgentAvatar from "../components/AgentAvatar";
+import { DEFAULT_AGENT_AVATAR } from "../shared/agentAvatar";
 import { version } from "../../package.json";
 import { Button, Switch, warning } from "@cherrystudio/ui";
-import { Book, Cat, Cloud, Globe, Info, KeyRound, Keyboard, Pencil, Puzzle, Settings, SlidersHorizontal, SquareTerminal, X } from "lucide-react";
+import { ArrowLeft, CircleCheck, Search, Book, Cat, Cloud, Globe, Info, KeyRound, Keyboard, Pencil, Settings, SlidersHorizontal, SquareTerminal, X } from "lucide-react";
 import { useState, useEffect } from "react";
 import { useSidebarWidth } from "../hooks/useSidebarWidth";
 import { SETTINGS_SIDEBAR_WIDTH, SETTINGS_SIDEBAR_WIDTH_KEY } from "../shared/sidebarWidth";
@@ -10,7 +12,6 @@ import SelectionSettingsSection from "../components/settings/SelectionSettingsSe
 import Live2DSettingsSection from "../components/settings/Live2DSettingsSection";
 import WebSearchSettingsSection from "../components/settings/WebSearchSettingsSection";
 import ShortcutSettingsSection from "../components/settings/ShortcutSettingsSection";
-import PiExtensionsPanel from "../components/settings/tools/PiExtensionsPanel";
 import ToolsSettingsSection from "../components/settings/tools/ToolsSettingsSection";
 import KnowledgePage from "./KnowledgePage";
 import TerminalSettingsTab from "../components/terminal/TerminalSettingsTab";
@@ -30,7 +31,6 @@ type SettingsTab =
   | "model"
   | "default-models"
   | "tools"
-  | "pi-extensions"
   | "websearch"
   | "terminal"
   | "ssh"
@@ -54,7 +54,6 @@ const MENU_GROUPS: Array<{ label: string; items: MenuItem[] }> = [
       { id: "model", label: "AI 模型", icon: <Cloud size={16} /> },
       { id: "default-models", label: "默认模型", icon: <SlidersHorizontal size={16} /> },
       { id: "tools", label: "工具", icon: <Settings size={16} /> },
-      { id: "pi-extensions", label: "Pi 扩展", icon: <Puzzle size={16} /> },
       { id: "websearch", label: "网络搜索", icon: <Globe size={16} /> },
     ],
   },
@@ -81,7 +80,6 @@ const MENU_GROUPS: Array<{ label: string; items: MenuItem[] }> = [
 const WIDE_TABS = new Set<SettingsTab>([
   "model",
   "tools",
-  "pi-extensions",
   "ssh",
   "credentials",
   "knowledge",
@@ -91,7 +89,6 @@ const TAB_META: Record<SettingsTab, { title: string; desc: string }> = {
   model: { title: "AI 模型", desc: "配置模型服务商、API 密钥与可用模型" },
   "default-models": { title: "默认模型", desc: "为不同用途选择默认模型" },
   tools: { title: "工具", desc: "管理 MCP 服务器与技能库" },
-  "pi-extensions": { title: "Pi 扩展", desc: "安装和管理 Pi Coding Agent 扩展" },
   websearch: { title: "网络搜索", desc: "让智能体在回答时检索网络资料" },
   terminal: { title: "终端外观", desc: "字号、字体、回滚和光标" },
   ssh: { title: "远程主机", desc: "SSH 主机、同步配置和连接" },
@@ -149,9 +146,10 @@ function SettingsSidebar({
         onDoubleClick={resetWidth}
       />
       {onBack && (
-        <Button variant="ghost" className="settings-back" onClick={onBack}>返回应用</Button>
+        <Button variant="ghost" className="settings-back" onClick={onBack}><ArrowLeft size={16} />返回应用</Button>
       )}
       <label className="settings-search">
+        <Search size={15} aria-hidden />
         <input
           value={query}
           onChange={(event) => setQuery(event.target.value)}
@@ -304,8 +302,6 @@ export default function SettingsPage({
         return <DefaultModelsSettingsSection settings={settings} onChange={update} />;
       case "tools":
         return <ToolsSettingsSection settings={settings} />;
-      case "pi-extensions":
-        return <PiExtensionsPanel settings={settings} />;
       case "websearch":
         return (
           <WebSearchSettingsSection settings={settings} onChange={update} />
@@ -322,18 +318,15 @@ export default function SettingsPage({
         return (
           <section className="settings-section about-section">
             <div className="about-version-row">
+              <AgentAvatar className="about-fairy" avatar={DEFAULT_AGENT_AVATAR} />
               <span className="about-version-name">DesktopFairy</span>
               <span className="about-version-tag">v{version}</span>
             </div>
+            <h3>开发进度</h3>
             <ul className="about-roadmap">
-              <li className="done">UI 与基础功能</li>
-              <li className="done">Live2D 支持</li>
-              <li className="done">网络搜索</li>
-              <li className="done">划词助手</li>
-              <li className="done">快捷键</li>
-              <li className="done">智能体</li>
-              <li className="done">AI 模型</li>
-              <li className="done">知识库</li>
+              {["UI 与基础功能", "Live2D 支持", "网络搜索", "划词助手", "快捷键", "智能体", "AI 模型", "知识库"].map(name =>
+                <li key={name}><CircleCheck size={32}/>{name}<span>已支持</span></li>
+              )}
             </ul>
           </section>
         );

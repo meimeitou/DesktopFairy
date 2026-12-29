@@ -23,6 +23,13 @@ function legacySettings(legacyAgent: Record<string, unknown>): AppSettings {
   } as AppSettings;
 }
 
+describe("interface theme", () => {
+  it("keeps the chosen theme and defaults old settings to light", () => {
+    expect(finalizeSettings({ ...DEFAULT_SETTINGS, uiTheme: "dark" }).uiTheme).toBe("dark");
+    expect(finalizeSettings({ ...DEFAULT_SETTINGS, uiTheme: undefined }).uiTheme).toBe("light");
+  });
+});
+
 describe("settings agents migration (finalizeSettings)", () => {
   it("upgrades the shipped personal soul and keeps an edited one", () => {
     const upgraded = finalizeSettings({
@@ -59,7 +66,7 @@ describe("settings agents migration (finalizeSettings)", () => {
     expect(next.agents).toHaveLength(1);
 
     expect(personal?.soul).toBe("旧灵魂");
-    expect(personal?.user).toBe("老用户");
+    expect(personal).not.toHaveProperty("user");
     expect(personal?.modelName).toBe("gpt-4o-mini");
     expect(personal?.disabledToolIds).toEqual(["WebSearch"]);
     expect(personal?.mcpServerIds).toEqual(["mcp_1"]);

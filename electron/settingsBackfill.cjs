@@ -18,7 +18,6 @@ const BUILTIN_AGENTS = [
     providerId: 'openai',
     modelName: 'gpt-4o-mini',
     soul: '',
-    user: '',
     disabledToolIds: [],
     toolOverrides: {},
     mcpServerIds: [],

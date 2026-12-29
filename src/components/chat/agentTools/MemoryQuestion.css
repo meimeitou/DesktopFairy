@@ -1,0 +1,59 @@
+.pi-memory-card {
+  width: min(535px, 100%);
+  margin: 4px 0 0;
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  overflow: hidden;
+  font-size: 14px;
+  background: var(--content-bg);
+  color: var(--bone-100);
+}
+.pi-memory-card header, .pi-question-actions, .pi-question-actions small { display: flex; align-items: center; gap: 9px; }
+.pi-memory-card header { padding: 10px 15px; background: var(--surface-soft); border-bottom: 1px solid var(--hairline); }
+.pi-memory-card small { font-size: 12px; color: var(--bone-500); margin-right: auto; }
+.pi-memory-card > div { padding: 17px 19px; }
+.pi-memory-card p { margin: 7px 0 19px; line-height: 1.6; color: var(--bone-400); overflow-wrap: anywhere; }
+.pi-question-actions { flex-wrap: wrap; }
+.pi-memory-card header button { color: var(--bone-400); }
+.pi-question-actions button { height: 37px; padding: 0 13px; font-weight: 550; }
+
+.pi-question-actions .scopeChoice { display:flex; align-items:center; margin-right:auto; gap:4px; padding:3px 0; color:var(--bone-400); min-width:0; max-width:100% }
+.pi-memory-card .mBadge { padding:3px 7px; font-size:12px }
+.pi-memory-card .hostExplain { display:flex; align-items:center; gap:5px; margin-top:10px }
+.memory-history { padding-left:clamp(0px, 100% - 535px, 45px); color:var(--bone-400); font-size:13px }
+.memory-history button { display:flex; align-items:center; gap:6px; color:var(--iris); font-size:12.5px; font-weight:510; padding:3px 6px 3px 0; cursor:pointer }
+.memory-history button:hover { text-decoration:underline }
+.memory-history .mOrigin { margin-top:8px; background:var(--surface-soft); border:1px solid var(--hairline); border-radius:12px; padding:12px 16px; flex-direction:column; align-items:flex-start; text-align:left; width:min(506px,100%); white-space:normal; overflow-wrap:anywhere }
+.mOrigin span { color:var(--bone-100); font-size:14px; font-weight:400 }
+.memory-project { display:flex; gap:4px; align-items:center; padding:5px 7px; max-width:24%; border-radius:7px; color:var(--bone-400); font-size:12px; cursor:pointer; flex:none }
+.memory-project:hover,.memory-project.bound { background:var(--iris-tint); color:var(--iris) }
+.memory-project span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.memory-project svg { flex:none }
+
+.msg-bubble > .memory-history { padding-left:0; margin:6px 0 12px }
+.memory-history .mOrigin strong { display:flex; width:100%; gap:8px; align-items:center; font-size:13px; font-weight:550 }
+.memory-history .mOrigin strong svg:last-child { margin-left:auto }
+.memory-history button.mOrigin:hover { text-decoration:none; border-color:var(--iris) }
+.memory-inline .pi-memory-card { line-height:1.55 }
+@container chat-pane (min-width:445px) and (max-width:730px) {
+  .msg.memory-inline .msg-agent, .msg:has(.memory-history) .msg-agent { display:flex; width:29px }
+  .msg.memory-inline, .msg:has(.memory-history) { gap:9px }
+}
+
+.chat-agent-header:has(.memory-host-heading) { border-bottom:1px solid var(--hairline); padding:0 16px; min-height:60px }
+.memory-host-heading { display:flex; align-items:center; width:100%; min-width:0; gap:8px }
+.memory-host-heading > span { display:grid; place-items:center; flex:none; width:32px; height:32px; border-radius:9px; color:var(--success); background:color-mix(in srgb,var(--success) 12%,transparent) }
+.memory-host-heading > div { flex:1; min-width:0 }
+.memory-host-heading strong,.memory-host-heading small { display:block; white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
+.memory-host-heading strong { font-size:14px }
+.memory-host-heading small { color:var(--bone-400); font-size:12px }
+.memory-host-heading button { display:flex; align-items:center; padding:6px; cursor:pointer; color:var(--bone-400); border-radius:8px }
+.memory-host-heading button:hover { background:var(--hover) }
+@container chat-pane (max-width:380px) {
+  .memory-host-heading { gap:4px }
+  .memory-host-heading > span,.memory-host-heading .memory-project span { display:none }
+}
+
+.pi-memory-record { width:min(535px,calc(100% - var(--msg-avatar-col,0px) - var(--msg-avatar-gap,0px))); margin-left:calc(var(--msg-avatar-col,0px) + var(--msg-avatar-gap,0px)); line-height:1.55 }
+.pi-memory-record .pi-question-actions button { margin-left:auto; color:var(--iris) }
+.pi-memory-record p { margin-bottom:8px }

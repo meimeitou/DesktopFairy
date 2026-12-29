@@ -1,6 +1,7 @@
 import { Button, Input } from "@cherrystudio/ui";
-import { Radio } from "../Choice";
-import { RefreshCw } from "lucide-react";
+import { Globe, Link, KeyRound, RotateCcw } from "lucide-react";
+import Select from "../Select";
+import SettingRow from "./SettingRow";
 import { useMemo, useState } from "react";
 
 import {
@@ -10,8 +11,6 @@ import {
   type WebSearchProviderId,
 } from "../../shared/webSearch";
 import type { AppSettings } from "../../shared/settings";
-
-const RESET_ICON = <RefreshCw size={12} />;
 
 type TestResult =
   | { status: "idle" }
@@ -82,109 +81,77 @@ export default function WebSearchSettingsSection({
     }
   };
 
+  const urlField = getApiUrlFieldName(cfg.provider);
+  const url = cfg[urlField] ?? "";
+  const customUrl = !!url.trim() && url.trim() !== meta.defaultApiUrl;
+
   return (
-    <section className="settings-section">
-      <p className="field-hint">
-        智能体调用 WebSearch 工具时使用的网络搜索服务。
-      </p>
-
-      <div className="field">
-        <label>提供商</label>
-        <Radio
-          value={cfg.provider}
-          direction="vertical"
-          onChange={(value) => {
-            updateCfg({ provider: value as WebSearchProviderId });
-            setTestResult({ status: "idle" });
-          }}
-          options={WEB_SEARCH_PROVIDERS.map((p) => ({
-            value: p.id,
-            label: (
-              <span className="radio-option-label">
-                {p.label}
-                <small className="radio-desc">{p.description}</small>
-              </span>
-            ),
-          }))}
-        />
+    <section>
+      <div className="settings-rows">
+        <SettingRow label="提供商" icon={Globe} labelId="search-provider" hint={meta.description}>
+          <Select
+            aria-labelledby="search-provider"
+            value={cfg.provider}
+            onChange={(value) => {
+              updateCfg({ provider: value as WebSearchProviderId });
+              setTestResult({ status: "idle" });
+            }}
+            options={WEB_SEARCH_PROVIDERS.map(({ id, label }) => ({ key: id, label }))}
+          />
+        </SettingRow>
+        {meta.requiresApiKey && meta.apiKeyLabel && (
+          <SettingRow icon={KeyRound} label={meta.apiKeyLabel} htmlFor="search-api-key" hint="密钥保存在本机。">
+            <div className="field-with-action">
+              <Input id="search-api-key" type="password" value={cfg[getApiKeyFieldName(cfg.provider)] || ""} onChange={(e) =>
+                updateCfg({
+                  [getApiKeyFieldName(cfg.provider)]: e.target.value,
+                } as Partial<WebSearchConfig>)
+              } placeholder={meta.apiKeyPlaceholder} autoComplete="off" />
+              <Button variant="outline" size="sm" className={`settings-check-btn${testResult.status === "success" ? " success" : ""}${testResult.status === "error" ? " failed" : ""}`} onClick={() => void handleTest()} disabled={!isTestable || testResult.status === "loading"} title="检测 API Key 是否可用">
+                {testResult.status === "loading" ? "检测中…" : "检测"}
+              </Button>
+            </div>
+          </SettingRow>
+        )}
+        <SettingRow icon={Link} label={meta.apiUrlLabel} htmlFor="search-api-url"
+          hint={customUrl ? "默认地址 " + meta.defaultApiUrl : cfg.provider === "duckduckgo" ? "此提供商使用固定端点。" : undefined}>
+          <Input id="search-api-url" type="url" readOnly={cfg.provider === "duckduckgo"} value={url} placeholder={meta.apiUrlPlaceholder}
+            onChange={(event) => updateCfg({ [urlField]: event.target.value })} />
+        </SettingRow>
       </div>
-
-      {meta.requiresApiKey && meta.apiKeyLabel && (
-        <div className="field">
-          <label>{meta.apiKeyLabel}</label>
-          <div className="field-with-action">
-            <Input type="password" value={cfg[getApiKeyFieldName(cfg.provider)] || ""} onChange={(e) =>
-              updateCfg({
-                [getApiKeyFieldName(cfg.provider)]: e.target.value,
-              } as Partial<WebSearchConfig>)
-            } placeholder={meta.apiKeyPlaceholder} autoComplete="off" />
-            <Button variant="outline" size="sm" className={`settings-check-btn${testResult.status === "success" ? " success" : ""}${testResult.status === "error" ? " failed" : ""}`} onClick={() => void handleTest()} disabled={!isTestable || testResult.status === "loading"} title="检测 API Key 是否可用">
-              {testResult.status === "loading" ? "检测中…" : "检测"}
-            </Button>
-          </div>
-          {testResult.status === "success" && (
-            <div
-              className="field-hint"
-              style={{ color: "var(--success)", marginTop: 6 }}
-            >
-              ✓ 检测通过，搜索到 {testResult.count} 条结果
-              {testResult.sample && (
-                <>
-                  <br />
-                  示例：
-                  <a
-                    href={testResult.sample.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    style={{ color: "inherit", textDecoration: "underline" }}
-                  >
-                    {testResult.sample.title.slice(0, 60)}
-                  </a>
-                </>
-              )}
-            </div>
+      <Button variant="outline" className="settings-reset-url" disabled={!customUrl && url === meta.defaultApiUrl}
+        title={meta.defaultApiUrl} onClick={() => updateCfg({ [urlField]: meta.defaultApiUrl })}>
+        <RotateCcw size={14} />恢复默认端点
+      </Button>
+      {testResult.status === "success" && (
+        <div
+          className="field-hint"
+          style={{ color: "var(--success)", marginTop: 6 }}
+        >
+          ✓ 检测通过，搜索到 {testResult.count} 条结果
+          {testResult.sample && (
+            <>
+              <br />
+              示例：
+              <a
+                href={testResult.sample.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ color: "inherit", textDecoration: "underline" }}
+              >
+                {testResult.sample.title.slice(0, 60)}
+              </a>
+            </>
           )}
-          {testResult.status === "error" && (
-            <div
-              className="field-hint"
-              style={{ color: "var(--rust)", marginTop: 6 }}
-            >
-              ✗ 检测失败：{testResult.error}
-            </div>
-          )}
-          <p className="field-hint" style={{ marginTop: 4 }}>
-            仅存储在本地，不会上传到任何服务器。
-          </p>
         </div>
       )}
-
-      {cfg.provider !== "duckduckgo" && (cfg.provider === "searxng" ? (
-        <ApiUrlField
-          label="实例 URL"
-          value={cfg.searxngUrl || ""}
-          defaultValue={meta.defaultApiUrl}
-          placeholder={meta.apiUrlPlaceholder}
-          onChange={(v) => updateCfg({ searxngUrl: v })}
-          onReset={() => updateCfg({ searxngUrl: meta.defaultApiUrl })}
-        />
-      ) : (
-        <ApiUrlField
-          label={meta.apiUrlLabel}
-          value={cfg[getApiUrlFieldName(cfg.provider)] || ""}
-          defaultValue={meta.defaultApiUrl}
-          placeholder={meta.apiUrlPlaceholder}
-          onChange={(v) => {
-            updateCfg({ [getApiUrlFieldName(cfg.provider)]: v } as Partial<WebSearchConfig>);
-          }}
-          onReset={() => {
-            updateCfg({ [getApiUrlFieldName(cfg.provider)]: meta.defaultApiUrl } as Partial<WebSearchConfig>);
-          }}
-        />
-      ))}
-      {cfg.provider === "duckduckgo" && cfg.duckduckgoApiUrl !== meta.defaultApiUrl && (
-        <Button variant="outline" size="sm" onClick={() => updateCfg({ duckduckgoApiUrl: meta.defaultApiUrl })}>
-          恢复 DuckDuckGo 默认端点
-        </Button>
+      {testResult.status === "error" && (
+        <div
+          className="field-hint"
+          style={{ color: "var(--rust)", marginTop: 6 }}
+        >
+          ✗ 检测失败：{testResult.error}
+        </div>
       )}
     </section>
   );
@@ -193,44 +160,6 @@ export default function WebSearchSettingsSection({
 interface Props {
   settings: AppSettings;
   onChange: (patch: Partial<AppSettings>) => void;
-}
-
-interface ApiUrlFieldProps {
-  label: string;
-  value: string;
-  defaultValue: string;
-  placeholder: string;
-  onChange: (v: string) => void;
-  onReset: () => void;
-}
-
-function ApiUrlField({ label, value, defaultValue, placeholder, onChange, onReset }: ApiUrlFieldProps) {
-  const normalizedValue = (value || "").trim();
-  const normalizedDefault = (defaultValue || "").trim();
-  const isCustom =
-    !!normalizedValue && normalizedValue !== normalizedDefault;
-  return (
-    <div className="field">
-      <label>
-        {label}
-        {isCustom && (
-          <span
-            className="field-hint"
-            style={{ marginLeft: 8, color: "var(--amber)", fontWeight: 400 }}
-          >
-            （已自定义）
-          </span>
-        )}
-      </label>
-      <div className="field-with-action">
-        <Input type="url" value={value || ""} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} />
-        <Button variant="ghost" size="sm" className="field-icon-btn" onClick={onReset} title={`恢复默认值 ${defaultValue}`} disabled={!isCustom} aria-label="恢复默认 URL">{RESET_ICON}</Button>
-      </div>
-      <p className="field-hint">
-        默认：<code>{defaultValue}</code>
-      </p>
-    </div>
-  );
 }
 
 function getApiKeyFieldName(id: WebSearchProviderId): keyof WebSearchConfig {
@@ -244,13 +173,11 @@ function getApiKeyFieldName(id: WebSearchProviderId): keyof WebSearchConfig {
   }
 }
 
-function getApiUrlFieldName(id: WebSearchProviderId): keyof WebSearchConfig {
+function getApiUrlFieldName(id: WebSearchProviderId) {
   switch (id) {
-    case "tavily":
-      return "tavilyApiUrl";
-    case "brave":
-      return "braveApiUrl";
-    default:
-      return "tavilyApiUrl";
+    case "duckduckgo": return "duckduckgoApiUrl";
+    case "searxng": return "searxngUrl";
+    case "tavily": return "tavilyApiUrl";
+    case "brave": return "braveApiUrl";
   }
 }

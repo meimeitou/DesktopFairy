@@ -1,12 +1,21 @@
 .command-palette-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 40;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  margin: 0;
+  color: inherit;
   display: flex;
   justify-content: center;
   padding-top: 12vh;
   background: var(--overlay);
 }
+
+.command-palette-backdrop::backdrop { background: transparent; }
 
 .command-palette {
   width: min(560px, calc(100vw - 32px));

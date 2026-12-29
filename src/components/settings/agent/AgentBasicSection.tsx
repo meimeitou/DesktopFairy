@@ -1,13 +1,15 @@
+import { Upload } from "lucide-react";
 import { Button, Input } from "@cherrystudio/ui";
 import AgentAvatar from "../../AgentAvatar";
 
 import { useMemo } from "react";
 import { FieldHead } from "../../HintTip";
+import Select from "../../Select";
 import ModelSelector from "../../ModelSelector";
 import type { AppSettings } from "../../../shared/settings";
 import { getSelectableModelItems } from "../../../shared/settings";
 import type { AgentConfig } from "../../../shared/agent";
-import { AGENT_AVATARS } from "../../../shared/agentAvatar";
+import { AGENT_AVATARS, AGENT_ICONS, DEFAULT_AGENT_AVATAR } from "../../../shared/agentAvatar";
 
 const api = window.electronAPI;
 
@@ -71,13 +73,26 @@ export default function AgentBasicSection({
     }
   };
 
+  const avatarButton = ({ id, name }: { id: string; name: string }) => (
+      <button
+        key={id}
+        type="button"
+        title={name}
+        aria-label={name}
+        aria-pressed={agent.avatar === id}
+        onClick={() => onChange({ avatar: id })}
+      >
+        <AgentAvatar avatar={id} />
+      </button>
+  );
+
   return (
     <section className="settings-section agent-subsection">
       <div className="agent-identity">
         <div className="agent-identity-portrait">
           <AgentAvatar avatar={agent.avatar} seed={agent.id} tile className="agent-avatar-preview" />
           <Button variant="outline" size="sm" disabled={!agent.id} title={agent.id ? undefined : "智能体尚未就绪，暂时不能上传头像"} onClick={() => void selectAvatarImage()}>
-            上传图片
+            <Upload size={14} /> 上传图片
           </Button>
         </div>
 
@@ -91,7 +106,7 @@ export default function AgentBasicSection({
             <FieldHead htmlFor="agent-desc">描述</FieldHead>
             <textarea
               id="agent-desc"
-              rows={2}
+              rows={1}
               value={agent.description}
               onChange={(e) => onChange({ description: e.target.value })}
               placeholder="简短描述智能体的用途"
@@ -103,19 +118,12 @@ export default function AgentBasicSection({
       <div className="field">
         <FieldHead>内置头像</FieldHead>
         <div className="agent-avatar-options" role="group" aria-label="内置头像">
-          {AGENT_AVATARS.map(({ id, name }) => (
-            <button
-              key={id}
-              type="button"
-              title={name}
-              aria-label={name}
-              aria-pressed={agent.avatar === id}
-              onClick={() => onChange({ avatar: id })}
-            >
-              <AgentAvatar avatar={id} />
-            </button>
-          ))}
+          {[{ id: DEFAULT_AGENT_AVATAR, name: "小精灵" }, ...AGENT_ICONS].map(avatarButton)}
         </div>
+        <details className="agent-legacy-avatars" open={AGENT_AVATARS.some(item => item.id === agent.avatar)}>
+          <summary>更多头像</summary>
+          <div className="agent-avatar-options">{AGENT_AVATARS.map(avatarButton)}</div>
+        </details>
       </div>
 
       <div className="field agent-backend-field">
@@ -127,15 +135,27 @@ export default function AgentBasicSection({
             请先在「AI 模型」中启用并配置 Provider。
           </p>
         ) : (
-          <ModelSelector
-            models={providerItems.map((i) => i.value)}
-            value={compound}
-            onChange={handleModelCompound}
-            allowCustom={false}
-            modelLabels={Object.fromEntries(
-              providerItems.map((i) => [i.value, i.label]),
-            )}
-          />
+          <>
+            <div className="agent-model-fields">
+              <Select
+                aria-label="服务商"
+                options={providerOptions.filter(p => p.models.length).map(p => ({ key: p.id, label: p.name }))}
+                value={selectedProvider?.id ?? ""}
+                onChange={id => {
+                  const first = providerItems.find(item => item.providerId === id);
+                  if (first) handleModelCompound(first.value);
+                }}
+              />
+              <ModelSelector
+                models={modelsForProvider}
+                value={selectedItem?.modelName ?? ""}
+                onChange={modelName => onChange({ providerId: selectedProvider.id, modelName })}
+                allowCustom={false}
+              />
+            </div>
+            <p className="field-hint field-hint--after">用于当前智能体的对话和工具调用。</p>
+            <p className="agent-model-help">服务商和可用模型可在「设置 → AI 模型」中管理。</p>
+          </>
         )}
         {!selectionValid && providerItems.length > 0 ? (
           <p className="field-hint field-hint--after warn">

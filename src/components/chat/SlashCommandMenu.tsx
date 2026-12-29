@@ -1,3 +1,4 @@
+import { useAnchoredPanel } from "../../hooks/useAnchoredPanel";
 import { Server } from "lucide-react";
 import { Button } from "@cherrystudio/ui";
 import { useLayoutEffect, useRef } from "react";
@@ -17,6 +18,7 @@ interface Props {
 
 export default function SlashCommandMenu({ title, commands, activeIndex, menuId, scrollActiveIntoView = true, onActiveIndexChange, onSelect }: Props) {
   const listRef = useRef<HTMLUListElement>(null);
+  const panelRef = useAnchoredPanel(true, { maxWidth: 480, maxHeight: 440, gap: 8 });
   const active = commands[activeIndex];
   useLayoutEffect(() => {
     if (!scrollActiveIntoView) return;
@@ -34,7 +36,7 @@ export default function SlashCommandMenu({ title, commands, activeIndex, menuId,
   }, [activeIndex, commands, scrollActiveIntoView]);
 
   return (
-    <div className="slash-menu slash-menu-up">
+    <div ref={panelRef} className="slash-menu slash-menu-up">
       <div className="slash-menu-header"><span>{title}</span><span>↑↓ 切换 · Enter 选择 · Esc 关闭</span></div>
       <ul className="slash-menu-list" ref={listRef} id={menuId} role="listbox" aria-label={title}>
         {commands.length === 0 ? <li className="slash-menu-empty" role="presentation">无匹配项，可继续输入或按 Esc 关闭。</li> : commands.map((cmd, i) => (

@@ -1,6 +1,7 @@
 const { randomUUID } = require('node:crypto');
 const { stripVTControlCharacters } = require('node:util');
 const { createTerminalCommandHistory } = require('./terminalCommandHistory.cjs');
+const { MAX_BASH_TIMEOUT_SEC } = require('./bashTimeout.cjs');
 
 const { createTerminalControl, TerminalBusyError } = require('./terminalControl.cjs');
 const tabs = new WeakMap();
@@ -173,7 +174,7 @@ async function runCommand(session, command, timeout, signal, guard, toolCallId, 
         clearTimeout(cap.timer);
         cap.timer = setTimeout(() => {
           if (session.capture === cap) interrupt(session, 'timed-out');
-        }, Math.max(5000, Math.min(Number(timeout) || 60000, 600000)));
+        }, Math.max(5000, Math.min(Number(timeout) || 60000, MAX_BASH_TIMEOUT_SEC * 1000)));
       },
     };
     session.capture = cap;

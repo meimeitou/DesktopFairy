@@ -1,3 +1,4 @@
+import { BookOpen, Clipboard, Copy, CopyPlus, ListPlus, Locate, MessageSquare, SquareTerminal, Star, Stethoscope } from "lucide-react";
 import { chooseReferenceTarget } from "../../shared/conversationReference";
 import { useTerminalMenu } from "./useTerminalMenu";
 import { useState } from "react";
@@ -53,28 +54,28 @@ export default function TerminalBlockMenu({ blocks, chosen, toggle, prepare, foc
       </> : <>
         {row ? <>
           {menu.source !== "history" && <>
-            <button disabled={missing} onClick={() => read("command")}>复制命令</button>
-            <button disabled={row.commandCompleteness !== "complete"} onClick={() => { close(); favorite(commandId); }}>收藏命令</button>
+            <button disabled={missing} onClick={() => read("command")}><Copy size={15}/>复制命令</button>
+            <button disabled={row.commandCompleteness !== "complete"} onClick={() => { close(); favorite(commandId); }}><Star size={15}/>收藏命令</button>
           </>}
-          <button onClick={() => read("output")}>复制输出</button>
-          <button disabled={missing} onClick={() => read("both")}>复制命令及输出</button>
+          <button onClick={() => read("output")}><Clipboard size={15}/>复制输出</button>
+          <button disabled={missing} onClick={() => read("both")}><CopyPlus size={15}/>复制命令及输出</button>
           <hr/>
           <button disabled={row.status === "running"} onClick={() => {
             close();
             chooseReferenceTarget({destination:"desktop", tabId, sessionId, commandId, title:"命令与输出"});
           }}>引用到智能体…</button>
-          <button disabled={missing} onClick={() => { close(); prepare(commandId, true); }}>解释命令</button>
-          <button onClick={() => { close(); prepare(commandId, false); }}>分析输出</button>
-          <button onClick={() => { close(); toggle(commandId); }}>{chosen ? "移出排障" : "加入排障"}</button>
+          <button disabled={missing} onClick={() => { close(); prepare(commandId, true); }}><BookOpen size={15}/>解释命令</button>
+          <button onClick={() => { close(); prepare(commandId, false); }}><Stethoscope size={15}/>分析输出</button>
+          <button onClick={() => { close(); toggle(commandId); }}><ListPlus size={15}/>{chosen ? "移出排障" : "加入排障"}</button>
           {menu.source !== "history" && <>
             <hr/>
             <button disabled={row.commandCompleteness !== "complete" || blocks.state?.activity !== "ready"}
-              onClick={() => read("command", true)}>填入终端</button>
+              onClick={() => read("command", true)}><SquareTerminal size={15}/>填入终端</button>
             {row.commandCompleteness !== "complete" && <p>命令记录不完整，无法填入</p>}
           </>}
         </> : <p>{block?.row.status === "running" ? "命令仍在运行" : "记录已过期，仅保留定位"}</p>}
-        {block && menu.source === "block" && <button onClick={() => { close(); blocks.reveal(commandId); }}>{block.outputOnly ? "定位输出" : "定位命令"}</button>}
-        {block?.link && menu.source !== "multi" && <button onClick={() => { close(); locateBlock(block.link!, "chat"); }}>查看关联对话</button>}
+        {block && menu.source === "block" && <button onClick={() => { close(); blocks.reveal(commandId); }}><Locate size={15}/>{block.outputOnly ? "定位输出" : "定位命令"}</button>}
+        {block?.link && menu.source !== "multi" && <button onClick={() => { close(); locateBlock(block.link!, "chat"); }}><MessageSquare size={15}/>查看关联对话</button>}
       </>}
     </div>
   </div>, document.body);

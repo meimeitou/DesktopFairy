@@ -1,3 +1,4 @@
+import type { MemoryRequest } from "../../../shared/piMemory";
 import type { ChatMsg } from "../../../shared/chatMessages";
 import { getToolInput } from "./toolUtils";
 
@@ -68,6 +69,17 @@ export function parseAskUserQuestions(msg: Pick<ChatMsg, "toolName" | "toolArgs"
     });
   }
   return out;
+}
+
+export function getMemoryQuestion(msg?: ChatMsg) {
+  if (!msg?.toolCallId?.startsWith("df-memory-ask-") || msg.toolName !== "AskUserQuestion") return;
+  const questions = parseAskUserQuestions(msg);
+  const q = questions[0];
+  if (questions.length !== 1 || !q.extensionDialog || q.secret) return;
+  const input = getToolInput(msg.toolName, msg.toolArgs);
+  const request = (input.questions as { memory?: MemoryRequest }[])?.[0]?.memory;
+  if (request && typeof request.text === "string" && typeof request.label === "string" &&
+    ["global", "agent", "project", "host"].includes(request.scope)) return { question: q.question, request };
 }
 
 export function encodeSecretAnswer(question: QuestionItem, password: string, useDefault: boolean): string {

@@ -174,7 +174,7 @@ export default function KnowledgePage({ isActive = true, hideSidebar = false }: 
         <nav className="vault-list">
           {bases.map((vault) => <div key={vault.id} className={`vault-list-item${current?.id === vault.id ? " active" : ""}`}>
             <Button variant="ghost" className="vault-list-item-select" aria-pressed={current?.id === vault.id} onClick={() => setSelected(vault.id)}>
-              <Folder size={18} /><span><strong>{vault.name}</strong><small>{vault.fileCount.toLocaleString()} 篇笔记 · {STATUS[vault.state]}</small></span>
+              <Folder className="vault-folder" size={18} /><span><strong>{vault.name}</strong><small>{vault.fileCount.toLocaleString()} 篇笔记 · {STATUS[vault.state]}</small></span>
             </Button>
             <Button variant="ghost" className="vault-item-action vault-open-item" title={`在 Obsidian 中打开${vault.name}`} aria-label={`在 Obsidian 中打开${vault.name}`} disabled={busy} onClick={() => void mutate(() => api.invoke("knowledge:open_vault", { baseId: vault.id }))}><Book size={15} /></Button>
             <Button variant="ghost" className="vault-item-action vault-item-settings" title={`设置${vault.name}`} aria-label={`设置${vault.name}`} disabled={busy} onClick={() => { setError(""); setSettingsVault(vault); }}><Settings size={15} /></Button>
@@ -194,7 +194,7 @@ export default function KnowledgePage({ isActive = true, hideSidebar = false }: 
               <Button variant="ghost" size="sm" disabled={busy} onClick={() => { setError(""); setSettingsVault(current); }}>目录设置</Button>
               <Button variant="ghost" size="sm" disabled={busy} onClick={() => void remove(current)}>移除挂载</Button></div>
           </header>
-          <div className="vault-status" role="status"><span>{STATUS[current.state]}</span><span>{current.fileCount.toLocaleString()} 篇笔记</span>
+          <div className="vault-status" data-state={current.state} role="status"><span>{STATUS[current.state]}</span><span>{current.fileCount.toLocaleString()} 篇笔记</span>
             {current.state === "indexing" ? <span>已检查 {current.processed?.toLocaleString() ?? 0} 个文件</span> : current.updatedAt ? <span>上次同步 {new Date(current.updatedAt).toLocaleTimeString()}</span> : null}
           </div>
           {current.errors.length > 0 && <details className="vault-errors"><summary>{current.errors.length} 条索引提示</summary><ul>{current.errors.map((item, i) => <li key={i}>{item}</li>)}</ul></details>}

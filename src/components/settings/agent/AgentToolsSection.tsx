@@ -1,5 +1,5 @@
+import { Network, Search } from "lucide-react";
 import { Input } from "@cherrystudio/ui";
-import Select from "../../Select";
 
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import HintTip from "../../HintTip";
@@ -151,19 +151,17 @@ export default function AgentToolsSection({
           {unified && (
             <div className="field agent-environment-preview">
               <label id={environmentLabelId}>环境预览</label>
-              <Select aria-labelledby={environmentLabelId} value={context}
-                onChange={(value) => setPreviewContext(value as AgentEnvironment)}
-                options={[
-                  { key: "local", label: "普通对话" },
-                  { key: "terminal", label: "绑定终端" },
-                ]}
-              />
+              <div className="iris-segments" role="group" aria-labelledby={environmentLabelId}>
+                <button type="button" aria-pressed={context === "local"} onClick={() => setPreviewContext("local")}>普通对话</button>
+                <button type="button" aria-pressed={context === "terminal"} onClick={() => setPreviewContext("terminal")}>绑定终端</button>
+              </div>
               <p>工具偏好在各环境共用；SSH 文件工具始终作用于绑定主机和配置账号。</p>
             </div>
           )}
           <div className="agent-tool-search-row">
             <div className="field agent-tool-search">
-              <Input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="搜索…" aria-label="搜索内置工具" />
+              <Search size={15} aria-hidden />
+              <Input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="搜索内置工具" aria-label="搜索内置工具" />
             </div>
             <HintTip
               tip={
@@ -208,28 +206,17 @@ export default function AgentToolsSection({
           {loadingMcp ? (
             <p className="agent-status-line">正在加载 MCP 服务器…</p>
           ) : (
-            <div className="agent-catalog-block">
-              <div className="agent-catalog-head">
-                <span className="agent-catalog-head-label">
-                  绑定到智能体
-                  <HintTip tip="仅已启用的 MCP 会出现在这里。服务器的添加与全局启停请在「设置 → 工具」中操作。" />
-                </span>
-              </div>
-              <div className="agent-catalog-body">
-                {mcpBindItems.length === 0 ? (
-                  <p className="agent-catalog-empty">
-                    暂无可用 MCP。请先在「设置 → 工具」中添加并启用服务器。
-                  </p>
-                ) : (
-                  <AgentCatalogToggleList
-                    items={mcpBindItems}
-                    enabledIds={boundMcpIds}
-                    onToggle={toggleMcpBinding}
-                    emptyLabel="暂无 MCP"
-                  />
-                )}
-              </div>
-            </div>
+            <>
+              <p className="agent-section-summary">绑定已启用的 MCP 服务器。全局启停在「设置 → 工具」中管理。</p>
+              <AgentCatalogToggleList
+                layout="card"
+                icon={Network}
+                items={mcpBindItems}
+                enabledIds={boundMcpIds}
+                onToggle={toggleMcpBinding}
+                emptyLabel="暂无可用 MCP。请先在「设置 → 工具」中添加并启用服务器。"
+              />
+            </>
           )}
         </div>
       )}

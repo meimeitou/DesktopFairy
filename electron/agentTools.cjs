@@ -10,15 +10,6 @@ const {
   waitForToolApproval,
 } = require('./agentToolApproval.cjs');
 
-function parseCommandString(commandStr) {
-  const parts = String(commandStr || '')
-    .match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g);
-  if (!parts || parts.length === 0) return { cmd: '', args: [] };
-  const cmd = parts[0].replace(/^["']|["']$/g, '');
-  const args = parts.slice(1).map((p) => p.replace(/^["']|["']$/g, ''));
-  return { cmd, args };
-}
-
 function emitToolEvent(deps, patch) {
   deps.safeSend?.('agent:stream:tool', {
     requestId: deps.requestId,
@@ -28,6 +19,36 @@ function emitToolEvent(deps, patch) {
 
 function isAutomatic(deps) {
   return resolveToolApprovalMode(deps.agentConfig) === 'bypass' || deps.getBypassApproval?.() === true;
+}
+
+/**
+ * Detect a sudo invocation even when the model obfuscates the spelling
+ * (`su\do`, `sud""o`, `env sudo …`, `$(echo sudo) …`). Strip backslash
+ * escapes and unquoted quote pairs first; a literal check then catches
+ * what the plain-text regex would miss. Variable/命令替换 cases where the
+ * word never appears are not matched — the decision model remains the
+ * second line of defense for those.
+ */
+function commandMentionsSudo(command) {
+  const text = String(command || '');
+  if (!text) return false;
+  // Fast path: no 's' near any obfuscation → nothing to find.
+  if (!/\bsudo\b/.test(text) && !/['"\\s]/.test(text)) return false;
+  let decoded = '';
+  let quote = null;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === quote) quote = null; // close quote — content dropped is fine, word remains outside
+      else decoded += ch;
+      continue;
+    }
+    if (ch === "'" || ch === '"') { quote = ch; continue; }
+    if (ch === '\\' && i + 1 < text.length) { decoded += text[i + 1]; i += 1; continue; }
+    decoded += ch;
+  }
+  if (quote) decoded += ' '; // unterminated quote — treat as separator
+  return /\bsudo\b/.test(decoded);
 }
 
 async function requestInlineToolApproval(toolCall, deps, args, rawArgs, { force = false, message } = {}) {
@@ -499,12 +520,16 @@ async function executeAgentTool(toolCall, deps) {
   const terminalAssistant = ['terminal', 'terminal-remote', 'host', 'terminal-local'].includes(deps.context);
   const commandTool = name === 'bash' || name === 'ssh_exec' || name === 'Terminal';
   const smartMode = deps.agentConfig?.chatMode === 'smart';
-  const explicitSudo = smartMode && commandTool && /\bsudo\b/.test(args.command);
+  const explicitSudo = smartMode && commandTool && commandMentionsSudo(args.command);
   const sensitiveOperation = hostForce || Boolean(sudoTarget) || explicitSudo;
   const childShell = name === 'Terminal' && commands?.inChild;
   const force = childShell || (sensitiveOperation && !terminalAssistant) || (smartMode && hostForce);
   const approvalMode = resolveToolApprovalMode(deps.agentConfig);
   const smart = deps.agentConfig?.chatMode === 'smart' && !deps.smartApproval?.fallback;
+  // deps.bypassApproval is a test-only injection point: it bypasses tool
+  // approval cards without flipping isAutomatic, so host confirmation and
+  // AskUserQuestion still run. Production auto-approval flows through
+  // getBypassApproval (full-auto / task-auto), which isAutomatic already reads.
   const automatic = isAutomatic(deps) || (!smartMode && deps.bypassApproval && !force);
   const smartBrowserPrompt = smart && (
     name === 'browser_navigate' || (name === 'browser_tabs' && args.action !== 'list') ||
@@ -514,7 +539,8 @@ async function executeAgentTool(toolCall, deps) {
   let approvalMessage;
   let smartAllowed = false;
   if (smart && needsApproval && !sensitiveOperation && !childShell) {
-    const { assessSmartCommand, mayAutoApproveSmartWrite, terminalReady } = require('./ai/smartToolApproval.cjs');
+    const { assessSmartCommand, mayAutoApproveSmartWrite, mayAutoApproveSmartBrowser, terminalReady } =
+      require('./ai/smartToolApproval.cjs');
     if (commandTool) {
       if (name === 'ssh_exec' && !hostOperation) {
         approvalMessage = '无法锁定 SSH 目标主机，请确认后执行。';
@@ -525,6 +551,9 @@ async function executeAgentTool(toolCall, deps) {
       } else {
         smartAllowed = true;
       }
+    } else if (smartBrowserPrompt) {
+      smartAllowed = await mayAutoApproveSmartBrowser(name, args, deps);
+      if (!smartAllowed) approvalMessage = '决策模型未能确认该浏览器操作低风险，请确认后执行。';
     } else {
       smartAllowed = await mayAutoApproveSmartWrite(name, args, deps);
     }
@@ -634,7 +663,7 @@ async function executeAgentTool(toolCall, deps) {
 }
 
 module.exports = {
-  parseCommandString,
   executeAgentTool,
   requestInlineToolApproval,
+  commandMentionsSudo,
 };

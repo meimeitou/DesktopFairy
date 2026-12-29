@@ -21,6 +21,7 @@ function stripSceneGatedTools(agent) {
     ? Object.fromEntries(Object.entries(agent.toolOverrides).filter(([id]) => id !== 'Terminal'))
     : agent.toolOverrides;
   const next = { ...agent, disabledToolIds };
+  delete next.user;
   if (toolOverrides) next.toolOverrides = toolOverrides;
   if (agent.id === PERSONAL_ASSISTANT_ID && !next.toolOverrides) next.toolOverrides = {};
   return next;
@@ -32,6 +33,10 @@ function migrateTerminalSettings(settings) {
   next.agents = agents.filter((agent) => agent && !isLegacyAssistant(agent)).map(stripSceneGatedTools);
   if (LEGACY_ASSISTANT_IDS.has(next.activeChatAgentId)) {
     next.activeChatAgentId = PERSONAL_ASSISTANT_ID;
+  }
+  if (next.agent && typeof next.agent === 'object') {
+    next.agent = { ...next.agent };
+    delete next.agent.user;
   }
   delete next.terminalAgentId;
   delete next.terminalAssistantMigrationSource;

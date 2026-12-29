@@ -1,6 +1,7 @@
+import type { TerminalBinding } from "./chatSession";
 import type { SidebarGroup, SidebarItem } from "../components/terminal/terminalSidebarGroups";
 
-export type WorkspaceContentSurface = "chat" | "terminal" | "knowledge";
+export type WorkspaceContentSurface = "chat" | "terminal" | "knowledge" | "pi";
 export type WorkspaceSurface = WorkspaceContentSurface | "browser";
 
 export interface ChatRailTopic {
@@ -10,6 +11,8 @@ export interface ChatRailTopic {
   updatedAt: number;
   orderKey: number;
   terminalTabId?: string;
+  terminalBinding?: TerminalBinding;
+  hasHistory?: boolean;
 }
 
 export interface ChatRailSnapshot {
@@ -36,6 +39,7 @@ export interface WorkspaceNavState {
   chat: ChatRailSnapshot;
   terminal: TerminalRailSnapshot;
   knowledgeId: string | null;
+  showPiMemory?: boolean;
 }
 
 const listeners = new Set<() => void>();
@@ -135,6 +139,25 @@ export function showBrowserSurface() {
 
 export function leaveBrowserSurface() {
   showWorkspaceSurface(state.lastContentSurface);
+}
+
+export function createAgentTopic(agentId: string) {
+  window.dispatchEvent(new CustomEvent("chat:create-topic", { detail: agentId }));
+}
+
+export function openCreatedChatTopic(topic: ChatRailTopic) {
+  // ChatPage 的 effect 稍后才会发布列表。切页前先同步新选中项，避免恢复后台的旧对话。
+  const { chat } = state;
+  patchWorkspaceNav({
+    surface: "chat",
+    settingsOpen: false,
+    chat: {
+      ...chat,
+      topics: chat.topics.some(item => item.id === topic.id) ? chat.topics : [...chat.topics, topic],
+      activeTopicId: topic.id,
+    },
+  });
+  window.dispatchEvent(new CustomEvent("workspace:open-tab", { detail: { kind: "chat", refId: topic.id } }));
 }
 
 export function selectChatTopic(topicId: string) {

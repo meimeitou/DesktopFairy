@@ -460,6 +460,7 @@
 }
 
 .terminal-instances-wrapper {
+  container-type: size;
   flex: 1;
   min-height: 0;
   position: relative;
@@ -471,8 +472,7 @@
   left: 0;
   width: 100%;
   height: 100%;
-  --terminal-bg: #282c34;
-  --terminal-bar-height: 28px;
+  --terminal-bar-height: 45px;
   display: flex;
   flex-direction: column;
   background: var(--terminal-bg);
@@ -541,7 +541,7 @@
   grid-template-columns: 22px minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   gap: 2px;
-  padding: 6px 6px 4px 2px;
+  padding: 15px 12px 8px 10px;
 }
 
 /* FitAddon 用这个元素的 border-box 算行列，所以这里不能再加 padding。 */
@@ -575,13 +575,13 @@
 /* SSH 连接选择器 popover — position: fixed 由内联样式注入，锚定到左栏按钮右侧。
    避开浮层被父级 overflow 裁切。 */
 .ssh-picker {
-  width: 320px;
+  width: min(320px, 100vw - 24px);
   max-height: 420px;
   display: flex;
   flex-direction: column;
   background: var(--content-bg);
   border: 1px solid var(--hairline);
-  border-radius: var(--radius-base);
+  border-radius: 14px;
   box-shadow: var(--shadow-lg);
   z-index: 50;
   overflow: hidden;
@@ -660,7 +660,7 @@
   border-radius: 5px;
 }
 
-.ssh-picker-agent-label .agent-avatar-tile svg {
+.ssh-picker-agent-label .agent-avatar-tile > svg {
   width: 100%;
   height: 100%;
 }
@@ -675,11 +675,11 @@
   z-index: 1002; /* Above the centered handoff picker. */
   width: var(--radix-select-trigger-width);
   max-height: min(280px, var(--radix-select-content-available-height));
-  background: var(--ink-600);
+  background: var(--content-bg);
   color: var(--bone-100);
   border: 1px solid var(--hairline-strong);
   border-radius: var(--radius-base);
-  box-shadow: 0 9px 30px #000b, 0 1px 4px #0006;
+  box-shadow: var(--shadow-lg);
   translate: none;
   animation: none;
 }
@@ -762,7 +762,7 @@
   /* 禁止左右滑动：内容超宽一律截断省略，不产生横向滚动 */
   overflow-x: hidden;
   overscroll-behavior-x: contain;
-  padding: 4px 0;
+  padding: 5px;
 }
 
 .ssh-picker-section {
@@ -783,9 +783,9 @@
   width: 100%;
   height: auto;
   min-height: 36px;
-  padding: 7px 14px;
+  padding: 8px 10px;
   border: none;
-  border-radius: 0;
+  border-radius: 8px;
   background: transparent;
   box-shadow: none;
   color: var(--bone-300);
@@ -852,38 +852,6 @@
   text-align: center;
   font-size: 12px;
   color: var(--bone-600);
-}
-
-.ssh-picker .ssh-picker-footer {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-  width: 100%;
-  height: auto;
-  padding: 10px 14px;
-  border: none;
-  border-radius: 0;
-  border-top: 1px solid var(--hairline);
-  background: color-mix(in srgb, var(--bone-400) 6%, transparent);
-  box-shadow: none;
-  color: var(--persimmon-bright);
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: 0;
-  cursor: pointer;
-  transition: background 0.12s, color 0.12s;
-}
-
-.ssh-picker .ssh-picker-footer > span {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.ssh-picker-footer:hover {
-  background: var(--persimmon-soft);
-  color: var(--persimmon-bright);
 }
 
 /* 透明遮罩：点击浮层外部关闭（替代原来的全局 mousedown 监听） */
@@ -959,11 +927,11 @@
 /* 右键上下文菜单 — 与 .terminal-selection-tooltip 同一视觉语汇。 */
 .terminal-context-menu {
   position: fixed;
-  min-width: 168px;
-  padding: 4px;
+  min-width: 218px;
+  padding: 6px;
   background: var(--content-bg);
   border: 1px solid var(--hairline);
-  border-radius: var(--radius-base);
+  border-radius: 13px;
   box-shadow: var(--shadow-lg);
   user-select: none;
   z-index: 50;
@@ -975,17 +943,17 @@ button.terminal-context-menu-item {
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 8px;
+  gap: 11px;
   width: 100%;
-  height: 30px;
+  height: 35px;
   margin: 0;
   padding: 0 10px;
   border: none;
   border-radius: 6px;
   background: transparent;
-  color: var(--bone-300);
+  color: var(--bone-200);
   font-family: inherit;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   line-height: 1;
   text-align: left;
@@ -1007,8 +975,7 @@ button.terminal-context-menu-item {
 
 .terminal-context-menu-arrow {
   margin-left: auto;
-  color: var(--bone-600);
-  font-size: 10px;
+  color: var(--bone-500);
 }
 
 .terminal-context-menu-divider {
@@ -1038,7 +1005,7 @@ button.terminal-context-menu-item {
   right: 100%;
 }
 
-.terminal-context-menu.opens-up .terminal-context-submenu {
+.terminal-context-submenu.opens-up {
   top: auto;
   bottom: 0;
 }
@@ -1047,7 +1014,7 @@ button.terminal-context-menu-item {
   display: block;
 }
 
-.terminal-context-menu.opens-left button[aria-expanded] > .terminal-context-menu-arrow {
+.terminal-context-menu.opens-left .terminal-context-menu-arrow {
   transform: rotate(180deg);
 }
 
@@ -1056,8 +1023,8 @@ button.terminal-context-menu-item {
 }
 
 .terminal-quick > button[aria-expanded="true"] {
-  background: var(--persimmon-soft);
-  color: var(--bone-100);
+  background: var(--iris-tint);
+  color: var(--iris);
 }
 
 .terminal-quick > button[aria-expanded="true"] + .terminal-quick-list {
@@ -1140,17 +1107,17 @@ button.terminal-context-menu-item {
    与 .ssh-picker 同一视觉语汇：羊皮纸卡片 + 岛影 + 柿色焦点。 */
 .terminal-search-bar {
   position: absolute;
-  top: 6px;
-  right: 6px;
+  top: 10px;
+  right: 10px;
   max-width: calc(100% - 12px);
   z-index: 40;
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 5px 5px 5px 4px;
+  gap: 6px;
+  padding: 8px;
   background: var(--content-bg);
   border: 1px solid var(--hairline);
-  border-radius: var(--radius-base);
+  border-radius: 12px;
   box-shadow: var(--shadow-lg);
   animation: terminal-search-in 0.13s ease-out;
 }
@@ -1168,8 +1135,8 @@ button.terminal-context-menu-item {
 
 .terminal-search-input {
   min-width: 0;
-  width: 180px;
-  height: 26px;
+  width: 200px;
+  height: 30px;
   padding: 0 6px;
   background: transparent;
   border: none;
@@ -1335,41 +1302,6 @@ button.terminal-context-menu-item {
   letter-spacing: 0.6px;
 }
 
-.terminal-settings-tab .field-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 10px;
-}
-
-.terminal-settings-tab .field-row label {
-  flex: 0 0 80px;
-  font-size: 13px;
-  color: var(--bone-300);
-}
-
-/* 外观区四个字段全部是库控件（Input 胶囊 / df-select）。
-   库 Input 的皮肤在外层 wrapper（40px 深色胶囊），内层 input 保持透明；
-   df-select trigger 在 Select.css 已带完整皮肤，这里只做行内布局。 */
-.terminal-settings-tab .field-row input {
-  flex: 1;
-  min-width: 0;
-  background: transparent;
-  border: none;
-  color: var(--bone-100);
-  font-size: 13px;
-  outline: none;
-}
-
-.terminal-settings-tab .field-row input:focus {
-  outline: none;
-}
-
-.terminal-settings-tab .field-row .df-select {
-  flex: 1;
-  min-width: 0;
-}
-
 .terminal-settings-tab .link-btn {
   background: none;
   border: none;
@@ -1393,23 +1325,17 @@ button.terminal-context-menu-item {
   background: var(--rust-soft);
 }
 
-.terminal-settings-tab .about-text.secondary {
-  color: var(--bone-500);
-  font-size: 13px;
-  margin: 8px 0;
-}
 
-/* SSH 主机行：暖底上的白块，只靠底色分开，不描边。 */
 .ssh-host-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
+  gap: 14px;
+  padding: 18px 20px;
   margin-bottom: 0;
-  background: var(--ink-750);
+  background: var(--content-bg);
   border: none;
-  border-radius: 10px;
+  border-radius: 0;
   box-shadow: none;
   transition: background 0.12s;
 }
@@ -1421,45 +1347,29 @@ button.terminal-context-menu-item {
 .ssh-host-info {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .ssh-host-name {
-  font-size: 13px;
-  font-weight: 500;
+  font-size: 14px;
+  font-weight: 600;
   color: var(--bone-100);
 }
 
 .ssh-host-detail {
   font-size: 12px;
-  color: var(--bone-500);
-  font-family: var(--font-mono);
+  color: var(--bone-400);
+  font-family: inherit;
 }
 
 .ssh-host-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 10px;
   flex-shrink: 0;
-}
-
-.ssh-host-connect-btn {
-  padding: 4px 12px;
-  border: 1px solid color-mix(in srgb, var(--persimmon) 40%, transparent);
-  border-radius: 6px;
-  background: var(--persimmon-soft);
-  color: var(--persimmon-bright);
-  font-size: 12px;
-  font-weight: 600;
-  font-family: inherit;
-  cursor: pointer;
-  margin-right: 6px;
-  transition: background 0.12s, border-color 0.12s;
-}
-
-.ssh-host-connect-btn:hover {
-  background: color-mix(in srgb, var(--persimmon) 22%, transparent);
-  border-color: color-mix(in srgb, var(--persimmon) 60%, transparent);
 }
 
 .ssh-host-icon-btn {
@@ -1502,139 +1412,30 @@ button.terminal-context-menu-item {
   cursor: wait;
 }
 
-/* SSH 表单弹窗（编辑/添加/快速连接） */
-.ssh-modal-overlay {
-  position: absolute;
-  inset: 0;
-  background: var(--overlay); /* 与全局弹窗遮罩同值 */
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding: 0 16px 16px 16px;
-  z-index: 100;
-  animation: ssh-modal-fade-in 0.12s ease-out;
-}
-
-@keyframes ssh-modal-fade-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-.ssh-modal-card {
-  width: 480px;
-  max-width: 100%;
-  max-height: calc(100% - 16px);
-  display: flex;
-  flex-direction: column;
-  background: var(--content-bg);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-lg);
-  overflow: hidden;
-  animation: ssh-modal-slide-in 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-@keyframes ssh-modal-slide-in {
-  from {
-    opacity: 0;
-    transform: translateY(-100%);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.ssh-modal-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 14px 18px;
-  border-bottom: 1px solid var(--hairline);
-}
-
-.ssh-modal-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--bone-100);
-}
-
-.ssh-modal-close {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--bone-500);
-  cursor: pointer;
-  transition: background 0.12s, color 0.12s;
-}
-
-.ssh-modal-close:hover {
-  background: var(--hairline);
-  color: var(--bone-100);
-}
-
-.ssh-modal-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 16px 18px;
-}
-
-.ssh-modal-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 12px 18px;
-  border-top: 1px solid var(--hairline);
-}
-
-.ssh-modal-submit {
-  padding: 6px 16px;
-  border: none;
-  border-radius: 6px;
-  background: var(--persimmon);
-  color: var(--bone-100);
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.12s;
-}
-
-.ssh-modal-submit:hover {
-  background: var(--persimmon-bright);
-}
-
-
 .ssh-section-actions {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 9px;
   margin-bottom: 16px;
   padding-bottom: 0;
   border-bottom: none;
+  flex-wrap: wrap;
 }
 
 /* SSH 分组折叠 */
 .ssh-group {
-  margin-top: 14px;
+  margin-top: 26px;
 }
 
 .ssh-group-header {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 2px 8px 8px;
+  padding: 4px 0 14px;
   margin-top: 0;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 600;
-  color: var(--bone-400);
+  color: var(--bone-100);
   cursor: pointer;
   user-select: none;
 }
@@ -1657,8 +1458,10 @@ button.terminal-context-menu-item {
 }
 
 .ssh-group-name {
-  flex: 1;
-  color: var(--bone-300);
+  color: var(--bone-100);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .ssh-group-rename-input {
@@ -1699,18 +1502,25 @@ button.terminal-context-menu-item {
 }
 
 .ssh-group-count {
-  font-weight: 400;
-  color: var(--bone-600);
+  font-weight: 500;
+  color: var(--bone-400);
+  background: var(--menu-bg);
+  font-size: 12px;
+  min-width: 20px;
+  padding: 2px 5px;
+  border-radius: 5px;
+  text-align: center;
 }
 
 .ssh-group-hosts {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 4px;
-  background: var(--ink-800);
-  border: none;
+  gap: 0;
+  padding: 0;
+  background: var(--content-bg);
+  border: 1px solid var(--hairline);
   border-radius: 14px;
+  overflow: hidden;
 }
 
 .ssh-group-hosts.collapsed {
@@ -1731,7 +1541,7 @@ button.terminal-context-menu-item {
   color: var(--rust-bright);
 }
 
-/* 终端外观: Orca 设置行，标签在左、控件在右 */
+/* 终端外观 */
 .terminal-settings-tab .settings-section {
   padding: 4px 0 24px;
   border: none;
@@ -1756,7 +1566,7 @@ button.terminal-context-menu-item {
   justify-content: space-between;
   gap: 16px;
   margin: 0;
-  padding: 12px 0;
+  padding: 17px 0;
   border-top: 1px solid var(--settings-border, var(--hairline));
 }
 
@@ -1771,82 +1581,86 @@ button.terminal-context-menu-item {
   color: var(--bone-100);
 }
 
-.terminal-appearance-grid .field-row input,
-.terminal-appearance-grid .field-row .df-select {
-  flex: 0 1 20rem;
-  width: 20rem;
-  max-width: 100%;
+.terminal-appearance-grid label small {
+  display: block;
+  margin-top: 5px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--bone-400);
 }
 
-.terminal-settings-tab .terminal-appearance-grid .field-row input {
-  height: 32px;
+.terminal-appearance-grid .field-row > input,
+.terminal-font-picker {
+  flex: 0 1 300px;
+  min-width: 0;
+  max-width: 54%;
+}
+
+.terminal-font-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.terminal-appearance-grid .field-row input {
+  width: 100%;
+  height: 37px;
   padding: 4px 10px;
   border: 1px solid var(--hairline-strong);
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--bone-100) 4%, transparent);
+  border-radius: 9px;
+  background: var(--field-bg);
   color: var(--bone-100);
+  font-size: 13px;
 }
 
-.terminal-appearance-grid .field-row input[type="number"] {
-  flex-basis: 8rem;
-  width: 8rem;
-}
-
-/* SSH 主操作按钮(添加主机) */
-.ssh-primary-btn {
-  padding: 6px 14px;
-  border: 1px solid color-mix(in srgb, var(--persimmon) 40%, transparent);
-  border-radius: 7px;
-  background: var(--persimmon-soft);
-  color: var(--persimmon-bright);
-  font-size: 12px;
-  font-weight: 600;
-  font-family: inherit;
-  cursor: pointer;
-  transition: background 0.12s, border-color 0.12s;
-}
-
-.ssh-primary-btn:hover {
-  background: color-mix(in srgb, var(--persimmon) 22%, transparent);
-  border-color: color-mix(in srgb, var(--persimmon) 60%, transparent);
+.terminal-appearance-grid .field-row input:focus {
+  outline: none;
+  border-color: var(--iris);
+  box-shadow: var(--focus-ring);
 }
 
 /* SSH 表单弹窗（Cherry Dialog 渲染）：表单拉满卡片宽度；
    高度封顶 —— 窗口矮时表单在卡片内滚动，不再把弹窗撑到贴边。 */
-.ssh-form-modal form {
-  width: 100%;
-}
-
 .ssh-form-modal {
-  max-height: min(85vh, 640px);
+  max-height: min(92dvh, 830px);
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  padding: 20px 22px 0;
+  gap: 14px;
 }
 
 /* 表单区成为滚动容器：header 固定，按钮随表单内容收在末尾。 */
 .ssh-form-modal form {
+  width: 100%;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding-right: 4px;
+  padding: 4px;
 }
 /* 弹窗底部按钮：靠右 + 间距（provider-modal-footer 的样式只在设置页 CSS 里，
    终端页单独打开时未加载，这里在 ssh-form-modal 下补齐）。 */
 .ssh-form-modal .provider-modal-footer {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 10px;
   margin-top: 16px;
+  position: sticky;
+  bottom: 0;
+  padding: 14px 0;
+  border-top: 1px solid var(--hairline);
+  background: var(--content-bg);
+  z-index: 1;
 }
 
 /* 库 Input wrapper 白底+hairline 已上移 index.css 全局（body 前缀），
    此处不再需要弹窗局部覆盖。 */
 
 .ssh-form-group {
-  padding: 0 0 16px;
-  margin-bottom: 16px;
-  border-bottom: 1px solid var(--hairline);
+  padding: 0;
+  margin-bottom: 15px;
+  display: grid;
+  gap: 15px;
 }
 
 .ssh-form-group:last-child {
@@ -1866,9 +1680,9 @@ button.terminal-context-menu-item {
 
 .ssh-form-row-2 {
   display: grid;
-  grid-template-columns: 3fr 2fr;
+  grid-template-columns: minmax(0, 1fr) 112px;
   gap: 12px;
-  align-items: center;
+  align-items: start;
 }
 
 .ssh-form-row-2 .field-row {
@@ -1887,44 +1701,16 @@ button.terminal-context-menu-item {
 }
 
 /* —— SSH 凭据管理 —— */
-.ssh-credential-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-top: 0;
-  padding: 4px;
-  background: var(--ink-800);
-  border: none;
-  border-radius: 14px;
-}
-
 .ssh-credential-empty {
   margin-top: 0;
   padding: 28px 16px;
   text-align: center;
   color: var(--bone-400);
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.6;
-  background: var(--ink-800);
-  border: none;
+  background: var(--surface-soft);
+  border: 1px solid var(--hairline);
   border-radius: 14px;
-}
-
-.ssh-credential-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
-  border: none;
-  border-radius: 10px;
-  background: var(--ink-750);
-  box-shadow: none;
-  transition: background 0.12s;
-}
-
-.ssh-credential-item:hover {
-  background: var(--persimmon-soft);
 }
 
 .ssh-credential-info {
@@ -1942,26 +1728,30 @@ button.terminal-context-menu-item {
 }
 
 .ssh-credential-name {
-  font-size: 13px;
-  font-weight: 500;
+  font-size: 14px;
+  font-weight: 550;
   color: var(--bone-100);
+  overflow-wrap: anywhere;
 }
 
 .ssh-credential-badge {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
-  padding: 1px 6px;
+  padding: 2px 6px;
   border-radius: 4px;
-  background: var(--persimmon-soft);
-  color: var(--persimmon-bright);
+  background: var(--iris-tint);
+  color: var(--iris);
   letter-spacing: 0.3px;
   flex-shrink: 0;
 }
 
 .ssh-credential-ref {
-  font-size: 10px;
-  color: var(--bone-600);
+  font-size: 12px;
+  color: var(--bone-400);
   flex-shrink: 0;
+  background: var(--surface-soft);
+  padding: 3px 7px;
+  border-radius: 6px;
 }
 
 .ssh-credential-value {
@@ -1975,9 +1765,7 @@ button.terminal-context-menu-item {
 
 .ssh-credential-value-label {
   color: var(--bone-600);
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
+  font-size: 11px;
   flex-shrink: 0;
 }
 
@@ -2030,10 +1818,6 @@ button.terminal-context-menu-item {
   color: var(--rust);
 }
 
-.ssh-modal-card--compact {
-  width: min(360px, calc(100vw - 32px));
-}
-
 .terminal-agent-recovery {
   display: flex;
   flex-direction: column;
@@ -2045,3 +1829,58 @@ button.terminal-context-menu-item {
   padding: 32px;
   text-align: center;
 }
+
+.settings-content .terminal-settings-tab .settings-section.ssh-config {
+  padding: 0;
+  border: none;
+  box-shadow: none;
+}
+.terminal-settings-tab.embedded .terminal-settings-content { padding: 0; }
+.ssh-config .ssh-section-actions > button:first-child { margin-right: auto; }
+.ssh-config .ssh-add { order: 1; }
+.ssh-config .ssh-section-actions button, .ssh-host-actions > button:first-child { height: 34px; }
+.ssh-host-item + .ssh-host-item { border-top: 1px solid var(--hairline); }
+.ssh-host-glyph {
+  flex: none;
+  background: var(--iris-tint);
+  border-radius: 9px;
+  padding: 8px;
+  color: var(--iris);
+}
+.ssh-form-title { display: flex; align-items: center; gap: 12px; font-size: 17px; }
+.ssh-form-modal .provider-modal-footer button { min-width: 75px; height: 35px; }
+.ssh-form-modal .ssh-form-cred-row { display: flex; gap: 10px; align-items: end; }
+.ssh-form-modal .ssh-form-cred-item { flex: 1; min-width: 0; }
+.ssh-auth-methods { align-self: flex-start; flex-wrap: wrap; }
+.ssh-form-group > summary { color: var(--bone-400); cursor: pointer; font-size: 13px; }
+.ssh-form-group[open] > summary { margin-bottom: 14px; }
+.ssh-form-row-2.equal { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ssh-form-row-2 > * { min-width: 0; }
+.ssh-form-modal [data-slot="input"] { min-height: 37px; }
+.ssh-form-modal label { font-size: 13px; font-weight: 550; }
+@media (max-width: 910px) {
+  .ssh-host-item { padding: 12px; flex-wrap: wrap; }
+  .ssh-host-actions { gap: 4px; margin-left: auto; }
+}
+
+.terminal-sample {
+  margin-bottom: 18px;
+  padding: 24px 26px;
+  background: var(--terminal-bg);
+  color: #d7dcf1;
+  border-radius: 14px;
+  overflow-wrap: anywhere;
+}
+.terminal-sample > div { font-size: 12px; margin-bottom: 16px; color: #c3c8df; }
+.terminal-sample > div::before { content: ""; display: inline-block; background: #78e3be; width: 7px; height: 7px; margin-right: 10px; border-radius: 50%; }
+.terminal-sample samp { line-height: 1.85; }
+.terminal-sample b { color: #79ddbb; font-weight: 500; }
+.terminal-sample i { color: #b7a6ff; font-style: normal; }
+.terminal-sample span { display: inline-block; width: .58em; height: 1.1em; vertical-align: text-bottom; background: #cabaff; }
+.terminal-sample [data-cursor=beam] { width: 2px; }
+.terminal-sample [data-cursor=underline] { height: 2px; }
+.ssh-group-hosts:empty { display: none; }
+.ssh-form-modal input { font-weight: 400; }
+
+.terminal-context-menu-item kbd { margin-left: auto; font-family: inherit; font-size: 12px; color: var(--bone-500); }
+.terminal-context-menu-item:focus-visible { outline: none; color: var(--iris); }

@@ -3,12 +3,27 @@
   align-items: center;
 }
 
-/* .chat-mode-trigger: official Button ghost skin, no overrides */
+.chat-mode-selector .chat-tool-btn {
+  height: 32px;
+  width: auto;
+  padding-inline: 8px;
+  font-size: 12px;
+}
+.chat-mode-selector::before {
+  content: "";
+  width: 1px;
+  height: 15px;
+  margin-inline: 6px;
+  background: var(--hairline-strong);
+}
+@container composer (max-width: 560px) {
+  .chat-mode-selector .chat-tool-btn :is(span, .lucide-chevron-down),
+  .chat-mode-selector::before { display: none; }
+}
 
-/* Cherry DropdownMenu 单选列表：RadioItem 自带左侧选中圆点，
-   这里只加两列文字（名称 + 一行说明）的布局。 */
 .chat-mode-menu {
   min-width: 280px;
+  width: min(390px, 90vw);
 }
 
 .chat-mode-menu .chat-mode-item-title {
@@ -21,7 +36,14 @@
   min-width: 0;
   font-size: 12px;
   color: var(--bone-500);
-  white-space: nowrap;
+  white-space: normal;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+.chat-mode-menu [data-slot="dropdown-menu-radio-item"] {
+  gap: 9px;
+  min-height: 46px;
+  border-radius: 8px;
+}
+.chat-mode-item-title, .chat-mode-item-icon { flex-shrink: 0; }
