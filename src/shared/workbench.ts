@@ -12,7 +12,7 @@ export interface WorkbenchMessage {
   tabId?: string;
 }
 
-export const defaultWorkbench = { pet: true, recent: true, shortcuts: true };
+export const defaultWorkbench = { recent: true, shortcuts: true };
 
 export type RecentKind = "chat" | "term" | "ssh" | "web" | "pi";
 export interface Recent {

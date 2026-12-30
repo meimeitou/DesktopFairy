@@ -350,6 +350,9 @@ export default function ChatPage({
   const workspaceNav = useSyncExternalStore(subscribeWorkspaceNav, getWorkspaceNav, getWorkspaceNav);
   const boundHost = boundTerminalHostInfo(activeTopic?.terminalTabId, workspaceNav.terminal.groups);
   const boundHostLabel = formatBoundTerminalHost(boundHost);
+  const boundTerminal = activeTopic?.terminalTabId
+    ? workspaceNav.terminal.sessions?.find(t => t.id === activeTopic.terminalTabId)?.title || boundHost?.label || ""
+    : undefined;
   const pair = getWorkspaceTabs().split;
   const showHostHeader = boundHost && splitActive && pair &&
     [pair.leftTabId, pair.rightTabId].includes("terminal:" + activeTopic?.terminalTabId);
@@ -2101,6 +2104,7 @@ export default function ChatPage({
         {activeState.sessionLoadFailed && activeTopicId ? (
           <Button variant="ghost" onClick={() => void loadSessionForTopic(activeTopicId)}>会话读取失败，点击重试</Button>
         ) : draft ? <ChatInputBar key={draft.diagnosis?.evidenceId}
+          boundTerminal={boundTerminal}
           input={draft.question}
           onInputChange={(question) => setDiagnosisDrafts((prev) => prev[draft.topicId]?.diagnosis === draft.diagnosis
             ? { ...prev, [draft.topicId]: { ...draft, question } } : prev)}
@@ -2117,6 +2121,7 @@ export default function ChatPage({
             void submitTerminalDiagnosis({ ...draft, label: draft.label + "\n" + draft.question.trim() })
               .catch((e) => warning(e.message));
           }} /> : <ChatInputBar key={activeTopicId}
+          boundTerminal={boundTerminal}
           selection={activeTopic?.terminalTabId || activeTopic?.host || activeTopic?.origin === "terminal" ? undefined : {
             target: composerTarget,
             once,

@@ -133,7 +133,7 @@ function Preferences({ controller: c }: Props) {
   const [light, setLight] = useState(c.settings.uiTheme === "light");
   return <>
     <div className="wb-pref">
-      {([["pet", "显示迷你桌宠"], ["recent", "显示最近使用"], ["shortcuts", "显示快捷键提示"]] as const).map(([key, label]) =>
+      {([["recent", "显示最近使用"], ["shortcuts", "显示快捷键提示"]] as const).map(([key, label]) =>
         <label key={key}>{label}<Switch checked={prefs[key]} onCheckedChange={v => setPrefs(p => ({ ...p, [key]: v }))}/></label>)}
       <label>浅色模式<Switch checked={light} onCheckedChange={setLight}/></label>
     </div>

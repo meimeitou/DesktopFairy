@@ -1,10 +1,10 @@
-import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
-  ArrowUp, ArrowUpRight, AtSign, Check, ChevronDown, ChevronRight, EyeOff, Globe2, Heart, History, MessageSquarePlus,
+  ArrowUp, ArrowUpRight, AtSign, Check, ChevronDown, ChevronRight, Globe2, History, MessageSquarePlus,
   Monitor, Paperclip, Plus, Puzzle, Search, Server, Settings, Slash, SquareTerminal, X,
 } from "lucide-react";
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Popover, PopoverAnchor, PopoverContent, warning,
+  Popover, PopoverAnchor, PopoverContent, warning,
 } from "@cherrystudio/ui";
 import type { WorkbenchController } from "../../hooks/useWorkbench";
 import type { ChatAttachment } from "../../shared/chatAttachments";
@@ -17,46 +17,9 @@ import { RecentList, WorkbenchDialogs } from "./WorkbenchDialogs";
 import fairy from "./fairy.svg";
 import "./Workbench.css";
 
-const Live2DCanvas = lazy(() => import("../Live2DCanvas"));
-
 type Props = { controller: WorkbenchController };
 type PickMode = "agents" | "mention" | "slash";
 type Choice = { title: string; detail?: string; icon: ReactNode; group: string; action: () => void; current?: boolean };
-
-function Companion({ controller: c }: Props) {
-  const [index, setIndex] = useState(0);
-  const [show, setShow] = useState(false);
-  const [menu, setMenu] = useState(false);
-  const greet = () => { setIndex(n => n + 1); setShow(true); };
-  const lines = ["我在，随时叫我。", "按 / 试试快捷操作", "今天想做点什么？", "试试搜索最近的对话"];
-  useEffect(() => {
-    if (!show) return;
-    const timer = setTimeout(() => setShow(false), 3000);
-    return () => clearTimeout(timer);
-  }, [show, index]);
-  return <div className="wb-pet">
-    <button className="wb-pet-model" aria-label="与桌宠互动" aria-haspopup="menu" onClick={greet}
-      onContextMenu={e => { e.preventDefault(); setMenu(true); }}>
-      <span>
-        <Suspense fallback={null}>
-          <Live2DCanvas modelPath={c.settings.modelPath} modelScale={1.1} modelOffsetY={5}
-            interactivePreview live2dSpeechBubble={false} followMainWindowVisibility={false} />
-        </Suspense>
-      </span>
-    </button>
-    {show && <div className="wb-speech">{lines[(index - 1) % lines.length]}</div>}
-    <DropdownMenu open={menu} onOpenChange={setMenu}>
-      <DropdownMenuTrigger asChild>
-        <button className="wb-pet-anchor" tabIndex={-1} aria-label="桌宠菜单"/>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" side="top" collisionPadding={8} className="workspace-create-menu">
-        <DropdownMenuItem onSelect={greet}><Heart size={15}/>和桌宠打招呼</DropdownMenuItem>
-        <DropdownMenuItem onSelect={c.togglePet}><EyeOff size={15}/>隐藏桌宠</DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-    <button className="wb-hide" title="隐藏工作台桌宠" onClick={c.togglePet}><X size={14} /></button>
-  </div>;
-}
 
 function Composer({ controller: c }: Props) {
   const [text, setText] = useState("");
@@ -205,17 +168,13 @@ function Composer({ controller: c }: Props) {
   </>;
 }
 
-export default function Workbench({ controller: c, visible }: Props & {visible: boolean}) {
+export default function Workbench({ controller: c }: Props) {
   const [now, setNow] = useState(Date.now);
-  const [room, setRoom] = useState(false);
-  const container = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60000);
-    const observer = new ResizeObserver(([entry]) => setRoom(entry.contentRect.width >= 770 && entry.contentRect.height > 540));
-    observer.observe(container.current!);
-    return () => { clearInterval(timer); observer.disconnect(); };
+    return () => clearInterval(timer);
   }, []);
-  return <div className="workbench" ref={container}>
+  return <div className="workbench">
     <div className="wb-scroll">
       <div className="wb-start">
         <img className="wb-brand" src={fairy} alt=""/>
@@ -237,7 +196,6 @@ export default function Workbench({ controller: c, visible }: Props & {visible: 
         <button onClick={c.restore}><kbd>⇧ ⌘ T</kbd>重新打开</button>
       </div>}
     </div>
-    {visible && room && c.prefs.pet && c.settings.modelPath && <Companion controller={c}/>}
   </div>;
 }
 

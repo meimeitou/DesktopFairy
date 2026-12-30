@@ -11,7 +11,7 @@ import {
 
 import { useState } from "react";
 import { useSettings } from "../../shared/settingsStore";
-import type { AgentConfig } from "../../shared/agent";
+import { PERSONAL_ASSISTANT_ID, type AgentConfig } from "../../shared/agent";
 import AgentAvatar from "../AgentAvatar";
 import type { AgentConfigSection } from "../../shared/agentSettingsSections";
 import { AGENT_CONFIG_SECTIONS } from "../../shared/agentSettingsSections";
@@ -52,11 +52,6 @@ export default function AgentSettingsPanel({
   const smartAvailable = Boolean(getConfiguredDecisionModel(settings));
   const effectiveMode = agent.chatMode === "smart" && !smartAvailable ? "normal" : agent.chatMode;
   const [section, setSection] = useState<AgentConfigSection>("basic");
-
-  const builtinLabel =
-    agent.builtinRole === "personal-assistant"
-      ? "内置 · 个人助手"
-      : undefined;
 
   const sections = AGENT_CONFIG_SECTIONS;
   const activeSection = sections.some((item) => item.id === section)
@@ -135,8 +130,8 @@ export default function AgentSettingsPanel({
         <AgentAvatar avatar={agent.avatar} seed={agent.id} tile className="agent-avatar-preview" />
         <div className="agent-settings-modal-head-main">
           <strong>{agent.name || "未命名智能体"}</strong>
-          {builtinLabel && (
-            <span className="agent-tool-auto-badge">{builtinLabel}</span>
+          {agent.id === PERSONAL_ASSISTANT_ID && (
+            <span className="agent-tool-auto-badge">内置 · 个人助手</span>
           )}
         </div>
       </header>

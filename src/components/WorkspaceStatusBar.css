@@ -35,19 +35,3 @@
 .workspace-status-tools,
 .workspace-status-sessions { margin-left: auto; }
 .workspace-status-tools + .workspace-status-sessions { margin-left: 0; }
-
-.workspace-status-bar .wb-paw {
-  display: inline-grid;
-  place-items: center;
-  margin-left: auto;
-  border: 0;
-  color: var(--bone-600);
-  background: transparent;
-  padding: 4px;
-  border-radius: 6px;
-  cursor: pointer;
-}
-.wb-paw[aria-pressed="true"] { color: var(--iris); }
-.wb-paw:hover { background: var(--hover); }
-.wb-paw + .workspace-status-tools { margin-left: 0; }
-.wb-paw ~ .workspace-status-sessions { border-left: 1px solid var(--hairline-strong); padding-left: 14px; }

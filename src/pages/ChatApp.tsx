@@ -604,7 +604,7 @@ function ChatWindow() {
                   paneFocused={browserFocused && !nav.settingsOpen}
                 />
               </div>
-              {tabsEmpty && <Workbench controller={workbench} visible={!nav.settingsOpen} />}
+              {tabsEmpty && <Workbench controller={workbench} />}
             </main>
           </div>
           <WorkspaceStatusBar home={tabsEmpty ? workbench : undefined} />

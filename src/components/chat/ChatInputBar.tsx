@@ -1,5 +1,5 @@
 import { ResourceComposer, type ResourceSelection } from "../resources/ResourceComposer";
-import { AtSign, Slash } from "lucide-react";
+import { AtSign, Slash, SquareTerminal } from "lucide-react";
 import type { SelectedHost } from "../../shared/hostSelection";
 import { Button, NormalTooltip, error, warning } from "@cherrystudio/ui";
 import { Camera, CircleStop, Eraser, MessageSquare, ArrowUp, Upload } from "lucide-react";
@@ -44,6 +44,7 @@ const UNSUPPORTED_FILES_HINT =
 
 interface Props {
   selection?: ResourceSelection;
+  boundTerminal?: string;
   mcp?: ComposerMcpSelection;
   input: string;
   onInputChange: (value: string) => void;
@@ -91,6 +92,7 @@ interface Props {
 
 function ChatInputBar({
   selection,
+  boundTerminal,
   input,
   onInputChange,
   attachments,
@@ -376,7 +378,17 @@ function ChatInputBar({
       onDragEnter={handleDragEnter}
       onDragLeave={handleDragLeave}
     >
-      {selection && <ResourceComposer selection={selection} picker={mention} skills={slashCommands || []}
+      {boundTerminal != null ? (
+        <div className="df-res resource-context">
+          <div className="context flex">
+            <span className="target iris flex bound-terminal" title={boundTerminal}>
+              <SquareTerminal size={15} />已绑定终端
+              {boundTerminal && <span className="cut">{boundTerminal}</span>}
+            </span>
+            {terminalOffline && <span className="small mut">未连接</span>}
+          </div>
+        </div>
+      ) : selection && <ResourceComposer selection={selection} picker={mention} skills={slashCommands || []}
         onOpen={() => openResourcePicker(true)} dismiss={closeMention} locked={composerDisabled || streaming} />}
       <ComposerBusyHalo />
       {interactionPanel}

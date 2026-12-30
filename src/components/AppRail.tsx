@@ -11,6 +11,7 @@ import {
   Plus,
   Search,
   Settings,
+  Settings2,
   SquareTerminal,
   Plug,
   Puzzle,
@@ -21,7 +22,7 @@ import { createPortal } from "react-dom";
 import { openPiPlugins } from "../shared/workspaceTabs";
 import { BUILTIN_PLUGINS, pluginEntries } from "../shared/piPlugins";
 import AgentAvatar from "./AgentAvatar";
-import { Settings2, Columns2 } from "lucide-react";
+import ChatBindingIcon from "./ChatBindingIcon";
 import { ResourceRail } from "./resources/ResourceRail";
 import { show } from "./resources/actions";
 import AgentContextMenu from "./chat/AgentContextMenu";
@@ -309,6 +310,7 @@ export default function AppRail({
                     {visibleTopics.map((topic) => {
                       const awaiting = nav.chat.awaitingTopicIds.includes(topic.id);
                       const loading = nav.chat.loadingTopicIds.includes(topic.id);
+                      const pin = settings.workspaceResources?.pins?.[topic.id];
                       return (
                         <button
                           key={topic.id}
@@ -316,8 +318,8 @@ export default function AppRail({
                           className={`app-rail-child${!home && nav.surface === "chat" && nav.chat.activeTopicId === topic.id ? " active" : ""}`}
                           onClick={() => topic.terminalTabId ? void openBoundHostSession(topic.terminalTabId, "left", topic.id) : selectChatTopic(topic.id)}
                         >
+                          <ChatBindingIcon topic={topic} pin={pin} size={14} />
                           <span>{topic.name || "新对话"}</span>
-                          {(topic.terminalTabId || settings.workspaceResources?.pins[topic.id]?.kind === "terminal") && <Columns2 size={12} />}
                           {(awaiting || loading) && <i className={`app-rail-dot${awaiting ? " awaiting" : ""}`} />}
                           <span
                             className="app-rail-child-action"

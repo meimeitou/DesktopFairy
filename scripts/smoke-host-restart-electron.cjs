@@ -172,6 +172,8 @@ async function runApp() {
     await evaluate("window.dispatchEvent(new CustomEvent('terminal:connect-host',{ detail:'alias' }))");
     await online();
     await until(editor + ' != null');
+    await until("document.querySelector('.chat-input-dock .bound-terminal')?.innerText.includes('已绑定终端')");
+    assert(!await evaluate("document.querySelector('.chat-input-dock:has(.bound-terminal) .resource-trigger') !== null"));
     await setDraft('first-question');
     await click('发送消息');
     await until("document.body.innerText.includes('reply-1')");
@@ -244,6 +246,7 @@ async function runApp() {
     const split = JSON.parse(fs.readFileSync(ids));
     await offline();
     await until("document.body.innerText.includes('reply-1')");
+    await until("document.querySelector('.resource-context:has(.bound-terminal)')?.innerText.includes('未连接')");
     await until(editor + "?.value === 'follow-up'");
     assert.equal((await workspace()).split.leftTabId, split.leftTabId);
     assert.equal(fs.readFileSync(path.join(dir,'connects'),'utf8'),'1');

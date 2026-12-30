@@ -62,7 +62,7 @@ export type DefaultModels = Partial<Record<DefaultModelRole, { providerId: strin
 
 export interface AppSettings {
   uiTheme: "light" | "dark";
-  workbench?: { pet: boolean; recent: boolean; shortcuts: boolean };
+  workbench?: { recent: boolean; shortcuts: boolean };
   defaultModels?: DefaultModels;
   terminalAssistantVersion?: number;
   terminalAssistantMigrationSource?: Record<string, unknown>;

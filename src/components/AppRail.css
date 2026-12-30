@@ -339,11 +339,19 @@ body.sidebar-resizing * {
   color: var(--bone-400);
 }
 
+button.app-rail-child > span:first-of-type {
+  flex: 1;
+  min-width: 0;
+}
+
+.app-rail-child > svg { flex: none; }
+
 .app-rail-child-action {
-  margin-left: auto;
+  flex: none;
   width: 18px;
   height: 18px;
-  display: none;
+  display: inline-flex;
+  visibility: hidden;
   align-items: center;
   justify-content: center;
   border-radius: 4px;
@@ -352,7 +360,7 @@ body.sidebar-resizing * {
 
 .app-rail-child:hover .app-rail-child-action,
 .app-rail-child:focus-within .app-rail-child-action {
-  display: inline-flex;
+  visibility: visible;
 }
 
 .app-rail-child-action:hover {

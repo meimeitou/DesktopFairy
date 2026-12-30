@@ -182,12 +182,17 @@ export const NEW_AGENT_SOUL_TEMPLATE = `# Soul
 - 工具调用失败时先诊断错误、换一种方式重试，再向用户报告。
 - 多步修改完成后，验证结果（重读文件、跑测试、看输出）。`;
 
+// A copy can carry the personal assistant's old role even after it gets a new ID.
+function builtinRoleFor(id: string, role?: BuiltinAgentRole): BuiltinAgentRole | undefined {
+  if (role === "terminal-assistant" || role === "host-assistant") return role;
+  return id === PERSONAL_ASSISTANT_ID ? "personal-assistant" : undefined;
+}
+
 export function createPersonalAssistantDefaults(
   overrides?: Partial<AgentConfig>,
 ): AgentConfig {
   return {
     id: PERSONAL_ASSISTANT_ID,
-    builtinRole: "personal-assistant",
     name: "小雅",
     avatar: DEFAULT_AGENT_AVATAR,
     description: "需求整理与技术方案研究",
@@ -204,6 +209,7 @@ export function createPersonalAssistantDefaults(
     chatMode: DEFAULT_CHAT_MODE,
     reasoningEffort: DEFAULT_REASONING_EFFORT,
     ...overrides,
+    builtinRole: builtinRoleFor(overrides?.id ?? PERSONAL_ASSISTANT_ID, overrides?.builtinRole),
   };
 }
 
@@ -363,10 +369,7 @@ export function normalizeAgentConfig(
   // fallback (e.g. caller passes the same raw object) must not re-inject
   // invalid values through base when field validation rejects them.
   const safeFallback = pickTypedAgentFields(fallback);
-  const base = {
-    ...createPersonalAssistantDefaults(),
-    ...safeFallback,
-  };
+  const base = createPersonalAssistantDefaults(safeFallback);
   if (!value || typeof value !== "object") return { ...base };
 
   const raw = value as Partial<AgentConfig> & {
@@ -393,20 +396,10 @@ export function normalizeAgentConfig(
       .map((s) => s.id);
   }
 
+  const id = typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : base.id;
   return {
-    id:
-      typeof raw.id === "string" && raw.id.trim()
-        ? raw.id.trim()
-        : base.id ||
-          (typeof crypto !== "undefined" && "randomUUID" in crypto
-            ? crypto.randomUUID()
-            : `agent-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`),
-    builtinRole:
-      raw.builtinRole === "personal-assistant" ||
-      raw.builtinRole === "terminal-assistant" ||
-      raw.builtinRole === "host-assistant"
-        ? raw.builtinRole
-        : base.builtinRole,
+    id,
+    builtinRole: builtinRoleFor(id, raw.builtinRole ?? base.builtinRole),
     name: typeof raw.name === "string" && raw.name.trim() ? raw.name.trim() : base.name,
     avatar: (() => {
       const v = typeof raw.avatar === "string" ? raw.avatar.trim() : "";

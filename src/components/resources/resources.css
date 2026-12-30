@@ -74,7 +74,9 @@
   .context :is(.target,.scope){color:var(--sub);background:var(--soft);border:1px solid var(--line);padding:4px 8px}
   .context .target{max-width:65%;gap:5px;min-width:0;font-weight:500}
   .context .target.iris{color:var(--iris);background:var(--tint);border-color:color-mix(in srgb,var(--iris) 35%,var(--line))}
-  .context .target.iris:not(:disabled):hover{background:var(--sel)}
+  .context button.target.iris:not(:disabled):hover{background:var(--sel)}
+  .context .bound-terminal{max-width:100%;border-radius:8px;white-space:nowrap}
+  .context .bound-terminal .cut{color:var(--sub)}
   .context button:disabled{opacity:1;color:var(--dim)}
   .context .where{font-size:11.5px}
   .context .scope{font-size:11.5px;gap:4px}
@@ -232,7 +234,6 @@ body:has(.df-res .pop-pick) .resource-welcome{opacity:.1}
 .chat-agent-header-main .chat-agent-picker strong{font-size:14px}
 .chat-agent-header-main:has(.chat-agent-picker){align-items:center}
 .chat-agent-header-main .chat-agent-picker > svg{flex:none}
-.app-rail-child > svg{margin-left:auto;flex:none}
 .df-res .resource .meta .mono {overflow-wrap:anywhere;max-width:100%}
 .df-res .resource .file .grow {min-width:0}
 .df-res .dialog .dbody .control {max-width:100%}

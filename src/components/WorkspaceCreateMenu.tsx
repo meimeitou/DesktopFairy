@@ -18,6 +18,7 @@ import { usePointerDrag } from "../hooks/usePointerDrag";
 import { browserTabLabel, type BrowserTab } from "../shared/browser";
 import { getChatAgents } from "../shared/settings";
 import { show, useResources, talk, failure } from "./resources/actions";
+import ChatBindingIcon from "./ChatBindingIcon";
 import { FolderGit2, Server } from "lucide-react";
 import { getSettingsSnapshot, useSettings } from "../shared/settingsStore";
 import {
@@ -109,16 +110,6 @@ function TabIcon({ kind }: { kind: WorkspaceTab["kind"] }) {
   if (kind === "terminal") return <SquareTerminal size={16} />;
   if (kind === "knowledge") return <Book size={16} />;
   return <MessageSquare size={16} />;
-}
-
-function SplitTabIcon({ kinds }: { kinds: WorkspaceTab["kind"][] }) {
-  return (
-    <span className="workspace-create-tab-split-icon" aria-hidden>
-      {kinds.map((kind, index) => (
-        <TabIcon key={`${kind}-${index}`} kind={kind} />
-      ))}
-    </span>
-  );
 }
 
 function groupTitle(
@@ -289,8 +280,7 @@ export default function WorkspaceCreateMenu({
     width: number;
     height: number;
     title: string;
-    kind: WorkspaceTab["kind"];
-    kinds?: WorkspaceTab["kind"][];
+    group: WorkspaceTabGroup;
   } | null>(null);
   const [menu, setMenu] = useState<{ tabId: string; x: number; y: number } | null>(null);
   const [renamingTabId, setRenamingTabId] = useState<string | null>(null);
@@ -523,8 +513,7 @@ export default function WorkspaceCreateMenu({
           width: drag.previewWidth,
           height: drag.previewHeight,
           title: groupTitle(dragged, nav, browserTabs),
-          kind: dragged.tabs[0]?.kind ?? "chat",
-          kinds: dragged.split ? dragged.tabs.map((tab) => tab.kind) : undefined,
+          group: dragged,
         });
       }
     }
@@ -546,6 +535,15 @@ export default function WorkspaceCreateMenu({
     }
   };
 
+  const renderGroupIcon = (group: WorkspaceTabGroup) => {
+    const icons = group.tabs.map(tab => tab.kind === "chat" ? (
+      <ChatBindingIcon key={tab.id} size={16} topic={nav.chat.topics.find(t => t.id === tab.refId)}
+        pin={settings.workspaceResources?.pins?.[tab.refId]}>
+        <MessageSquare size={16} />
+      </ChatBindingIcon>
+    ) : <TabIcon key={tab.id} kind={tab.kind} />);
+    return group.split ? <span className="workspace-create-tab-split-icon" aria-hidden>{icons}</span> : icons;
+  };
   const tabGroups = workspaceTabGroups(workspaceTabs.tabs, workspaceTabs.splits);
   const currentGroup = tabGroups.find(group => groupActive(group, workspaceTabs.activeTabId));
   return <>
@@ -585,7 +583,7 @@ export default function WorkspaceCreateMenu({
                 activateGroup(group, workspaceTabs.splits);
               }}
             >
-              {group.split ? <SplitTabIcon kinds={group.tabs.map((item) => item.kind)} /> : <TabIcon kind={tab.kind} />}
+              {renderGroupIcon(group)}
               {renaming ? (
                 <input
                   ref={renameRef}
@@ -777,7 +775,6 @@ export default function WorkspaceCreateMenu({
       <DropdownMenuContent align="end" className="workspace-create-menu">
         <DropdownMenuItem onSelect={workbench.restore}><History size={14}/> 重新打开关闭的标签页</DropdownMenuItem>
         <DropdownMenuSeparator />
-        <DropdownMenuItem onSelect={workbench.togglePet}>{workbench.prefs.pet ? "隐藏工作台桌宠" : "显示工作台桌宠"}</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => workbench.setModal("preferences")}><SlidersHorizontal size={14}/> 工作台偏好</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu> : <Button variant="ghost" className="chat-browser-toggle" aria-label="标签操作" title="标签操作"
@@ -846,7 +843,7 @@ export default function WorkspaceCreateMenu({
             height: preview.height,
           }}
         >
-          {preview.kinds ? <SplitTabIcon kinds={preview.kinds} /> : <TabIcon kind={preview.kind} />}
+          {renderGroupIcon(preview.group)}
           <span className="workspace-create-tab-label">{preview.title}</span>
         </div>,
         document.body,

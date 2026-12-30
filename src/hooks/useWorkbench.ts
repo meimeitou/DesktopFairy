@@ -3,7 +3,7 @@ import { warning } from "@cherrystudio/ui";
 import type { BrowserState } from "../shared/browser";
 import { connectHostWorkspace, openBoundHostSession, requestOpenTerminalSession, waitForChatTopic, type HostConnectTarget } from "../shared/hostWorkspace";
 import { createTopicForAgent } from "../shared/createTopicForAgent";
-import { getSettingsSnapshot, setSettings, useSettings } from "../shared/settingsStore";
+import { getSettingsSnapshot, useSettings } from "../shared/settingsStore";
 import { getDefaultAssistant } from "../shared/settings";
 import { getWorkspaceNav, patchWorkspaceNav, selectChatTopic, showBrowserSurface, showWorkspaceSurface, type WorkspaceNavState } from "../shared/workspaceNav";
 import { bindWorkspaceSplit, getWorkspaceTabs, openPiPlugins, openWorkspaceTab, type WorkspaceTabGroup, type WorkspaceTabsState } from "../shared/workspaceTabs";
@@ -184,15 +184,6 @@ export function useWorkbench(nav: WorkspaceNavState, tabs: WorkspaceTabsState, b
       setHistory(h => ({ ...h, hidden: h.hidden.filter(id => id !== key) })) });
   }
 
-  function togglePet() {
-    const visible = !prefs.pet;
-    setSettings(s => ({ ...s, workbench: { ...defaultWorkbench, ...s.workbench, pet: visible } }));
-    notify(visible ? null : {
-      text: "已隐藏工作台桌宠", action: "恢复",
-      apply: () => setSettings(s => ({ ...s, workbench: { ...defaultWorkbench, ...s.workbench, pet: true } })),
-    });
-  }
-
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.altKey || nav.settingsOpen || modal) return;
@@ -218,7 +209,7 @@ export function useWorkbench(nav: WorkspaceNavState, tabs: WorkspaceTabsState, b
 
   return {
     settings, prefs, agent, setSelected, modal, setModal, createOpen, setCreateOpen, notice, notify, reconnect, message, setMessage,
-    busy, recent, searchable, start, restore, togglePet, updateRecent, openGroup,
+    busy, recent, searchable, start, restore, updateRecent, openGroup,
     web: (url?: string) => run(() => openWeb(url)),
     terminal: () => run(() => openTerminal({ kind: "local" })),
   };

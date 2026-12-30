@@ -80,6 +80,19 @@ describe("settings agents migration (finalizeSettings)", () => {
     expect((next as Record<string, unknown>).terminalAgentId).toBeUndefined();
   });
 
+  it("keeps only the original personal assistant built in after reloading copies", () => {
+    const original = createPersonalAssistantDefaults({ name: "改名后的助手" });
+    const agents = [
+      original,
+      { ...original, id: "copy", name: "ces", soul: "自定义提示词" },
+      { ...original, id: "new", builtinRole: undefined },
+    ];
+    const saved = finalizeSettings({ ...DEFAULT_SETTINGS, agents: JSON.parse(JSON.stringify(agents)) });
+    expect(saved.agents.filter(a => a.builtinRole).map(a => a.id)).toEqual([PERSONAL_ASSISTANT_ID]);
+    expect(findAgentById(saved.agents, "copy")).toMatchObject({ name: "ces", soul: "自定义提示词" });
+    expect(findAgentById(saved.agents, "new")).toBeDefined();
+  });
+
   it("agents present: keeps them, drops terminal/host assistants, dedupes by id", () => {
     const custom = { ...createPersonalAssistantDefaults(), id: "custom-1", builtinRole: undefined };
     const next = finalizeSettings({
