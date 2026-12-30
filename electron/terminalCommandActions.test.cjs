@@ -19,7 +19,7 @@ function fixture() {
 it('checks foreground and epoch twice, writes exactly once and waits for submission', async () => {
   const { session, writes, input } = fixture();
   const send = () => insert(session, input, () => session, async () => ({ kind: 'shell' }));
-  await send();
+  await expect(send()).resolves.toEqual({ epoch: input.epoch + 1, changed: true });
   await expect(send()).rejects.toThrow();
   expect(writes).toEqual(['echo hello']);
   expect(session.control.state()).toBe('editing');
@@ -42,6 +42,24 @@ it('cannot fill after a target switch, capture reservation or concurrent keystro
     return { kind: 'shell' };
   })).rejects.toThrow();
   expect(writes).toEqual([]);
+});
+
+it('does not accept an old suggestion with a refreshed epoch or replay it after insertion', async () => {
+  const { session, writes, input } = fixture();
+  session.stream = session.ptyProcess;
+  const handlers = {};
+  registerCommandActions({ handle(name, fn) { handlers[name] = fn; } }, {}, () => session);
+  const fill = () => handlers['terminal:command:insert']({}, { suggestionId: 'id', epoch: session.inputEpoch });
+  session.suggestion = { id: 'id', command: 'pwd', epoch: input.epoch, expires: Date.now() + 300000 };
+  session.control.end(true);
+  await expect(fill()).rejects.toThrow('建议已过期');
+  expect(writes).toEqual([]);
+  session.suggestion = { ...session.suggestion, epoch: session.inputEpoch };
+  await expect(fill()).resolves.toEqual({ epoch: input.epoch + 2, changed: true });
+  expect(session.suggestion).toBeUndefined();
+  expect(session.control.state()).toBe('editing');
+  await expect(fill()).rejects.toThrow();
+  expect(writes).toEqual(['pwd']);
 });
 
 it('only sends requested context, omits outputs, and redacts clipboard data', () => {
@@ -88,11 +106,55 @@ it('edits only the changed suffix once and never submits, even for a converted C
     const { session, writes } = fixture();
     session.control.input(before);
     const request = { epoch: session.inputEpoch, before, after };
-    editDraft(session, request);
+    expect(editDraft(session, request)).toEqual({ epoch: request.epoch + 1, changed: true });
     expect(session.control.state()).toBe('editing');
     expect(() => editDraft(session, request)).toThrow();
     expect(writes).toEqual([expected]);
   }
+});
+
+it.each(['pty', 'ssh'])('returns the actual draft epoch across no-op, edit and undo on %s', transport => {
+  const { session, writes } = fixture();
+  if (transport === 'ssh') {
+    session.stream = session.ptyProcess;
+    delete session.ptyProcess;
+  }
+  const handlers = {};
+  registerCommandActions({ handle(name, fn) { handlers[name] = fn; } }, {}, () => session);
+  const edit = (epoch, before, after) => handlers['terminal:command:edit']({}, { epoch, before, after });
+  session.control.input('git');
+  const { inputEpoch, manualEpoch } = session;
+  const same = edit(inputEpoch, 'git', 'git');
+  expect(same).toEqual({ epoch: inputEpoch, changed: false });
+  expect(session.manualEpoch).toBe(manualEpoch);
+  expect(writes).toEqual([]);
+  const filled = edit(same.epoch, 'git', 'git status');
+  expect(filled).toEqual({ epoch: session.inputEpoch, changed: true });
+  const undone = edit(filled.epoch, 'git status', 'git');
+  expect(undone).toEqual({ epoch: inputEpoch + 2, changed: true });
+  session.control.input('x');
+  expect(() => edit(undone.epoch, 'git', 'git')).toThrow('输入已变化');
+  expect(() => edit(undone.epoch, 'git', 'git log')).toThrow('输入已变化');
+  expect(writes).toEqual([' status', '\x7f'.repeat(7)]);
+  expect(session.control.state()).toBe('editing');
+});
+
+it('only edits with the exact live suggestion, even when no key was typed during the wait', () => {
+  const { session, writes } = fixture();
+  session.control.input('git');
+  const epoch = session.inputEpoch;
+  const edit = { epoch, before: 'git', after: 'git status', suggestionId: 'match' };
+  const suggestion = { id: 'match', command: edit.after, epoch, expires: Date.now() + 300000 };
+  for (const change of [{ expires: Date.now() - 1 }, { epoch: epoch - 1 }, { command: 'git diff' }, { id: 'new' }]) {
+    session.suggestion = { ...suggestion, ...change };
+    expect(() => editDraft(session, edit)).toThrow('建议已过期');
+  }
+  expect(writes).toEqual([]);
+  expect(session.inputEpoch).toBe(epoch);
+  session.suggestion = suggestion;
+  expect(editDraft(session, edit)).toEqual({ changed: true, epoch: epoch + 1 });
+  expect(session.suggestion).toBeUndefined();
+  expect(writes).toEqual([' status']);
 });
 
 it('rejects untrusted edits after keystrokes, tool capture, sensitive input and embedded controls', () => {

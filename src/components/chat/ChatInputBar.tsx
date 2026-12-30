@@ -338,7 +338,11 @@ function ChatInputBar({
     }
   };
 
-  const [mention, setMention] = useState<{ start:number; end:number; query:string }>();
+  const [mention, setMention] = useState<{ start:number; end:number; query:string; pinByDefault?: boolean }>();
+  const openResourcePicker = (pinByDefault: boolean) => {
+    const start = textareaRef.current?.selectionStart ?? input.length;
+    setMention({ start, end: start, query: "", pinByDefault });
+  };
   const closeMention = (skillId?: string) => {
     if (!mention) return;
     const label = skillId ? `@${skillId} ` : "";
@@ -372,7 +376,8 @@ function ChatInputBar({
       onDragEnter={handleDragEnter}
       onDragLeave={handleDragLeave}
     >
-      {selection && <ResourceComposer selection={selection} query={mention?.query} skills={slashCommands || []} dismiss={closeMention} locked={composerDisabled || streaming} />}
+      {selection && <ResourceComposer selection={selection} picker={mention} skills={slashCommands || []}
+        onOpen={() => openResourcePicker(true)} dismiss={closeMention} locked={composerDisabled || streaming} />}
       <ComposerBusyHalo />
       {interactionPanel}
       {dragOver && (
@@ -403,10 +408,7 @@ function ChatInputBar({
       <div className="chat-input-toolbar">
         <div className="chat-input-tools-left">
           {selection && <Button variant="ghost" size="sm" className="chat-tool-btn resource-trigger" aria-label="选择主机、项目或终端"
-            disabled={composerDisabled || streaming} onClick={() => {
-              const start = textareaRef.current?.selectionStart ?? input.length;
-              setMention({start,end:start,query:""});
-            }}><AtSign size={16} /></Button>}
+            disabled={composerDisabled || streaming} onClick={() => openResourcePicker(false)}><AtSign size={16} /></Button>}
           {selection && <Button variant="ghost" size="sm" className="chat-tool-btn" aria-label="斜杠指令" disabled={composerDisabled || streaming || !!input}
             onClick={() => { onInputChange("/"); requestAnimationFrame(() => textareaRef.current?.focus()); }}><Slash size={16} /></Button>}
           {onNewConversation && (

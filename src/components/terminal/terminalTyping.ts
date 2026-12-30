@@ -1,5 +1,5 @@
 import type { Terminal } from "@xterm/xterm";
-import type { CommandState, CommandSummary, AssistMode } from "../../shared/terminalDiagnosis";
+import type { CommandState, CommandSummary, AssistMode, DraftWriteResult } from "../../shared/terminalDiagnosis";
 import type { CommandItem } from "../../shared/terminalCommands";
 
 export const slashItems = [
@@ -53,6 +53,19 @@ export function evidenceFor(mode: AssistMode, history: CommandSummary[]) {
 }
 
 export type Draft = { value: string; epoch: number; undo?: string };
+type DraftSource = { epoch: number } & (
+  | { replace: Draft; undo?: boolean; suggestionId?: string }
+  | { suggestionId: string; topicId?: string }
+  | { serviceId: string; serviceCommand: "check" | "alternative" }
+);
+export type FillDraft = (command: string, source: DraftSource) => Promise<void>;
+
+export function draftAfterWrite(value: string, source: DraftSource, result: DraftWriteResult): Draft {
+  const previous = "replace" in source ? source.replace : undefined;
+  if (!result.changed) return { ...previous, value, epoch: result.epoch };
+  const undo = "undo" in source && source.undo ? undefined : previous?.value ?? "";
+  return { value, epoch: result.epoch, undo };
+}
 
 // The shell owns editing. Track only contiguous typing from a known prompt. Any
 // readline operation, paste, or loss of synchronization invalidates this mirror.

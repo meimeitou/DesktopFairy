@@ -50,6 +50,8 @@ module.exports = async ({
   const term = ".terminal-instance.active ";
   const tools = term + ".terminal-tools";
   const files = term + ".local-files";
+  // The session toolbar also uses .terminal-command-bar. Only the status bar has a live region.
+  const statusBar = ".terminal-command-bar:has(> span[aria-live])";
   const pathAt = async (p) =>
     wait(
       () =>
@@ -78,7 +80,7 @@ module.exports = async ({
   await wait(
     () =>
       evaluate(
-        "document.querySelector('.terminal-instance.active .terminal-command-bar').innerText.includes('命令识别已启用')",
+        `document.querySelector('.terminal-instance.active ${statusBar}')?.innerText.includes('命令识别已启用')`,
       ),
     "shell",
   );
@@ -198,7 +200,7 @@ module.exports = async ({
     await evaluate(`(() => {
     const t=document.querySelector('.terminal-instance.active');
     const side=t.querySelector('.terminal-tools').getBoundingClientRect();
-    const bar=t.querySelector('.terminal-command-bar').getBoundingClientRect();
+    const bar=t.querySelector('${statusBar}').getBoundingClientRect();
     return !t.hasAttribute('data-sf-docked') && side.bottom<=bar.top+1;
   })()`),
   );
@@ -257,6 +259,8 @@ module.exports = async ({
     `import('/src/shared/hostWorkspace.ts').then(m=>m.openBoundHostSession('${local.tabId}','left'))`,
   );
   await pathAt(start);
+  const split = await evaluate("import('/src/shared/workspaceTabs.ts').then(m=>m.getWorkspaceTabs().split)");
+  assert.deepEqual(split, { leftTabId: "chat:" + local.topicId, rightTabId: "terminal:" + local.tabId, focus: "left" });
   assert.equal(requests.length, 0);
   console.log("PASS overlay clears bottom bar, per-tab state, SSH never lists local files");
 };

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AtSign, Check, ChevronDown, Clock3, FolderGit2, Layers, Pin, RotateCcw, Server, SquareTerminal, WandSparkles, X } from "lucide-react";
 import type { SlashCommand } from "../../shared/slashCommands";
+import type { ResourceChoice } from "../../shared/agentResourceScope";
 import { kindName, targetOf, type ResourceTarget } from "../../shared/resources";
 import { Description, Tile } from "./ResourcePage";
 import { useResources } from "./actions";
@@ -9,11 +10,12 @@ import { useResources } from "./actions";
 export interface ResourceSelection {
   target?: ResourceTarget;
   once: boolean;
-  change: (target?: ResourceTarget, scope?: "once" | "pin" | "clear") => void;
+  change: (choice: ResourceChoice) => void;
 }
 
-export function ResourceComposer({ selection, skills, query, dismiss, locked }: {
-  selection: ResourceSelection; skills: SlashCommand[]; query?: string; dismiss: (skillId?: string) => void; locked: boolean;
+export function ResourceComposer({ selection, skills, picker, onOpen, dismiss, locked }: {
+  selection: ResourceSelection; skills: SlashCommand[]; picker?: { query: string; pinByDefault?: boolean };
+  onOpen: () => void; dismiss: (skillId?: string) => void; locked: boolean;
 }) {
   const { hosts, projects, terminals } = useResources();
   const [scope, setScope] = useState(false);
@@ -22,7 +24,8 @@ export function ResourceComposer({ selection, skills, query, dismiss, locked }: 
   const [index,setIndex] = useState(0);
   const anchor = useRef<HTMLDivElement>(null);
   const popup = useRef<HTMLDivElement>(null);
-  const open = query != null;
+  const query = picker?.query;
+  const open = !!picker;
   const { target, once, change } = selection;
   const Icon = !target ? Layers : target.kind === "project" ? FolderGit2 : target.kind === "host" ? Server : SquareTerminal;
   const host = hosts.find(h => h.id === target?.hostId);
@@ -30,7 +33,7 @@ export function ResourceComposer({ selection, skills, query, dismiss, locked }: 
   const rows = [
     ...[...terminals,...projects,...hosts].map(r => ({
       id:r.kind+r.id, name:r.name, type:kindName[r.kind], meta:r.meta, icon:<Tile r={r} />, disabled:r.offline,
-      choose: () => { change(targetOf(r)); dismiss(); },
+      choose: () => { change({ kind: picker?.pinByDefault ? "pin" : "pick", target: targetOf(r) }); dismiss(); },
     })),
     ...skills.filter(cmd => cmd.group === "skill").map(cmd => ({
       id:"skill"+cmd.id, name:cmd.label, type:"技能", meta:cmd.description, icon:<span className="tile"><WandSparkles size={16} /></span>,
@@ -78,10 +81,9 @@ export function ResourceComposer({ selection, skills, query, dismiss, locked }: 
     };
   },[open,scope,dismiss]);
   useEffect(() => { popup.current?.querySelector(".hi")?.scrollIntoView({block:"nearest"}); },[index]);
-  const pick = () => anchor.current.closest(".chat-input-dock").querySelector<HTMLButtonElement>(".resource-trigger")?.click();
   return <div className="df-res resource-context" ref={anchor}>
     <div className="context flex">
-      <button className={"target"+(target ? " iris" : "")} disabled={locked} title="选择本次目标" onClick={pick}>
+      <button className={"target"+(target ? " iris" : "")} disabled={locked} title="选择本对话的主机、项目或终端" onClick={onOpen}>
         <Icon size={15} /><span className="cut">{target?.name || "选择主机、项目或终端"}</span><ChevronDown size={12} />
       </button>
       {target && <span className="where cut">{target.kind === "host" ? "主机" : host?.name}</span>}
@@ -94,9 +96,9 @@ export function ResourceComposer({ selection, skills, query, dismiss, locked }: 
       <div ref={popup} className={scope ? "float" : "float pop-pick"} onKeyDown={e => e.stopPropagation()}>
         {scope ? <>
           <div className="cap">作用范围</div>
-          <button className="option" onClick={() => { change(target,"once"); setScope(false); }}><Clock3 size={15} />仅本次任务{once && <Check size={15} />}</button>
-          <button className="option" onClick={() => { change(target,"pin"); setScope(false); }}><Pin size={15} />固定到本对话{!once && <Check size={15} />}</button>
-          <button className="option" onClick={() => { change(undefined,"clear"); setScope(false); }}><RotateCcw size={15} />恢复普通对话</button>
+          <button className="option" onClick={() => { change({ kind: "once", target }); setScope(false); }}><Clock3 size={15} />仅本次任务{once && <Check size={15} />}</button>
+          <button className="option" onClick={() => { change({ kind: "pin", target }); setScope(false); }}><Pin size={15} />固定到本对话{!once && <Check size={15} />}</button>
+          <button className="option" onClick={() => { change({ kind: "clear" }); setScope(false); }}><RotateCcw size={15} />恢复普通对话</button>
         </> : <>
           <div className="filter flex"><AtSign size={16} className="iris" />
             <input className="grow" placeholder="搜索主机、项目、终端或技能" autoFocus value={search} onChange={e => update(e.target.value)}
@@ -116,7 +118,7 @@ export function ResourceComposer({ selection, skills, query, dismiss, locked }: 
               onMouseMove={() => setIndex(i)} onClick={item.choose}>
               {item.icon}<Description name={item.name} meta={item.meta} /><small>{item.disabled ? "不可用" : item.type}</small>
             </button>)}{!rows.length && <div className="empty">没有匹配的结果</div>}</div>
-          <div className="keys flex"><kbd>↑↓</kbd>选择 <kbd>↵</kbd>确认<span className="grow" />默认仅本次任务</div>
+          <div className="keys flex"><kbd>↑↓</kbd>选择 <kbd>↵</kbd>确认<span className="grow" />{picker?.pinByDefault ? "默认固定到本对话" : "默认仅本次任务"}</div>
         </>}
       </div>
     </div>,document.body)}

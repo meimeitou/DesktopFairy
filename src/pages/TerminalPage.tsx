@@ -1,6 +1,7 @@
 import { updateResources } from "../components/resources/actions";
 import { createPortal } from "react-dom";
-import { readTerminalAgentRecovery, forgetTerminalAgent, hydrateTerminalAgent } from "../shared/terminalAgentRecovery";
+import { forgetTerminalAgent } from "../shared/terminalAgentRecovery";
+import { createTerminalRecovery } from "../shared/terminalRecovery";
 import { Button, warning } from "@cherrystudio/ui";
 
 import { useEffect, useRef, useState, useCallback, useMemo, useSyncExternalStore } from "react";
@@ -16,7 +17,10 @@ import "./TerminalPage.css";
 import { publishWorkspaceStatus } from "../shared/workspaceStatus";
 import { getWorkspaceNav, subscribeWorkspaceNav, openWorkspaceSettings, publishTerminalRail } from "../shared/workspaceNav";
 import { activateWorkspaceTab, getWorkspaceTabs, registerTerminalCloseHandler } from "../shared/workspaceTabs";
-import { connectHostWorkspace, openBoundHostSession, publicTerminalTarget, type HostConnectTarget } from "../shared/hostWorkspace";
+import {
+  connectHostWorkspace, insertTerminalSelection, openBoundHostSession, publicTerminalTarget,
+  workspaceTerminalTopic, type HostConnectTarget,
+} from "../shared/hostWorkspace";
 import { chooseReferenceTarget } from "../shared/conversationReference";
 import { setTerminalSession } from "../shared/terminalSessionRegistry";
 import AgentSettingsModal from "../components/agents/AgentSettingsModal";
@@ -772,28 +776,6 @@ export default function TerminalPage({
   }, []);
   const [awaitingReconnect, setAwaitingReconnect] = useState<Set<string>>(new Set());
   const recoveredTabIds = useRef(new Set<string>());
-  useEffect(() => {
-    let active = true;
-    void (async () => {
-      const recovered: Tab[] = [];
-      for (const row of readTerminalAgentRecovery()) {
-        try {
-          const session = await hydrateTerminalAgent(row);
-          const snapshot = await api.invoke('ai:stream_inputs', { topicId: `terminal:${row.tab.id}` }) as import('../shared/agentInputs').AgentInputSnapshot;
-          if (session.messages.length || session.draftInput || snapshot.items.some((r) => r.status === 'pending')) {
-            recovered.push(row.tab);
-          }
-          else forgetTerminalAgent(row.tab.id);
-        } catch { /* Retry restoration on the next mount if IPC is temporarily unavailable. */ }
-      }
-      if (!active || !recovered.length) return;
-      for (const tab of recovered) recoveredTabIds.current.add(tab.id);
-      setAwaitingReconnect((prev) => new Set([...prev, ...recovered.map((tab) => tab.id)]));
-      setTabs((prev) => [...prev, ...recovered.filter((r) => !prev.some((t) => t.id === r.id))]);
-      setActiveTabId((prev) => prev || recovered[0].id);
-    })();
-    return () => { active = false; };
-  }, []);
   const [settingsSectionRequest, setSettingsSectionRequest] = useState<{
     section: TerminalSettingsSection;
     nonce: number;
@@ -805,8 +787,8 @@ export default function TerminalPage({
     hostId: "",
     nonce: 0,
   });
-  const restored = useRef(false);
-  const [historyReady, setHistoryReady] = useState(false);
+  const [recover] = useState(createTerminalRecovery);
+  const [recovery, setRecovery] = useState<{ ready: boolean; unresolvedTabIds?: string[] }>({ ready: false });
   const [bindingTopic, setBindingTopic] = useState<ChatTopic | null>(null);
   const [topics, setTopics] = useState<ChatTopic[]>([]);
   /** 建会话期间忽略重复触发：双击「新建对话」会留下两个空 topic。 */
@@ -995,7 +977,7 @@ export default function TerminalPage({
   const topicsRef = useRef(topics);
   useEffect(() => { topicsRef.current = topics; }, [topics]);
   const disconnectBound = useCallback((tabId: string) => {
-    const topic = topicsRef.current.find(t => t.terminalTabId === tabId);
+    const { topic } = workspaceTerminalTopic(tabId, topicsRef.current, "browse");
     if (!topic) return false;
     pendingCommandMapRef.current.delete(tabId);
     if (activeTabIdRef.current === tabId) setSearchEntry(null);
@@ -1086,40 +1068,23 @@ export default function TerminalPage({
   );
 
   const refreshTopics = useCallback(async () => {
-    // 终端侧栏同时列出主机对话与本机对话，因此要全量 topic 列表。
-    try {
-      const store = (await api.invoke("chat:topics:list")) as {
-        topics?: ChatTopic[];
-      };
-      // 响应结构不对时不要当成「没有任何对话」——清理 effect 会据此把已打开的
-      // 对话标签全部关掉。返回 null 表示本次结果不可信，调用方保持现状。
-      if (!Array.isArray(store?.topics)) return null;
-      // Publish readiness only after restoring the persisted terminal panes.
-      // An earlier empty snapshot makes syncWorkspaceTabs prune both split tabs.
-      const rows = store.topics;
-      if (!restored.current) {
-        restored.current = true;
-        const workspace = getWorkspaceTabs();
-        const open = workspace.tabs.filter(t => t.kind === "terminal");
-        const placeholders = open.flatMap(t => {
-          const topic = rows.find(row => row.terminalTabId === t.refId && row.hasHistory);
-          return topic ? [offlineTab(topic)] : [];
-        });
-        if (placeholders.length) {
-          setTabs(prev => [...prev, ...placeholders.filter(t => !prev.some(p => p.id === t.id))]);
-          const split = workspace.split;
-          const selected = placeholders.find(t => [workspace.activeTabId, split?.leftTabId, split?.rightTabId].includes("terminal:" + t.id));
-          setActiveTabId(prev => prev || (selected ?? placeholders[0]).id);
-        }
-        setHistoryReady(true);
-      }
-      setTopics(rows);
-      return rows;
-    } catch {
-      // 读失败同样保持现状，避免清空列表后连带关掉标签。
-      return null;
+    const result = await recover(() => ({
+      workspace: getWorkspaceTabs(), tabs: tabsRef.current, activeTopicId: getWorkspaceNav().chat.activeTopicId,
+    }));
+    if (!result) return null;
+    const { topics, restored, awaiting, selected, progress } = result;
+    if (topics) setTopics(topics);
+    if (awaiting.length) {
+      for (const id of awaiting) recoveredTabIds.current.add(id);
+      setAwaitingReconnect(prev => new Set([...prev, ...awaiting]));
     }
-  }, []);
+    if (restored.length) {
+      setTabs(prev => [...prev, ...restored.filter(tab => !prev.some(t => t.id === tab.id))]);
+      setActiveTabId(prev => prev || selected);
+    }
+    setRecovery(progress);
+    return topics;
+  }, [recover]);
 
   // 旧版独立主机对话会被级联删除，绑定终端的历史仍保留。
   const sshHostsKey = settings.sshHosts.map((h) => h.id).join(",");
@@ -1631,7 +1596,7 @@ export default function TerminalPage({
       if (action === "rename" && value) setTabs(prev => prev.map(t => t.id === id ? {...t,title:value} : t));
       if (action === "end") void requestCloseTab(id);
       if (action === "reconnect") {
-        const topic = topicsRef.current.find(t => t.terminalTabId === id);
+        const { topic } = workspaceTerminalTopic(id, topicsRef.current, "browse");
         if (topic && tabsRef.current.find(t => t.id === id)?.offline) void resume(topic);
         else setAwaitingReconnect(prev => {
           if (!prev.has(id)) return prev;
@@ -1683,15 +1648,13 @@ export default function TerminalPage({
   };
 
   useEffect(() => {
-    if (historyReady) {
-      const sessions = tabs.flatMap(t => {
-        if (t.kind !== "terminal" && t.kind !== "ssh") return [];
-        const hostId = t.kind === "terminal" ? "local" : t.sshHostId || groups.find(g => g.items.some(i => i.tabId === t.id))?.hostId;
-        return hostId ? [{id:t.id,title:t.title,hostId,cwd:t.cwd,offline:t.offline,phase:t.phase}] : [];
-      });
-      publishTerminalRail({ groups, sessions, activeTabId, topicStatus, ready: true });
-    }
-  }, [groups, activeTabId, topicStatus, historyReady, tabs]);
+    const sessions = tabs.flatMap(t => {
+      if (t.kind !== "terminal" && t.kind !== "ssh") return [];
+      const hostId = t.kind === "terminal" ? "local" : t.sshHostId || groups.find(g => g.items.some(i => i.tabId === t.id))?.hostId;
+      return hostId ? [{ id: t.id, title: t.title, hostId, cwd: t.cwd, offline: t.offline, phase: t.phase }] : [];
+    });
+    publishTerminalRail({ groups, sessions, activeTabId, topicStatus, ...recovery });
+  }, [groups, activeTabId, topicStatus, recovery, tabs]);
 
   useEffect(() => {
     const restore = (event: Event) => {
@@ -1895,7 +1858,7 @@ export default function TerminalPage({
             }
             if (tab.offline) {
               if (!paneVisible(tab.id)) return null;
-              const topic = topics.find(t => t.terminalTabId === tab.id);
+              const { topic } = workspaceTerminalTopic(tab.id, topics, "browse");
               if (!topic) return null;
               const binding = topic.terminalBinding;
               const host = matchingHost(binding, settings.sshHosts);
@@ -1925,8 +1888,7 @@ export default function TerminalPage({
               </div>;
             }
             const endpoint = tab.sshHost ?? settings.sshHosts.find(h => h.id === tab.sshHostId);
-            const bound = (chatRail.ready ? chatRail.topics : topics).filter(t => t.terminalTabId === tab.id);
-            const topic = bound.find(t => t.id === chatRail.activeTopicId) ?? (bound.length === 1 ? bound[0] : undefined);
+            const { topic } = workspaceTerminalTopic(tab.id, chatRail.ready ? chatRail.topics : topics, "task");
             return (
               <TerminalInstance
                 sessionLabel={endpoint ? endpoint.user + "@" + endpoint.host : tab.title || "本机"}
@@ -1988,12 +1950,8 @@ export default function TerminalPage({
                       chooseReferenceTarget({destination:"desktop",title:"终端选区",tabId,sessionId,text});
                     }}
                     onAddToChat={() => {
-                      const text = selectionTip.text;
-                      const tabId = selectionTip.tabId;
                       setSelectionTip(null);
-                      void openBoundHostSession(tabId, "left").then(() => {
-                        window.dispatchEvent(new CustomEvent("chat:insert-input", { detail: text }));
-                      });
+                      void insertTerminalSelection(selectionTip).catch(e => warning(e.message));
                     }}
                     onClose={() => setSelectionTip(null)}
                   />

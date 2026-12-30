@@ -8,7 +8,7 @@ export function coldTopicEntries<T extends AgentSessionState & { attachments: un
   const inactive = Object.entries(states).filter(([id, state]) =>
     id && id !== activeId && saved.has(state) && state.sessionReady &&
     !state.streaming && !state.requestId && !state.input && !state.attachments.length &&
-    !state.selectedHosts?.length && !state.selectedSkillIds?.length &&
+    !state.resourceDraft && !state.selectedHosts?.length && !state.selectedSkillIds?.length &&
     !state.skillErrors && !state.hostErrors &&
     !state.messages.some(m => m.toolStatus === "awaiting_approval" || m.toolStatus === "awaiting_input"));
   return inactive.sort((a, b) => saved.get(b[1])! - saved.get(a[1])!).slice(8);

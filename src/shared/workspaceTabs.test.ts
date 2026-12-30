@@ -47,6 +47,33 @@ describe("workspaceTabs", () => {
     });
   });
 
+  it("stays on the workbench when the previous conversation arrives after startup", () => {
+    const nav = { ...getWorkspaceNav(), surface: "home" as const };
+    syncWorkspaceTabs({ ...nav, chat: { ...nav.chat, activeTopicId: null, topics: [] } }, emptyBrowser);
+    syncWorkspaceTabs({ ...nav, chat: { ...nav.chat, ready: true } }, emptyBrowser);
+    expect(getWorkspaceTabs()).toMatchObject({ closed: true, activeTabId: null, tabs: [], split: null });
+    openWorkspaceTab("chat", "t1");
+    syncWorkspaceTabs(getWorkspaceNav(), emptyBrowser);
+    expect(getWorkspaceTabs()).toMatchObject({ closed: false, activeTabId: "chat:t1" });
+  });
+
+  it("keeps restored tabs and split layout in the background until explicitly selected", async () => {
+    openWorkspaceTab("project", "work");
+    openWorkspaceTab("chat", "t1");
+    openWorkspaceTab("host", "local");
+    bindWorkspaceSplit("chat:t1", "host:local", "left");
+    const pair = getWorkspaceTabs().split;
+    const home = { ...getWorkspaceNav(), surface: "home" as const };
+    syncWorkspaceTabs(home, emptyBrowser);
+    expect(getWorkspaceTabs()).toMatchObject({ closed: true, activeTabId: null, split: null, splits: [pair] });
+    await closeWorkspaceTab("project:work");
+    expect(getWorkspaceTabs().activeTabId).toBeNull();
+    syncWorkspaceTabs({ ...home, chat: { ...home.chat, ready: true, activeTopicId: "t2" } }, emptyBrowser);
+    expect(getWorkspaceTabs().tabs.map(t => t.id)).toEqual(["chat:t1", "host:local"]);
+    activateWorkspaceTab("chat:t1");
+    expect(getWorkspaceTabs()).toMatchObject({ closed: false, activeTabId: "chat:t1", split: pair });
+  });
+
   it("retains resource panels across chat and terminal updates, including split layout", () => {
     vi.stubGlobal("window", new EventTarget());
     try {

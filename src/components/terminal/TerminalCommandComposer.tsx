@@ -7,7 +7,7 @@ import { terminalFollowUps, type Suggestion, type SuggestionContext } from "../.
 import { getTerminalSessionId } from "../../shared/terminalSessionRegistry";
 import AgentAvatar from "../AgentAvatar";
 import type { TerminalBlocks } from "./terminalBlocks";
-import { assistError, evidenceFor, matchesEcho, type Action, type Draft } from "./terminalTyping";
+import { assistError, evidenceFor, type Action, type Draft, type FillDraft } from "./terminalTyping";
 
 const api = window.electronAPI;
 export type AssistantRequest = { mode: Action; selection?: string; initial?: string; commandId?: string; replace?: Draft };
@@ -19,9 +19,9 @@ const prompts = {
 };
 const labels = { selection: "当前选区", recent: "最近命令", cwd: "当前目录" };
 
-export default function TerminalCommandComposer({ blocks, close, request, agent, topicId, onInserted }: {
+export default function TerminalCommandComposer({ blocks, close, request, agent, topicId, fillDraft }: {
   blocks: TerminalBlocks; close: (focus?: boolean) => void; request: AssistantRequest;
-  agent?: AgentConfig; topicId?: string; onInserted: (value: string, epoch: number) => void;
+  agent?: AgentConfig; topicId?: string; fillDraft: FillDraft;
 }) {
   const { tabId, sessionId } = blocks;
   const { mode, replace } = request;
@@ -99,13 +99,9 @@ export default function TerminalCommandComposer({ blocks, close, request, agent,
     if (writing.current || result?.kind !== "command") return;
     writing.current = true;
     try {
-      if (replace) {
-        if (replace.epoch !== result.epoch || !matchesEcho(blocks.term, replace.value)) throw Error("输入已变化，请重新确认");
-        await api.invoke("terminal:command:edit", { tabId, sessionId, epoch: result.epoch, before: replace.value, after: result.command });
-      } else {
-        await api.invoke("terminal:command:insert", { tabId, sessionId, topicId, suggestionId: result.suggestionId, epoch: result.epoch });
-      }
-      onInserted(result.command, result.epoch + 1);
+      await fillDraft(result.command, replace
+        ? { epoch: result.epoch, replace, suggestionId: result.suggestionId }
+        : { epoch: result.epoch, topicId, suggestionId: result.suggestionId });
     } catch (err) { setError(assistError(err)); }
     finally { writing.current = false; }
   }

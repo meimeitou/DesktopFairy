@@ -1,28 +1,8 @@
-const { getEnabledOpenAiToolDefinitions } = require('../agentBuiltinCatalog.cjs');
+const { resolveBuiltinToolScope } = require('./builtinToolScope.cjs');
 const { getSkillsDir } = require('../agentSkillService.cjs');
 
 function getBuiltinTools(agentConfig, context, knowledgeBaseIds = []) {
-  const defs = getEnabledOpenAiToolDefinitions(agentConfig, context).map(({ type, function: fn }) => ({
-    type,
-    function: fn,
-  }));
-  if (knowledgeBaseIds.length) defs.push(...require('../knowledge/tools.cjs').knowledgeToolDefinitions({
-    readOnly: agentConfig?.chatMode === 'plan',
-  }));
-  if (!shouldHideBuiltinWebFetch(agentConfig)) return defs;
-  return defs.filter((t) => t.function?.name !== 'WebFetch');
-}
-
-function shouldHideBuiltinWebFetch(agentConfig) {
-  const ids = agentConfig?.mcpServerIds || [];
-  if (!ids.length) return false;
-  try {
-    const { getServersByIds } = require('../mcpServerService.cjs');
-    const { isOfficialFetchServer } = require('../mcpToolArgs.cjs');
-    return getServersByIds(ids).some(isOfficialFetchServer);
-  } catch {
-    return ids.includes('builtin-mcp-fetch');
-  }
+  return resolveBuiltinToolScope({ agentConfig, context, knowledgeBaseIds }).toolDefinitions;
 }
 
 function buildSkillEnvVars(agentConfig) {
@@ -53,6 +33,10 @@ function buildAgentToolDeps({
   onToolDenied,
   onToolArgs,
   context = 'local',
+  resourceTarget,
+  diagnostic,
+  diagnosisGuard,
+  mcpServers,
   hostRuntime = null,
   assertEnvironment,
   protectedDir,
@@ -83,10 +67,15 @@ function buildAgentToolDeps({
     onToolDenied,
     onToolArgs,
     context,
+    resourceTarget,
+    diagnostic,
+    diagnosisGuard: diagnostic ? undefined : diagnosisGuard,
     hostRuntime,
     assertEnvironment,
     protectedDir,
-    allowedToolNames: new Set(getBuiltinTools(agentConfig, context, knowledgeBaseIds).map((t) => t.function.name)),
+    ...resolveBuiltinToolScope({
+      agentConfig, context, knowledgeBaseIds, resourceTarget, diagnostic, diagnosisGuard, mcpServers,
+    }),
   };
 }
 

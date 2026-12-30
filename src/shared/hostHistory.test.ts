@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createRequire } from "node:module";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildSidebarGroups, offlineTab } from "../components/terminal/terminalSidebarGroups";
@@ -34,6 +34,44 @@ function openStore(root: string) {
 }
 
 describe("host conversation history", () => {
+  it("distinguishes a missing catalog from a damaged catalog and preserves the original on disk", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "history-index-"));
+    try {
+      const store = openStore(dir);
+      expect(await store.list()).toEqual([]);
+      const index = join(dir, "topics.json");
+      for (const data of ["{", "null", "{}", '{"topics": [null]}']) {
+        writeFileSync(index, data);
+        await expect(store.list()).rejects.toThrow();
+        await expect(store.create("tab_123_x")).rejects.toThrow();
+        expect(readFileSync(index, "utf8")).toBe(data);
+      }
+      writeFileSync(index, '{"topics": []}');
+      expect(await store.list()).toEqual([]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it("does not cache a failed view read as empty or discard an unreadable terminal draft", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "history-view-"));
+    try {
+      const store = openStore(dir);
+      const topic = await store.create("tab_123_a");
+      await store.save(topic.id, "draft");
+      const view = join(dir, "views", topic.id + ".json");
+      for (const data of ["{", "{}", '{"messages":null}']) {
+        writeFileSync(view, data);
+        expect((await store.list())[0].hasHistory).toBe(true);
+        await expect(store.invoke("session:load", topic.id)).rejects.toThrow();
+        expect(readFileSync(view, "utf8")).toBe(data);
+      }
+      await store.save(topic.id, "");
+      expect((await store.list())[0].hasHistory).toBe(false);
+      await store.save("terminal:shell", "draft");
+      writeFileSync(join(dir, "views", "terminal", "shell.json"), "{");
+      await expect(store.invoke("session:load", "terminal:shell")).rejects.toThrow();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it("restores local and unidentified SSH histories without guessing by title or exposing empty tabs", async () => {
     const dir = mkdtempSync(join(tmpdir(), "host-history-"));
     try {

@@ -6,6 +6,7 @@ it('only releases old saved snapshots while retaining live, modified and pending
   const clean = () => ({ ...emptyAgentSessionState(), sessionReady: true, attachments: [] })
   const states: Record<string, ReturnType<typeof clean>> = {
     active: clean(), live: { ...clean(), streaming: true }, draft: { ...clean(), input: 'draft' },
+    targeted: { ...clean(), resourceDraft: { kind: 'host', id: 'local', name: '本机', hostId: 'local', once: true } },
     edited: clean(), pending: { ...clean(), messages: [
       { id: 'm', type: 'tool', role: 'assistant', content: '', toolStatus: 'awaiting_approval' },
     ] },

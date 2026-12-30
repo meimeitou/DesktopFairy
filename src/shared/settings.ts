@@ -1,5 +1,6 @@
 import settingsSecretFields from "../../electron/settingsSecretFields.json";
 import live2dDisplay from "../../electron/live2dDisplay.json";
+import { resourceData } from "./resources";
 import {
   DEFAULT_SEARCH_ENGINE,
   DEFAULT_SELECTION_ACTIONS,
@@ -427,7 +428,7 @@ export function finalizeSettings(
       settings.live2dSpeechBubbleMaxChars,
     ),
     customModels: normalizeCustomModels(settings.customModels),
-    workspaceResources: settings.workspaceResources,
+    workspaceResources: settings.workspaceResources && resourceData(settings),
     agents: normalized,
     terminalAssistantVersion: 2,
     activeChatAgentId: activeChatAgentIdFinal,

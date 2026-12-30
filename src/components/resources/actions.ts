@@ -2,8 +2,8 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { getChatAgents } from "../../shared/settings";
 import { setSettings, getSettingsSnapshot, useSettings, flushSettingsSave } from "../../shared/settingsStore";
 import { getWorkspaceNav, selectChatTopic, subscribeWorkspaceNav } from "../../shared/workspaceNav";
-import { requestOpenTerminalSession, waitForChatTopic, waitForTerminalTab } from "../../shared/hostWorkspace";
-import { bindWorkspaceSplit, openWorkspaceTab } from "../../shared/workspaceTabs";
+import { openTerminalPair, requestOpenTerminalSession, waitForChatTopic, waitForTerminalTab } from "../../shared/hostWorkspace";
+import { openWorkspaceTab } from "../../shared/workspaceTabs";
 import { getTerminalSessionId, subscribeTerminalSessions } from "../../shared/terminalSessionRegistry";
 import { resourceCatalog, resourceData, keyOf, targetOf, type Resource, type ResourceData, type ResourceTarget } from "../../shared/resources";
 
@@ -99,9 +99,7 @@ export async function talk(r: Resource, agentId?: string) {
   window.dispatchEvent(new CustomEvent("chat:topics-changed"));
   await Promise.all([waitForChatTopic(id), flushSettingsSave()]);
   if (r.kind === "terminal" && getTerminalSessionId(r.id) === r.sessionId) {
-    openWorkspaceTab("terminal",r.id,false);
-    openWorkspaceTab("chat",id,false);
-    bindWorkspaceSplit("chat:"+id, "terminal:"+r.id, "left");
+    openTerminalPair(r.id, id);
   } else selectChatTopic(id);
 }
 

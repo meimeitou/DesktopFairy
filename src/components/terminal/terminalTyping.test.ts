@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CommandItem } from "../../shared/terminalCommands";
 import type { CommandState, CommandSummary } from "../../shared/terminalDiagnosis";
-import { assistError, canComplete, correction, evidenceFor, historyMatches, matchSlash, trackInput } from "./terminalTyping";
+import { assistError, canComplete, correction, draftAfterWrite, evidenceFor, historyMatches, matchSlash, trackInput } from "./terminalTyping";
 
 describe("terminal input assistant", () => {
   it("displays only the actionable part of a terminal IPC error", () => {
@@ -36,6 +36,20 @@ describe("terminal input assistant", () => {
     expect(canComplete("printf DF", false)).toBe(true);
     for (const s of ["printf DF", "git clone https://example.org", "ls /private", "a=b"]) expect(canComplete(s,true)).toBe(false);
     for (const s of ["docker login", "git --token", "curl -u user", "echo x; ls", "ps | grep"]) expect(canComplete(s,false)).toBe(false);
+  });
+
+  it("takes the returned epoch, preserving undo only across unchanged edits", () => {
+    const first = { value: "gti", epoch: 3 };
+    const same = draftAfterWrite("gti", { epoch: 3, replace: first }, { epoch: 3, changed: false });
+    expect(same).toEqual(first);
+    const fixed = draftAfterWrite("git", { epoch: 3, replace: same }, { epoch: 9, changed: true });
+    expect(fixed).toEqual({ value: "git", epoch: 9, undo: "gti" });
+    expect(draftAfterWrite("git", { epoch: 9, replace: fixed }, { epoch: 9, changed: false })).toEqual(fixed);
+    const restored = draftAfterWrite("gti", { epoch: 9, replace: fixed, undo: true }, { epoch: 10, changed: true });
+    expect(restored.undo).toBeUndefined();
+    expect(trackInput(restored, { integrated: true, activity: "editing" } as CommandState, " ")).toEqual({ value: "gti ", epoch: 11 });
+    const inserted = draftAfterWrite("ls", { epoch: 1, suggestionId: "id" }, { epoch: 5, changed: true });
+    expect(inserted).toEqual({ value: "ls", epoch: 5, undo: "" });
   });
 
   it("loses trust after navigation, pastes, controls, secrets or unintegrated prompts", () => {

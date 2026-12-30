@@ -1,5 +1,5 @@
 // With the Vite dev server running, run: node scripts/smoke-host-restart-electron.cjs
-// Three complete Electron processes share an isolated profile and loopback services.
+// Four complete Electron processes share an isolated profile and loopback services.
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
@@ -47,11 +47,17 @@ async function fixture() {
       {host:'127.0.0.1', port, key:utils.parseKey(key).getPublicSSH(), isActive:()=>true});
     fs.writeFileSync(path.join(profile,'da_settings.json'), JSON.stringify({
       sshHosts:[{id:'alias',name:'Alias',host:'127.0.0.1',port,user:'test',authMethod:'password',password:'fixture'}],
+      workspaceResources:{projects:[{id:'sample',name:'示例项目',hostId:'local',path:dir}]},
       selectionEnabled:false, activeChatAgentId:'personal-assistant',
       providers:[{id:'fixture',name:'Fixture',type:'openai',enabled:true,apiHost:'http://127.0.0.1:'+http.address().port,models:['fixture'],apiKey:'fixture'}],
       agents:[{id:'personal-assistant',name:'测试助手',providerId:'fixture',modelName:'fixture',chatMode:'normal'}],
     }));
-    for (const phase of ['create','restart','legacy']) {
+    for (const phase of ['project','create','unavailable','restart','legacy']) {
+      if (phase === 'unavailable') {
+        const index = path.join(profile, 'pi-chat', 'topics.json');
+        fs.copyFileSync(index, path.join(dir, 'valid-index.json'));
+        fs.writeFileSync(index, '{');
+      }
       if (phase === 'legacy') {
         const index = path.join(profile,'pi-chat','topics.json');
         const store = JSON.parse(fs.readFileSync(index));
@@ -117,13 +123,52 @@ async function runApp() {
     field.dispatchEvent(new Event('input',{bubbles:true}));
   })()`);
   const click = label => until(`[...document.querySelectorAll('button')].some(b => {
-    if (!b.closest('.terminal-instance:not(.active)') && b.getClientRects().length && (b.getAttribute('aria-label') === '${label}' || b.title === '${label}' || b.innerText.trim() === '${label}') && !b.disabled) { b.click(); return true; }
+    if (!b.closest('.terminal-instance:not(.active)') && b.getClientRects().length && (b.getAttribute('aria-label') === '${label}' || b.title === '${label}' || b.innerText.trim() === '${label}') && !b.disabled) {
+      // Split panes take focus on mousedown, before the clicked control opens its dialog.
+      b.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      b.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+      b.click();
+      return true;
+    }
     return false;
   })`);
-  const online = () => until("document.querySelector('.app-rail-history small')?.innerText.includes('已连接')");
+  const session = () => evaluate(`import('/src/shared/terminalSessionRegistry.ts').then(registry => {
+    const pair = JSON.parse(localStorage.getItem('df.workspace.tabs'))?.split;
+    return pair?.rightTabId.startsWith("terminal:") && registry.getTerminalSessionId(pair.rightTabId.slice(9));
+  })`);
+  const online = () => wait(session, 'paired terminal connected');
+  const disconnect = async () => {
+    const { rightTabId } = (await workspace()).split;
+    await evaluate(`window.dispatchEvent(new CustomEvent("terminal:disconnect", { detail: ${JSON.stringify(rightTabId.slice(9))} }))`);
+  };
   const offline = () => until("!!document.querySelector('.terminal-instance.active .terminal-agent-recovery')");
   const ids = path.join(dir,'split.json');
-  if (phase === 'create') {
+  // Use the module already loaded by the window, including Vite's HMR timestamp.
+  const nav = `import(performance.getEntriesByType('resource').find(entry =>
+    new URL(entry.name).pathname === '/src/shared/workspaceNav.ts')?.name ?? '/src/shared/workspaceNav.ts')
+    .then(m => m.getWorkspaceNav())`;
+  if (phase !== 'unavailable') {
+    await until(nav + ".then(state => state.chat.ready && state.terminal.ready)");
+  }
+  await until("!!document.querySelector('.workbench h1')?.getClientRects().length");
+  assert.equal(await evaluate("!!document.querySelector('.workspace-create-tab.active, .chat-app-workspace.split')"), false);
+  assert.equal((await workspace()).activeTabId, null);
+  if (phase === 'restart' || phase === 'legacy') {
+    await until("!!document.querySelector('.workspace-create-tab.in-split')");
+    await evaluate("document.querySelector('.workspace-create-tab.in-split').click()");
+  }
+  if (phase === 'project') {
+    await evaluate("document.querySelector('.pRow .rmain').click()");
+    await until("!!document.querySelector('.resource-pane')");
+    assert.equal((await workspace()).activeTabId, 'project:sample');
+    console.log('PASS first launch opens the workbench and a project opens on demand');
+  } else if (phase === 'create') {
+    const project = "document.querySelector('.workspace-create-tab[data-tab-id=\"project:sample\"]')";
+    await evaluate(project + ".click()");
+    await until("!!document.querySelector('.resource-pane')");
+    await evaluate(project + ".querySelector('.workspace-create-tab-close').click()");
+    await until("!!document.querySelector('.workbench')");
+    console.log('PASS restart keeps the saved project tab accessible from the workbench');
     await evaluate("window.dispatchEvent(new CustomEvent('terminal:connect-host',{ detail:'alias' }))");
     await online();
     await until(editor + ' != null');
@@ -137,35 +182,61 @@ async function runApp() {
     // Quit before the normal debounce expires to exercise the unload flush.
     await until(editor + "?.value === 'follow-up'");
     console.log('PASS first SSH session, chat, draft and split');
+  } else if (phase === 'unavailable') {
+    const split = JSON.parse(fs.readFileSync(ids));
+    const index = path.join(profile, 'pi-chat', 'topics.json');
+    await until("!!document.querySelector('.chat-agent-header')");
+    assert.equal(fs.readFileSync(index, 'utf8'), '{');
+    assert.deepEqual((await workspace()).splits, [split]);
+    assert.equal(await evaluate(nav + ".then(state => state.chat.ready)"), false);
+    assert.equal(fs.readFileSync(path.join(dir, 'connects'), 'utf8'), '1');
+    // Startup migration intentionally suspends session access until the next launch.
+    fs.copyFileSync(path.join(dir, 'valid-index.json'), index);
+    console.log('PASS unavailable history keeps the split and SSH stays disconnected');
   } else if (phase === 'legacy') {
     await offline();
     await until("document.body.innerText.includes('原主机已删除或连接信息已更改')");
     assert.equal(fs.readFileSync(path.join(dir,'connects'),'utf8'),'4');
+    const view = path.join(profile, 'pi-chat', 'views', 'legacyLocal.json');
+    const savedView = fs.readFileSync(view);
+    fs.writeFileSync(view, '{"messages":null}');
+    await click('Old local');
+    await until("document.body.innerText.includes('会话读取失败，点击重试')");
+    // The selection can arrive before the destination's first session load.
+    await evaluate(`window.dispatchEvent(new CustomEvent('chat:insert-input', {
+      detail: {topicId: 'legacyFixture', text: 'selected text'}
+    }))`);
     await click('Old SSH');
-    await until(editor + "?.value === 'legacy-draft'");
+    await until(editor + "?.value === 'legacy-draft\\nselected text'");
+    await wait(async () => (await evaluate("electronAPI.invoke('chat:session:load','legacyFixture')")).draftInput ===
+      'legacy-draft\nselected text', 'selected text appended once and saved');
+    assert.equal(fs.readFileSync(view, 'utf8'), '{"messages":null}');
+    console.log('PASS cold destination retains its draft and selected text, unreadable history untouched on switch');
     await until("document.body.innerText.includes('历史对话未记录主机')");
     await click('选择主机关联');
     await until("[...document.querySelectorAll('.ssh-picker-item')].some(b => b.innerText.includes('Alias') && (b.click(), true))");
     await until("document.body.innerText.includes('将「Old SSH」')");
     await click('关联并连接');
-    await until("document.querySelector('.app-rail-history-open[title=\"Old SSH\"] small')?.innerText.includes('已连接')");
+    await online();
     const list = () => evaluate("electronAPI.invoke('chat:topics:list')");
     const bound = (await list()).topics.find(t => t.id === 'legacyFixture');
     assert.equal(bound.terminalBinding.hostId,'alias');
     assert.equal((await workspace()).split.leftTabId,'chat:legacyFixture');
-    await evaluate(`document.querySelector('.app-rail-history-open[title="Old SSH"]').nextElementSibling.click()`);
-    await click('断开');
+    await disconnect();
     await until("document.querySelector('.terminal-instance.active .terminal-agent-recovery')?.innerText.includes('重新连接')");
-    await evaluate(`document.querySelector('.app-rail-history-open[title="Old SSH"]').nextElementSibling.click()`);
-    await click('删除对话');
-    await click('删除');
+    await until(`[...document.querySelectorAll('.app-rail-child')].some(b =>
+      b.innerText.trim() === "Old SSH" && (b.querySelector('[aria-label="删除对话"]').click(), true))`);
     await wait(async () => !(await list()).topics.some(t => t.id === 'legacyFixture'), 'deleted');
     assert.ok((await list()).topics.some(t => t.terminalTabId));
     await click('Old local');
+    await until("document.body.innerText.includes('会话读取失败，点击重试')");
+    fs.writeFileSync(view, savedView);
+    await click('会话读取失败，点击重试');
     await until(editor + "?.value === 'local-draft'");
+    console.log('PASS retry restores original draft after failed history load');
     await offline();
     await click('重新连接');
-    await until(`document.querySelector('.app-rail-history-open[title="Old local"] small')?.innerText.includes('已连接')`);
+    await online();
     assert.equal((await workspace()).split.rightTabId,'terminal:tab_100_local');
     console.log('PASS local PTY reconnect');
     console.log('PASS changed host, legacy SSH manual binding and targeted deletion');
@@ -178,21 +249,22 @@ async function runApp() {
     assert.equal(fs.readFileSync(path.join(dir,'connects'),'utf8'),'1');
     await click('重新连接');
     await until("!!document.querySelector('.terminal-instance.active .ssh-status button')");
-    await until("document.querySelector('.app-rail-history small')?.innerText.includes('离线')");
+    await wait(async () => !await session(), 'failed connection is offline');
     assert.equal(await evaluate(editor + ".value"), 'follow-up');
     await click('重新连接');
     await online();
     console.log('PASS failed authentication preserved the draft and manual retry succeeded');
     await click('发送消息');
     await until("document.body.innerText.includes('reply-2')");
-    await click('会话操作');
-    await click('断开');
+    await disconnect();
     await offline();
-    await click('会话操作');
-    await click('关闭');
+    await until("!!document.querySelector('.workspace-create-tab-close')");
+    await evaluate("document.querySelector('.workspace-create-tab-close').click()");
     await until("!document.querySelector('.terminal-agent-recovery')");
     await wait(async () => !(await workspace()).tabs.some(t => [split.leftTabId,split.rightTabId].includes(t.id)), 'both tabs closed');
-    await evaluate("document.querySelector('.app-rail-history-open').click()");
+    const topic = (await evaluate("electronAPI.invoke('chat:topics:list')")).topics.find(t => 'chat:' + t.id === split.leftTabId);
+    await until(`[...document.querySelectorAll('.app-rail-child')].some(b =>
+      b.innerText.trim() === ${JSON.stringify(topic.name)} && (b.click(), true))`);
     await offline();
     await click('重新连接');
     await online();

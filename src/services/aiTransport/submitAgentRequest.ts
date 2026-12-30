@@ -12,6 +12,7 @@ import {
   genSessionId,
   type AgentSessionState,
 } from "../../shared/agentSession";
+import { acceptResourceDraft } from "../../shared/agentResourceScope";
 import type { ChatAttachment } from "../../shared/chatAttachments";
 import {
   agentStreamRejection,
@@ -73,6 +74,7 @@ export async function submitAgentRequest<State extends ComposerState>(
       userText: message?.text ?? "",
       rawText: message?.rawText,
       terminalSessionId: request.terminalSessionId,
+      resourceTarget: request.resourceTarget,
       reference: message?.reference && referenceSnapshot(message.reference),
       selectedSkillIds: request.selectedSkillIds,
       selectedHosts: request.selectedHosts,
@@ -81,7 +83,6 @@ export async function submitAgentRequest<State extends ComposerState>(
       keepInput: true,
     });
   const userMessage = message && next.messages.length === transcript.length + 2 ? next.messages.at(-2) : undefined;
-  if (userMessage && request.resourceTarget) userMessage.resourceTarget = request.resourceTarget;
   if (userMessage && request.terminalSessionId && (request.diagnosis || request.diagnosisFollowUp)) {
     userMessage.diagnosisTarget = request.diagnosisFollowUp ?? { requestId, sessionId: request.terminalSessionId };
     userMessage.diagnosisTurn = {
@@ -127,9 +128,9 @@ export async function submitAgentRequest<State extends ComposerState>(
   if (!live || (live.requestId !== null && live.requestId !== requestId)) return { status: "stale" } as const;
   if (input.kind === "message" && !request.diagnosis && !request.diagnosisFollowUp) {
     const accepted = acceptSendDraft(live, input.resend || live.attachments !== submitted.attachments, submitted);
-    if (accepted !== live) {
-      patch(() => live.attachments ? { ...accepted, attachments: [] } : accepted);
-    }
+    const nextDraft = accepted !== live && live.attachments ? { ...accepted, attachments: [] } : accepted;
+    const nextState = acceptResourceDraft(nextDraft, request.resourceTarget, rewindMessageId);
+    if (nextState !== live) patch(() => nextState);
   }
   return { status: "accepted" } as const;
 }

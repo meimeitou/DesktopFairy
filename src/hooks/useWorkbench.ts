@@ -33,8 +33,9 @@ async function reopen(item: Recent) {
   const nav = getWorkspaceNav();
   if (item.topicId) {
     if (!nav.chat.topics.some(t => t.id === item.topicId)) throw new Error("该对话已删除");
-    if (item.tabId) await openBoundHostSession(item.tabId, "left", item.topicId, true);
-    else selectChatTopic(item.topicId);
+    if (item.tabId) {
+      if (!await openBoundHostSession(item.tabId, "left", item.topicId, true)) return;
+    } else selectChatTopic(item.topicId);
     return "chat:" + item.topicId;
   }
   if (item.kind === "web") return openWeb(item.url);
@@ -76,7 +77,7 @@ export function useWorkbench(nav: WorkspaceNavState, tabs: WorkspaceTabsState, b
   useEffect(() => {
     const tab = tabs.tabs.find(t => t.id === tabs.activeTabId);
     if (!tab || tabs.closed) { lastVisit.current = ""; return; }
-    const item = tabRecent(tab, nav, browser, settings);
+    const item = tabRecent(tab, nav, browser, settings, tabs.splits);
     if (!item) return;
     const identity = [tab.id, item.key, item.title].join("\n");
     if (identity === lastVisit.current) return;
@@ -103,7 +104,11 @@ export function useWorkbench(nav: WorkspaceNavState, tabs: WorkspaceTabsState, b
     }
     void run(async () => {
       const ids: string[] = [];
-      for (const item of items) ids.push(await reopen(item));
+      for (const item of items) {
+        const id = await reopen(item);
+        if (!id) return;
+        ids.push(id);
+      }
       if (ids.length === 2 && ids[0] !== ids[1]) bindWorkspaceSplit(ids[0], ids[1]);
       const pos = closed.current.indexOf(items);
       if (pos !== -1) closed.current.splice(pos, 1);
@@ -134,7 +139,7 @@ export function useWorkbench(nav: WorkspaceNavState, tabs: WorkspaceTabsState, b
     const remember = (event: Event) => {
       const groups = (event as CustomEvent<WorkspaceTabGroup[]>).detail;
       for (const group of groups) {
-        const entries = group.tabs.map(t => tabRecent(t, getWorkspaceNav(), browser, getSettingsSnapshot()))
+        const entries = group.tabs.map(t => tabRecent(t, getWorkspaceNav(), browser, getSettingsSnapshot(), getWorkspaceTabs().splits))
           .filter((i): i is Recent => !!i);
         // When branches share one terminal, restore the chat in this pair.
         const paired = entries.find(item => item.topicId && item.tabId && group.tabs.some(tab => tab.id === "chat:" + item.topicId));

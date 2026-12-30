@@ -1,5 +1,7 @@
 import type { BrowserState } from "./browser";
 import { getWorkspaceNav, patchWorkspaceNav, type WorkspaceNavState } from "./workspaceNav";
+import { terminalInventory } from "./terminalRecovery";
+import { matchTerminalTopic } from "./terminalPairing";
 
 export type WorkspaceTabKind = "chat" | "terminal" | "knowledge" | "browser" | "pi" | "host" | "project";
 export type WorkspaceSplitSide = "left" | "right";
@@ -53,10 +55,18 @@ let lastSyncedKey = "";
 /** 刚关掉的标签。导航还停在旧会话时，同步不能把它加回来。 */
 const suppressedTabIds = new Set<string>();
 /** 同一次选中期间只请求一次绑定，切走后允许重新查询。 */
-let requestedBindingTabId: string | null = null;
+let requestedBinding: { id: string } | null = null;
+/** Explicitly separated pairs stay separate until rebound or closed. */
+const separatedHostPairs = new Map<string, string>();
 
 function emit() {
-  if (requestedBindingTabId !== state.activeTabId) requestedBindingTabId = null;
+  if (requestedBinding?.id !== state.activeTabId) requestedBinding = null;
+  for (const [terminal, chat] of separatedHostPairs) {
+    if (!state.tabs.some(t => t.id === terminal) || !state.tabs.some(t => t.id === chat) ||
+        state.splits.some(s => s.leftTabId === terminal || s.rightTabId === terminal)) {
+      separatedHostPairs.delete(terminal);
+    }
+  }
   persistTabs();
   for (const listener of listeners) listener();
 }
@@ -367,16 +377,11 @@ function currentResourceKey(nav: WorkspaceNavState, browserActiveTabId: string |
   return "";
 }
 
-function terminalTabIds(nav: WorkspaceNavState) {
-  return new Set(nav.terminal.groups.flatMap((group) => group.items.map((item) => item.tabId).filter(Boolean)));
-}
-
 export function syncWorkspaceTabs(nav: WorkspaceNavState, browser: BrowserState) {
   const chatIds = new Set(nav.chat.topics.map((topic) => topic.id));
-  const hostIds = terminalTabIds(nav);
+  const terminals = terminalInventory(nav.terminal);
   const browserIds = new Set(browser.tabs.map((tab) => tab.id));
-  const chatReady = Boolean(nav.chat.ready) || nav.chat.topics.length > 0 || Boolean(nav.chat.activeTopicId);
-  const terminalReady = Boolean(nav.terminal.ready) || nav.terminal.groups.length > 0 || Boolean(nav.terminal.activeTabId);
+  const chatReady = nav.chat.ready === true;
   const previous = new Map(state.tabs.map((tab) => [tab.id, tab]));
   const chatById = new Map(nav.chat.topics.map((topic) => [topic.id, topic]));
 
@@ -384,10 +389,10 @@ export function syncWorkspaceTabs(nav: WorkspaceNavState, browser: BrowserState)
     if (tab.kind === "chat") {
       if (chatReady && !chatIds.has(tab.refId)) return false;
       const terminalTabId = chatById.get(tab.refId)?.terminalTabId;
-      if (terminalTabId && terminalReady && !hostIds.has(terminalTabId)) return false;
+      if (terminalTabId && terminals.missing(terminalTabId)) return false;
       return true;
     }
-    if (tab.kind === "terminal") return !terminalReady || hostIds.has(tab.refId);
+    if (tab.kind === "terminal") return !terminals.missing(tab.refId);
     if (tab.kind === "host" || tab.kind === "project") return true;
     if (tab.kind === "pi") return tab.id === "pi:plugins";
     if (tab.kind === "browser") return browserIds.has(tab.refId);
@@ -403,7 +408,7 @@ export function syncWorkspaceTabs(nav: WorkspaceNavState, browser: BrowserState)
   }
 
   for (const topic of nav.chat.topics) {
-    if (!topic.terminalTabId || !hostIds.has(topic.terminalTabId)) continue;
+    if (!topic.terminalTabId || !terminals.has(topic.terminalTabId)) continue;
     const id = tabId("chat", topic.id);
     if (suppressedTabIds.has(id)) continue;
     if (!tabs.some((item) => item.id === id)) {
@@ -417,11 +422,12 @@ export function syncWorkspaceTabs(nav: WorkspaceNavState, browser: BrowserState)
   const key = currentResourceKey(nav, browser.activeTabId);
   for (const id of suppressedTabIds) {
     if (id === key || (id.startsWith("browser:") && browserIds.has(id.slice(8))) ||
-        (id.startsWith("terminal:") && hostIds.has(id.slice(9)))) continue;
+        (id.startsWith("terminal:") && !terminals.missing(id.slice(9)))) continue;
     // Bound chats are rediscovered on every sync while the terminal is live.
     // Only an explicit reopen should bring a dismissed one back.
+    if (id.startsWith("chat:") && !chatReady) continue;
     const boundTerminal = id.startsWith("chat:") && chatById.get(id.slice("chat:".length))?.terminalTabId;
-    if (!boundTerminal || (terminalReady && !hostIds.has(boundTerminal))) suppressedTabIds.delete(id);
+    if (!boundTerminal || terminals.missing(boundTerminal)) suppressedTabIds.delete(id);
   }
   if (holdSync && key === closedKey) {
     state = withSplits({ tabs, activeTabId, closed: true, splits: repairSplits(tabs, state.splits) });
@@ -432,9 +438,11 @@ export function syncWorkspaceTabs(nav: WorkspaceNavState, browser: BrowserState)
   closedKey = "";
 
   const selectedTerminal = chatById.get(nav.chat.activeTopicId ?? "")?.terminalTabId;
-  const closedHostChat = selectedTerminal && terminalReady && !hostIds.has(selectedTerminal);
-  const chatDraft = nav.surface === "chat" && Boolean(nav.chat.ready) && !nav.chat.activeTopicId;
-  if (chatDraft) {
+  const closedHostChat = selectedTerminal && terminals.missing(selectedTerminal);
+  // The rails can publish the previous session while the user is still on the workbench.
+  const home = nav.surface === "home";
+  const chatDraft = nav.surface === "chat" && chatReady && !nav.chat.activeTopicId;
+  if (home || chatDraft) {
     activeTabId = null;
   } else if (nav.surface === "chat" && nav.chat.activeTopicId && !closedHostChat) {
     const id = tabId("chat", nav.chat.activeTopicId);
@@ -482,12 +490,13 @@ export function syncWorkspaceTabs(nav: WorkspaceNavState, browser: BrowserState)
 
   const next = withSplits({
     tabs,
-    activeTabId: chatDraft ? null : activeTabId,
-    closed: false,
+    activeTabId,
+    closed: home,
     splits: chatDraft ? state.splits : splits,
-    split: chatDraft ? state.split : findSplit(splits, activeTabId) ?? state.split,
+    split: home ? null : findSplit(splits, activeTabId) ?? state.split,
   });
   const unchanged = next.activeTabId === state.activeTabId
+    && next.closed === state.closed
     && next.split?.leftTabId === state.split?.leftTabId
     && next.split?.rightTabId === state.split?.rightTabId
     && next.split?.focus === state.split?.focus
@@ -506,35 +515,39 @@ export function syncWorkspaceTabs(nav: WorkspaceNavState, browser: BrowserState)
   emit();
 }
 
-function liveTerminalIds() {
-  return terminalTabIds(getWorkspaceNav());
-}
-
-function alreadyBoundSplit(terminalTabId: string, chatTopicId: string) {
-  const terminalId = `terminal:${terminalTabId}`;
-  const chatId = `chat:${chatTopicId}`;
-  return state.splits.some(({ leftTabId, rightTabId }) =>
-    (leftTabId === chatId && rightTabId === terminalId) || (leftTabId === terminalId && rightTabId === chatId));
+export interface HostSplitRequest {
+  tabId: string;
+  topicId?: string;
+  focus: WorkspaceSplitSide;
+  canRestore?: (topicId: string) => boolean;
 }
 
 function requestBoundHostSplit(tab: WorkspaceTab) {
-  if (typeof window === "undefined") return;
-  if (requestedBindingTabId === tab.id) return;
-  const live = liveTerminalIds();
-  if (tab.kind === "terminal" && live.has(tab.refId)) {
-    const bound = getWorkspaceNav().chat.topics.filter(topic => topic.terminalTabId === tab.refId);
-    if (bound.some(topic => suppressedTabIds.has(tabId("chat", topic.id)) || alreadyBoundSplit(tab.refId, topic.id))) return;
-    requestedBindingTabId = tab.id;
-    window.dispatchEvent(new CustomEvent("host:open-bound", { detail: { tabId: tab.refId, focus: "right" } }));
-    return;
-  }
-  if (tab.kind !== "chat") return;
-  const topic = getWorkspaceNav().chat.topics.find((item) => item.id === tab.refId);
-  if (topic?.terminalTabId && live.has(topic.terminalTabId)) {
-    if (alreadyBoundSplit(topic.terminalTabId, topic.id)) return;
-    requestedBindingTabId = tab.id;
-    window.dispatchEvent(new CustomEvent("host:open-bound", { detail: { tabId: topic.terminalTabId, topicId: topic.id, focus: "left" } }));
-  }
+  if (typeof window === "undefined" || (tab.kind !== "chat" && tab.kind !== "terminal")) return;
+  if (requestedBinding?.id === tab.id || findSplit(state.splits, tab.id)) return;
+  const nav = getWorkspaceNav();
+  const fromChat = tab.kind === "chat";
+  const terminal = fromChat ? nav.chat.topics.find(t => t.id === tab.refId)?.terminalTabId : tab.refId;
+  if (!terminal || !terminalInventory(nav.terminal).has(terminal)) return;
+  const terminalId = tabId("terminal", terminal);
+  const allowed = (topicId: string) => {
+    const chatId = tabId("chat", topicId);
+    return (fromChat || !findSplit(state.splits, chatId))
+      && !suppressedTabIds.has(terminalId) && !suppressedTabIds.has(chatId)
+      && separatedHostPairs.get(terminalId) !== chatId && !findSplit(state.splits, tab.id);
+  };
+  const known = fromChat ? tab.refId : matchTerminalTopic(terminal, nav.chat.topics, {
+    intent: "restore", activeTopicId: nav.chat.activeTopicId, splits: state.splits,
+  }).topic?.id;
+  if (known && !allowed(known)) return;
+
+  const request = { id: tab.id };
+  requestedBinding = request;
+  const detail: HostSplitRequest = {
+    tabId: terminal, topicId: fromChat ? tab.refId : undefined, focus: fromChat ? "left" : "right",
+    canRestore: topicId => requestedBinding === request && allowed(topicId) && terminalInventory(getWorkspaceNav().terminal).has(terminal),
+  };
+  window.dispatchEvent(new CustomEvent("host:open-bound", { detail }));
 }
 
 function surfaceForTab(tab: WorkspaceTab) {
@@ -655,7 +668,7 @@ export function bindWorkspaceSplit(
   }
   const split: WorkspaceSplit = { leftTabId, rightTabId, focus };
   const activeTabId = focus === "right" ? rightTabId : leftTabId;
-  if (requestedBindingTabId === leftTabId || requestedBindingTabId === rightTabId) requestedBindingTabId = null;
+  if (requestedBinding?.id === leftTabId || requestedBinding?.id === rightTabId) requestedBinding = null;
   if (
     state.split?.leftTabId === split.leftTabId
     && state.split?.rightTabId === split.rightTabId
@@ -711,6 +724,10 @@ export function splitWorkspaceTab(tabIdValue: string, side: WorkspaceSplitSide) 
 export function clearWorkspaceSplit() {
   const current = findSplit(state.splits, state.activeTabId) ?? state.split;
   if (!current) return;
+  const ids = [current.leftTabId, current.rightTabId];
+  const terminal = ids.find(id => id.startsWith("terminal:"));
+  const chat = ids.find(id => id.startsWith("chat:"));
+  if (terminal && chat) separatedHostPairs.set(terminal, chat);
   state = withSplits({
     tabs: state.tabs,
     activeTabId: state.activeTabId,
@@ -795,9 +812,9 @@ async function closeTabs(closing: WorkspaceTab[], keepActive?: string) {
   const splits = repairSplits(tabs, state.splits);
   const nextActive = tabs.find(tab => tab.id === keepActive)?.id
     ?? tabs.find(tab => tab.id === state.activeTabId)?.id
-    ?? tabs[Math.min(index, tabs.length - 1)]?.id ?? null;
+    ?? (state.closed ? null : tabs[Math.min(index, tabs.length - 1)]?.id ?? null);
   for (const id of closingIds) suppressedTabIds.add(id);
-  if (!nextActive) {
+  if (!nextActive && !state.closed) {
     holdSync = true;
     const focus = closing.find(tab => tab.id === state.activeTabId);
     closedKey = currentResourceKey(getWorkspaceNav(), focus?.kind === "browser" ? focus.refId : null);

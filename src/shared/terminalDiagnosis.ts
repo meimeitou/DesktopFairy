@@ -32,6 +32,8 @@ export type DevService = { commandId: string } & (
   | { kind: "running"; port: number; status?: number }
 );
 
+export type DraftWriteResult = { epoch: number; changed: boolean };
+
 export type CommandState = {
   sessionId: string;
   tabId: string;

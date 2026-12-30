@@ -62,12 +62,15 @@ it('preserves the per-turn scope on message replay and gives only the selected r
   expect(snapshot({...project,once:'true'}).once).toBeUndefined();
   expect(snapshot(local).once).toBeUndefined();
   const prompt = (resource,context,tools) => buildAgentSystemPrompt({},context,null,tools,
-    [{...host,name:'unrelated.example'}],null,[],resource) + resourcePrompt(resource);
+    [{...host,name:'unrelated.example'}],null,[],resource) + resourcePrompt(resource, tools);
   expect(prompt(project,'host',['ssh_exec'])).toContain('/app');
   expect(prompt(project,'host',['ssh_exec'])).not.toMatch(/unrelated.example|ssh_hosts/);
   expect(prompt(local,'local',['bash'])).not.toContain('当前没有绑定主机');
   expect(prompt(terminal,'terminal',['Terminal'])).not.toMatch(/ssh_exec|旁边这个终端/);
   expect(prompt(terminal,'terminal',['Terminal'])).toContain('仅用 Terminal');
+  expect(prompt(terminal,'terminal',[])).not.toContain('仅用 Terminal');
+  expect(prompt(project,'host',['ssh_read'])).not.toContain('ssh_exec');
+  expect(prompt(local,'local',['read'])).not.toContain('命令使用 bash');
 });
 
 it('rejects a different host before discovery or clarification on a scoped turn', async () => {

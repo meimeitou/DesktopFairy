@@ -486,7 +486,7 @@ describe('saved host discovery before operating', () => {
     expect(prompt).toContain('用户说的「本机」默认指当前绑定主机');
     expect(prompt).toContain('本地文件工具读写的就是这台绑定主机');
     expect(prompt).not.toContain('终端页右侧已经打开的助手');
-    const remotePrompt = buildAgentSystemPrompt({ enabledSkillIds: [] }, 'terminal', { kind: 'remote', remoteHost: 'root@example' }, ['ssh_hosts', 'Terminal', 'AskUserQuestion', 'read'], []);
+    const remotePrompt = buildAgentSystemPrompt({ enabledSkillIds: [] }, 'terminal', { kind: 'remote', remoteHost: 'root@example' }, ['ssh_hosts', 'ssh_exec', 'Terminal', 'AskUserQuestion', 'read'], []);
     expect(remotePrompt).toContain('用户说的「本机」默认指当前绑定主机（root@example）');
     expect(remotePrompt).toContain('不要用这些本地文件工具去操作绑定主机上的文件');
     expect(remotePrompt).not.toContain('当前没有绑定主机');

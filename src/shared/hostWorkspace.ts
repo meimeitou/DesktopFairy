@@ -1,15 +1,18 @@
-import type { ChatTopic } from "./chatSession";
+import { requireTopicCatalog, type ChatTopic } from "./chatSession";
 import { getDefaultAssistant } from "./settings";
 import { findAgentById } from "./agent";
 import { getSettingsSnapshot } from "./settingsStore";
 import type { SshHost } from "./terminalSettings";
 import { getTerminalSessionId, waitForTerminalSession } from "./terminalSessionRegistry";
-import { getWorkspaceNav, subscribeWorkspaceNav } from "./workspaceNav";
+import { getWorkspaceNav, subscribeWorkspaceNav, type ChatRailTopic } from "./workspaceNav";
+import { matchTerminalTopic, type TerminalTopicIntent } from "./terminalPairing";
 import {
   activateWorkspaceTab,
   bindWorkspaceSplit,
   openWorkspaceTab,
   getWorkspaceTabs,
+  type HostSplitRequest,
+  type WorkspaceSplitSide,
 } from "./workspaceTabs";
 
 export type HostConnectTarget =
@@ -104,9 +107,21 @@ export async function connectHostWorkspace(target: HostConnectTarget, options: {
   return createBoundTopic(opened, { agentId, target });
 }
 
-// A bound session always opens with the conversation on the left.
-function bindHostPair(topicId: string, terminalId: string, focusChat: boolean) {
-  bindWorkspaceSplit(`chat:${topicId}`, `terminal:${terminalId}`, focusChat ? "left" : "right");
+/** Layout only. A resource-pinned chat may share this layout without acquiring a terminal binding. */
+export function openTerminalPair(tabId: string, topicId: string, focus: WorkspaceSplitSide = "left") {
+  openWorkspaceTab("terminal", tabId, false);
+  openWorkspaceTab("chat", topicId, false);
+  if (focus === "left") window.dispatchEvent(new CustomEvent("terminal:select", { detail: tabId }));
+  bindWorkspaceSplit(`chat:${topicId}`, `terminal:${tabId}`, focus);
+  return { tabId, topicId };
+}
+
+export function workspaceTerminalTopic<T extends ChatRailTopic>(
+  tabId: string, topics: readonly T[], intent: TerminalTopicIntent, topicId?: string,
+) {
+  return matchTerminalTopic(tabId, topics, {
+    intent, topicId, activeTopicId: getWorkspaceNav().chat.activeTopicId, splits: getWorkspaceTabs().splits,
+  });
 }
 
 async function createBoundTopic(opened: OpenedTerminalSession, options: { agentId?: string; target?: HostConnectTarget; forDiagnosis?: boolean }) {
@@ -127,21 +142,18 @@ async function createBoundTopic(opened: OpenedTerminalSession, options: { agentI
   await waitForTerminalTab(opened.tabId);
   await waitForChatTopic(result.topic.id);
   if (options.forDiagnosis && getWorkspaceTabs().activeTabId !== `terminal:${opened.tabId}`) throw new Error("终端已切换");
-  openWorkspaceTab("terminal", opened.tabId, false);
-  openWorkspaceTab("chat", result.topic.id, false);
-  bindHostPair(result.topic.id, opened.tabId, true);
-  return { tabId: opened.tabId, topicId: result.topic.id };
+  return openTerminalPair(opened.tabId, result.topic.id);
 }
 
 export async function ensureBoundTopic(tabId: string) {
-  const store = await window.electronAPI.invoke("chat:topics:list") as { topics: ChatTopic[] };
-  const matches = store.topics.filter((item) => item.terminalTabId === tabId);
-  const active = getWorkspaceNav().chat.activeTopicId;
-  const topic = matches.find((item) => item.id === active) ?? (matches.length === 1 ? matches[0] : undefined);
+  const origin = getWorkspaceTabs().activeTabId;
+  const store = requireTopicCatalog(await window.electronAPI.invoke("chat:topics:list"));
+  const { topic, ambiguous } = workspaceTerminalTopic(tabId, store.topics, "task");
   const current = getWorkspaceTabs().activeTabId;
+  if (origin && !current) throw new Error("终端已切换");
   if (current && current !== `terminal:${tabId}` && current !== `chat:${topic?.id}`) throw new Error("终端已切换");
   if (!topic) {
-    if (matches.length) throw new Error("请先打开要使用的绑定对话");
+    if (ambiguous) throw new Error("请先打开要使用的绑定对话");
     const group = getWorkspaceNav().terminal.groups.find(g => g.items.some(item => item.tabId === tabId));
     const target: HostConnectTarget | undefined = group?.hostId ? { kind: "host", hostId: group.hostId }
       : group?.quickHost ? { kind: "quick", host: group.quickHost }
@@ -149,44 +161,90 @@ export async function ensureBoundTopic(tabId: string) {
     const ids = getSettingsSnapshot().workspaceResources?.bindings[`terminal:${tabId}`];
     return createBoundTopic({ tabId, title: "终端排障" }, { forDiagnosis: true, target, agentId: ids?.length === 1 ? ids[0] : undefined });
   }
-  openWorkspaceTab("terminal", tabId, false);
-  openWorkspaceTab("chat", topic.id, false);
-  bindHostPair(topic.id, tabId, true);
-  return { tabId, topicId: topic.id };
+  return openTerminalPair(tabId, topic.id);
 }
 
-export async function openBoundHostSession(tabId: string, focus: "left" | "right" = "right", expectedTopicId?: string, reconnect = false) {
+export function openBoundHostSession(tabId: string, focus: WorkspaceSplitSide = "right", topicId?: string, reconnect = false) {
+  return restoreHostPair({ tabId, focus, topicId }, "browse", reconnect);
+}
+
+export async function insertTerminalSelection({ tabId, sessionId, text }: { tabId: string; sessionId?: string; text: string }) {
+  if (!sessionId || getTerminalSessionId(tabId) !== sessionId) throw new Error("原终端已断开");
+  const pair = await restoreHostPair({ tabId, focus: "left" }, "task");
+  if (!pair) return;
+  if (getTerminalSessionId(tabId) !== sessionId) throw new Error("原终端已断开");
+  // A standalone terminal uses the same conversation creation flow as diagnosis.
+  // Never fall back to the last hidden chat when there is no destination.
+  const topicId = pair.topicId ?? (await ensureBoundTopic(tabId)).topicId;
+  if (getTerminalSessionId(tabId) !== sessionId) throw new Error("原终端已断开");
+  window.dispatchEvent(new CustomEvent("chat:insert-input", { detail: { topicId, text } }));
+}
+
+export function listenForHostSplits() {
+  const onBound = (event: Event) => {
+    const detail = (event as CustomEvent<string | HostSplitRequest>).detail;
+    const pending = typeof detail === "string" ? openBoundHostSession(detail) : restoreHostPair(detail, "restore");
+    void pending.catch(error => console.warn("恢复终端分屏失败", error));
+  };
+  window.addEventListener("host:open-bound", onBound);
+  return () => window.removeEventListener("host:open-bound", onBound);
+}
+
+let latestOpen = 0;
+async function restoreHostPair(
+  { tabId, focus, topicId, canRestore }: HostSplitRequest, intent: TerminalTopicIntent, reconnect = false,
+) {
   if (typeof tabId !== "string" || !tabId) return;
-  // 查询和恢复期间用户可能已切到新对话，旧请求不能再抢回焦点。
+  // Two lookups may start on the same tab and finish in reverse order.
+  const request = ++latestOpen;
   const initialTab = getWorkspaceTabs().activeTabId;
-  const switchedAway = () => getWorkspaceTabs().activeTabId !== initialTab;
-  const store = (await window.electronAPI.invoke("chat:topics:list")) as { topics?: ChatTopic[] };
-  if (switchedAway()) return;
-  const topic = (store.topics || []).find((item) => item.terminalTabId === tabId && (!expectedTopicId || item.id === expectedTopicId));
-  if (expectedTopicId && !topic) throw new Error("绑定对话已变化，请重新选择");
-  if (topic && !getWorkspaceNav().terminal.groups.some(g => g.items.some(i => i.tabId === tabId))) {
-    window.dispatchEvent(new CustomEvent("terminal:restore-topic", { detail: topic }));
-    await waitForTerminalTab(tabId);
-    if (switchedAway() && getWorkspaceTabs().activeTabId !== `terminal:${tabId}`) return;
-  }
+  const store = requireTopicCatalog(await window.electronAPI.invoke("chat:topics:list"));
+  if (request !== latestOpen || getWorkspaceTabs().activeTabId !== initialTab) return;
+  const { topic, ambiguous } = workspaceTerminalTopic(tabId, store.topics, intent, topicId);
   if (!topic) {
+    if (intent === "restore") return;
+    if (ambiguous) throw new Error("请先打开要使用的绑定对话");
+    if (topicId) throw new Error("绑定对话已变化，请重新选择");
+    if (intent === "task") {
+      const split = getWorkspaceTabs().split;
+      const terminal = `terminal:${tabId}`;
+      const peer = split?.leftTabId === terminal ? split.rightTabId : split?.rightTabId === terminal ? split.leftTabId : undefined;
+      if (initialTab !== terminal && initialTab !== peer) return;
+      const visible = store.topics.find(t => !t.terminalTabId && peer === `chat:${t.id}`);
+      if (visible) {
+        activateWorkspaceTab(peer, { restoreHostSplit: false });
+        return { tabId, topicId: visible.id };
+      }
+      return { tabId, topicId: undefined };
+    }
     if (initialTab !== `terminal:${tabId}`) {
       openWorkspaceTab("terminal", tabId, false);
       activateWorkspaceTab(`terminal:${tabId}`, { restoreHostSplit: false });
     }
-    return;
+    return { tabId, topicId: undefined };
+  }
+  const stale = () => request !== latestOpen || (canRestore && !canRestore(topic.id));
+  if (stale()) return;
+  if (!getWorkspaceNav().terminal.groups.some(g => g.items.some(i => i.tabId === tabId))) {
+    window.dispatchEvent(new CustomEvent("terminal:restore-topic", { detail: topic }));
+    await waitForTerminalTab(tabId);
+    const current = getWorkspaceTabs().activeTabId;
+    if (stale() || (current !== initialTab && current !== `terminal:${tabId}`)) return;
   }
   const beforeRefresh = getWorkspaceTabs().activeTabId;
   window.dispatchEvent(new CustomEvent("chat:topics-changed"));
   await waitForChatTopic(topic.id).catch(() => undefined);
-  if (getWorkspaceTabs().activeTabId !== beforeRefresh) return;
-  openWorkspaceTab("terminal", tabId, false);
-  window.dispatchEvent(new CustomEvent("terminal:select", { detail: tabId }));
-  openWorkspaceTab("chat", topic.id, false);
-  bindHostPair(topic.id, tabId, focus === "left");
+  if (stale() || getWorkspaceTabs().activeTabId !== beforeRefresh) return;
+  const chat = getWorkspaceNav().chat;
+  if (chat.ready && !chat.topics.some(t => t.id === topic.id && t.terminalTabId === tabId)) {
+    if (intent === "restore") return;
+    throw new Error("绑定对话已变化，请重新选择");
+  }
+  const pair = openTerminalPair(tabId, topic.id, focus);
   if (reconnect && !getTerminalSessionId(tabId)) {
     window.dispatchEvent(new CustomEvent("terminal:resume-bound", { detail: topic }));
   }
+  return pair;
 }
 
 export function boundTerminalSessionId(topic?: Pick<ChatTopic, "terminalTabId"> | null) {

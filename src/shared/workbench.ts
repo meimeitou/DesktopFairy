@@ -2,7 +2,8 @@ import { browserTabLabel, type BrowserState } from "./browser";
 import type { ChatAttachment } from "./chatAttachments";
 import type { AppSettings } from "./settings";
 import type { ChatRailTopic, WorkspaceNavState } from "./workspaceNav";
-import type { WorkspaceTab } from "./workspaceTabs";
+import type { WorkspaceSplit, WorkspaceTab } from "./workspaceTabs";
+import { matchTerminalTopic } from "./terminalPairing";
 
 export interface WorkbenchMessage {
   topicId: string;
@@ -77,7 +78,7 @@ export function topicRecent(topic: ChatRailTopic, settings: Catalog): Recent {
   };
 }
 
-export function tabRecent(tab: WorkspaceTab, nav: WorkspaceNavState, browser: BrowserState, settings: Catalog): Recent | undefined {
+export function tabRecent(tab: WorkspaceTab, nav: WorkspaceNavState, browser: BrowserState, settings: Catalog, splits: WorkspaceSplit[] = []): Recent | undefined {
   const { id: key, refId } = tab;
   const at = Date.now();
   if (tab.kind === "pi") return { key, kind: "pi", title: "Pi 插件", detail: "", at };
@@ -87,9 +88,9 @@ export function tabRecent(tab: WorkspaceTab, nav: WorkspaceNavState, browser: Br
     const url = workbenchUrl(web.url);
     return { key: url ? "web:" + url : key, kind: "web", title: tab.title || browserTabLabel(web), url, detail: "浏览器", at };
   }
+  if (tab.kind !== "chat" && tab.kind !== "terminal") return;
   const topic = tab.kind === "chat" ? nav.chat.topics.find(t => t.id === refId)
-    : nav.chat.topics.find(t => t.id === nav.chat.activeTopicId && t.terminalTabId === refId)
-      ?? nav.chat.topics.find(t => t.terminalTabId === refId);
+    : matchTerminalTopic(refId, nav.chat.topics, { intent: "history", activeTopicId: nav.chat.activeTopicId, splits }).topic;
   if (topic) {
     const item = topicRecent(topic, settings);
     return { ...item, at, title: tab.title || item.title };

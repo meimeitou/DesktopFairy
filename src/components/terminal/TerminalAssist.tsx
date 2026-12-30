@@ -4,17 +4,18 @@ import { ArrowRight, Blocks, BookOpenText, ChartNoAxesCombined, Check, CornerDow
 import { warning } from "@cherrystudio/ui";
 import AgentAvatar from "../AgentAvatar";
 import type { AgentConfig } from "../../shared/agent";
+import type { DraftWriteResult } from "../../shared/terminalDiagnosis";
 import type { TerminalAssistOptions } from "../../shared/terminalSettings";
 import type { TerminalBlocks } from "./terminalBlocks";
 import TerminalCommandComposer, { type AssistantRequest } from "./TerminalCommandComposer";
-import { assistError, canComplete, correction, historyMatches, matchesEcho, matchSlash, trackInput, type Draft } from "./terminalTyping";
+import { assistError, canComplete, correction, draftAfterWrite, historyMatches, matchesEcho, matchSlash, trackInput, type Draft, type FillDraft } from "./terminalTyping";
 import DevServerCard from "./DevServerCard";
 import { useDevService } from "./useDevService";
 import "./TerminalAssist.css";
 
 const api = window.electronAPI;
 const icons = { ask: Sparkles, cmd: SquareTerminal, explain: BookOpenText, fix: Wrench, analyze: ChartNoAxesCombined, summary: ListChecks, skill: Blocks };
-type Choice = { command: string; ai?: boolean };
+type Choice = { command: string; suggestionId?: string };
 
 export type AssistController = {
   key: (e: KeyboardEvent) => boolean;
@@ -87,11 +88,11 @@ function useSuggestions(blocks: TerminalBlocks, topicId: string | undefined, dra
     const target = { tabId, sessionId };
     const generationId = crypto.randomUUID();
     let sent = false, stopped = false, waiting = ai, message = "";
-    let local: string[] = [], suggestion = "";
+    let local: string[] = [], suggestion: Choice | undefined;
     const publish = () => {
       if (stopped) return;
-      const choices: Choice[] = local.filter(command => command !== suggestion).map(command => ({ command }));
-      if (suggestion) choices.unshift({ command: suggestion, ai: true });
+      const choices: Choice[] = local.filter(command => command !== suggestion?.command).map(command => ({ command }));
+      if (suggestion) choices.unshift(suggestion);
       setFound({ draft, choices: choices.slice(0, 3), waiting, message });
     };
     const historyTimer = setTimeout(async () => {
@@ -109,7 +110,9 @@ function useSuggestions(blocks: TerminalBlocks, topicId: string | undefined, dra
       try {
         const response = await api.invoke("terminal:command:suggest", { ...target, topicId, mode: "complete", generationId,
           epoch, question: value, confirmedContext: "{}" });
-        if (response.kind === "command" && response.epoch === epoch && response.command.startsWith(value)) suggestion = response.command;
+        if (response.kind === "command" && response.epoch === epoch && response.command.startsWith(value)) {
+          suggestion = { command: response.command, suggestionId: response.suggestionId };
+        }
       } catch (e) {
         if (once) message = assistError(e);
       }
@@ -141,6 +144,7 @@ export default function TerminalAssist({ blocks, active, prefs, agent, topicId }
   const [dismissed, setDismissed] = useState("");
   // Native input can arrive multiple times within one React commit.
   const typed = useRef<Draft>(undefined);
+  const pendingWrite = useRef<Promise<DraftWriteResult>>(undefined);
   const slash = useRef("");
   const locked = useRef<number>(undefined);
   const activity = state?.activity;
@@ -164,9 +168,10 @@ export default function TerminalAssist({ blocks, active, prefs, agent, topicId }
   const offer = prefs.analysis && idle && !request && !query && !draft && !blocks.selected && incident?.id &&
     !incident.muted && incident.id !== dismissed && dismissed !== incident.anchorId && incident.anchorId === state.latest?.commandId;
   const showAI = editing && !fix && !natural && draft?.undo == null && !prefs.ai && canComplete(value, false);
-  const complete = confirmAI ? "" : options[index]?.command;
+  const complete = confirmAI ? undefined : options[index];
 
   function track(next?: Draft) {
+    pendingWrite.current = undefined;
     typed.current = next;
     setDraft(next);
     setSelected(-1);
@@ -180,6 +185,7 @@ export default function TerminalAssist({ blocks, active, prefs, agent, topicId }
     setSelected(-1);
   }
   function close(focus = true) {
+    pendingWrite.current = undefined;
     if (showService) setDismissed(service.commandId);
     else if (offer && incident.id) setDismissed(incident.id);
     menu("");
@@ -190,34 +196,53 @@ export default function TerminalAssist({ blocks, active, prefs, agent, topicId }
   }
   function open(next: AssistantRequest) {
     if (!available || !active) return;
+    pendingWrite.current = undefined;
     menu("");
     setHidden(true);
     setConfirmAI(false);
     setRequest(next);
   }
-  async function accept(after: string, undo = false) {
-    if (!draft || typed.current !== draft || !matchesEcho(term, value) || !editing || !blocks.normal) return;
-    track();
-    term.focus();
+  const fillDraft: FillDraft = async (command, source) => {
+    if (pendingWrite.current) return;
+    const target = { sessionId, tabId, epoch: source.epoch };
+    let write: Promise<DraftWriteResult>;
+    if ("replace" in source) {
+      const before = source.replace;
+      if (typed.current !== before || before.epoch !== source.epoch || !matchesEcho(term, before.value)) {
+        throw Error("输入已变化，请重新确认");
+      }
+      if (!request) { track(); term.focus(); }
+      write = api.invoke("terminal:command:edit", { ...target, before: before.value, after: command, suggestionId: source.suggestionId });
+    } else {
+      write = api.invoke("terminal:command:insert", { sessionId, tabId, ...source });
+    }
+    pendingWrite.current = write;
     try {
-      await api.invoke("terminal:command:edit", { sessionId, tabId, epoch: draft.epoch, before: value, after });
-      if (typed.current || term.options.disableStdin) return;
-      track({ value: after, epoch: draft.epoch + 1, undo: undo ? undefined : value });
-    } catch (e) { warning(assistError(e)); }
-  }
-  function inserted(command: string, epoch: number) {
-    close();
-    track({ value: command, epoch, undo: request?.replace?.value ?? "" });
+      const result = await write;
+      // A new key (including a navigation key) invalidates a pending reply.
+      if (pendingWrite.current !== write || term.options.disableStdin || !blocks.normal ||
+        (blocks.state?.epoch ?? 0) > result.epoch) return;
+      if (request || showService) close();
+      track(draftAfterWrite(command, source, result));
+    } finally {
+      if (pendingWrite.current === write) pendingWrite.current = undefined;
+    }
+  };
+  async function accept({ command, suggestionId }: Choice, undo = false) {
+    if (!draft || typed.current !== draft || !editing || !blocks.normal) return;
+    try { await fillDraft(command, { epoch: draft.epoch, replace: draft, suggestionId, undo }); }
+    catch (e) { warning(assistError(e)); }
   }
   function choose(n: number) {
     if (list[n]) open({ mode: list[n][0] });
-    else if (options[n]) void accept(options[n].command);
+    else if (options[n]) void accept(options[n]);
   }
 
   useLayoutEffect(() => blocks.subscribe(() => {
     const current = blocks.state;
     const activity = current?.activity;
     if (activity !== "ready" && activity !== "editing" || !blocks.normal) {
+      pendingWrite.current = undefined;
       if (typed.current) track();
       if (slash.current) menu("");
     }
@@ -253,7 +278,7 @@ export default function TerminalAssist({ blocks, active, prefs, agent, topicId }
         }
         if (request) return false;
         if (e.key === "ArrowRight" && !e.shiftKey && (complete || fix) && editing && matchesEcho(term, value)) {
-          void accept(fix?.command ?? complete); return true;
+          void accept(fix ?? complete); return true;
         }
         if (!confirmAI && count && (e.key === "ArrowDown" || e.key === "ArrowUp") && !e.shiftKey) {
           setSelected((index + count + (e.key === "ArrowDown" ? 1 : -1)) % count); return true;
@@ -297,7 +322,7 @@ export default function TerminalAssist({ blocks, active, prefs, agent, topicId }
   }, [selected, anchor]);
 
   if (!available) return null;
-  const ghost = complete?.slice(value.length);
+  const ghost = complete?.command.slice(value.length);
   const action = fix ? "修正" : ghost ? "接受" : "";
   return <div ref={anchor} className="ta-anchor" style={{ fontFamily: term.options.fontFamily, fontSize: term.options.fontSize }}
     onMouseDown={e => { if (!(e.target instanceof HTMLInputElement)) e.preventDefault(); }}>
@@ -305,10 +330,10 @@ export default function TerminalAssist({ blocks, active, prefs, agent, topicId }
     {ghost && <div className="ta-ghost">{ghost}</div>}
     {fix && <div className="ta-mark" style={{ width: "calc(var(--ta-cell) * " + fix.word.length + ")",
       left: "calc(var(--ta-x) - var(--ta-cell) * " + value.length + ")" }}/>}
-    {action && <button className="ta-accept" onClick={() => void accept(fix?.command ?? complete)}><kbd>→</kbd>{action}</button>}
+    {action && <button className="ta-accept" onClick={() => void accept(fix ?? complete)}><kbd>→</kbd>{action}</button>}
     <div className="ta-panel" onWheel={event => event.stopPropagation()}>
       {request ? <TerminalCommandComposer blocks={blocks} request={request} agent={agent} topicId={topicId} close={close}
-        onInserted={inserted}/> :
+        fillDraft={fillDraft}/> :
       query ? <div className="ta-list" role="listbox" aria-label="斜杠指令">
         {list.map(([key, label, detail], n) => {
           const Icon = icons[key];
@@ -322,13 +347,13 @@ export default function TerminalAssist({ blocks, active, prefs, agent, topicId }
         <KeyHelp slash name={name}/>
       </div> :
       editing && draft?.undo != null ? <div className="ta-hint"><Check size={15}/>已填入，回车执行
-        <button onClick={() => void accept(draft.undo!, true)}><Undo2 size={14}/>撤销</button><button onClick={() => close()}><X size={14}/></button></div> :
+        <button onClick={() => void accept({ command: draft.undo! }, true)}><Undo2 size={14}/>撤销</button><button onClick={() => close()}><X size={14}/></button></div> :
       fix ? <div className="ta-card">
         <div className="ta-row"><SpellCheck2 className="ta-warn" size={18}/><strong>命令可能拼错了</strong><small>本地纠错</small>
           <button aria-label="忽略纠错" onClick={() => close()}><X size={15}/></button></div>
         <p>将 <code>{fix.word}</code> 改为 <code>{fix.fixed}</code>，保留原来的参数。</p>
         <div className="ta-diff"><del>{fix.word}</del><ArrowRight size={15}/><code><ins>{fix.fixed}</ins>{fix.rest}</code></div>
-        <div className="ta-actions"><button className="ta-primary" onClick={() => void accept(fix.command)}>应用修正 <ArrowRight size={14}/></button>
+        <div className="ta-actions"><button className="ta-primary" onClick={() => void accept(fix)}>应用修正 <ArrowRight size={14}/></button>
           <button onClick={() => close()}>忽略</button><small>修正后手动回车</small></div>
       </div> :
       natural ? <div className="ta-hint"><Sparkles size={15}/>用自然语言生成命令？
@@ -339,7 +364,7 @@ export default function TerminalAssist({ blocks, active, prefs, agent, topicId }
       editing && (options.length || candidates?.waiting || candidates?.message || showAI && value.length >= 3) ?
         <div className="ta-list ta-completions">
           <div className="ta-row">
-            {options.length > 0 && <><History size={14}/>{options.some(x => x.ai) ? "智能补全" : "当前主机历史"}</>}
+            {options.length > 0 && <><History size={14}/>{options.some(x => x.suggestionId) ? "智能补全" : "当前主机历史"}</>}
             {prefs.ai && <small>AI 补全已开启</small>}
             {candidates?.waiting ? <LoaderCircle className="ta-spin" size={14}/> : once ?
               <button onClick={() => setOnce(false)}>仅看历史</button> : showAI &&
@@ -347,12 +372,12 @@ export default function TerminalAssist({ blocks, active, prefs, agent, topicId }
             {candidates?.message && <small>{candidates.message}</small>}
           </div>
           {options.map((item,n) => <button key={item.command} className="ta-item" aria-selected={index === n} onClick={() => choose(n)}>
-            {item.ai ? <Sparkles size={15}/> : <History size={15}/>}<code>{item.command}</code><small>{item.ai ? name : "历史"}</small></button>)}
+            {item.suggestionId ? <Sparkles size={15}/> : <History size={15}/>}<code>{item.command}</code><small>{item.suggestionId ? name : "历史"}</small></button>)}
           {options.length > 0 && <KeyHelp/>}
         </div> :
       showService ? <DevServerCard key={service.commandId} info={service} blocks={blocks} dismiss={() => {
         setDismissed(service.commandId); term.focus();
-      }} inserted={inserted} analyze={() => open({ mode: "analyze", commandId: service.commandId })}/> :
+      }} fillDraft={fillDraft} analyze={() => open({ mode: "analyze", commandId: service.commandId })}/> :
       offer ? <div className="ta-hint"><Sparkles size={16}/>{incident.category}
         <button onClick={() => open({ mode: "fix", commandId: incident.anchorId })}>分析错误</button>
         <button aria-label="忽略提示" onClick={() => close()}><X size={15}/></button></div> : null}

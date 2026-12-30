@@ -6,6 +6,7 @@ const { registerToolAbort, unregisterToolAbort } = require('../agentToolAbort.cj
 const { getTopicMcpTools } = require('./piMcp.cjs');
 const { createPiLocalTools, PI_LOCAL_TOOL_NAMES } = require('./piLocalTools.cjs');
 const { bindPiExtensionUi } = require('./piExtensionUi.cjs');
+const { allowsDiagnosisTool } = require('./builtinToolScope.cjs');
 const { buildToolSet } = require('./buildToolSet.cjs');
 const { resolveContextWindow } = require('./contextWindow.cjs');
 const { createToolResultStore } = require('./toolResultStore.cjs');
@@ -121,7 +122,7 @@ async function createPiAgentStream({
         const displayResults = new Map();
         const customTools = toolDeps.diagnostic ? [] : [
           ...toolDefinitionsForPi(sdk, toolDefinitions, toolDeps, contextWindow, displayResults)
-            .filter((tool) => !toolDeps.diagnosisGuard || tool.name === "Terminal"),
+            .filter((tool) => allowsDiagnosisTool(tool.name, toolDeps)),
           ...(terminalContextTool ? [terminalContextTool] : []),
           ...(mcp?.tools || []),
         ];

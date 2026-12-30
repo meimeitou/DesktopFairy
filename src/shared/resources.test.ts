@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AppSettings } from "./settings";
+import { DEFAULT_SETTINGS, finalizeSettings, type AppSettings } from "./settings";
 import { keyOf, removeProject, resourceCatalog, resourceData, targetOf } from "./resources";
 import type { TerminalRailSnapshot } from "./workspaceNav";
 
@@ -17,6 +17,13 @@ const terminal: TerminalRailSnapshot = {
   activeTabId:"t", topicStatus:{}, groups:[],
 };
 describe("workspace resources", () => {
+  it("loads saved projects even when the configuration has no binding maps yet", () => {
+    const { projects } = settings.workspaceResources;
+    const partial = { projects } as AppSettings["workspaceResources"];
+    expect(finalizeSettings({ ...DEFAULT_SETTINGS, workspaceResources: partial }).workspaceResources)
+      .toEqual({ projects, bindings: {}, associations: {}, pins: {} });
+  });
+
   it("shows hosts without requiring an open terminal, and keeps a single row per session", () => {
     const catalog = resourceCatalog(settings,terminal,id => id === "t" ? "ssh_one" : undefined);
     expect(catalog.hosts.map(h=>h.id)).toEqual(["local","s"]);

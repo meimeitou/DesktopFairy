@@ -125,7 +125,21 @@ module.exports = async function smokeResources({ dir, chat, evaluate, click, wai
     await until('.chat-input-dock:has(.resource-context) [aria-label="发送消息"]');
     await delay(300);
   };
+  // Check the tools sent over the provider boundary, including what must disappear after switching targets.
+  const toolsAt = index => requests[index].tools.map(t => t.function.name);
+  const localTools = new Set(require('../electron/ai/piLocalTools.cjs').PI_LOCAL_TOOL_NAMES);
+  const checkTerminal = index => {
+    const names = toolsAt(index);
+    assert(names.includes('Terminal'));
+    assert(!names.some(name => name.startsWith('ssh_') || localTools.has(name)));
+  };
+  const checkRemote = index => {
+    const names = toolsAt(index);
+    assert(names.includes('ssh_exec'));
+    assert(!names.some(name => name === 'ssh_hosts' || name === 'Terminal' || localTools.has(name)));
+  };
   await send('查看项目工作目录',1);
+  assert(!toolsAt(0).some(name => name.startsWith('ssh_')));
   assert(JSON.stringify(requests[0].messages).includes(root));
   const toolOutput = request => JSON.stringify(request?.messages.filter(m=>m.role==='tool').at(-1));
   assert.match(toolOutput(requests[1]), /project/, "local project pwd");
@@ -141,21 +155,48 @@ module.exports = async function smokeResources({ dir, chat, evaluate, click, wai
   await press('仅本次任务','.float');
   assert.deepEqual((await data()).pins,pinned,'confirming a temporary target must preserve the original pin');
   await send('查看当前终端',3);
-  assert(requests[2].tools.some(t=>t.function.name==='Terminal'));
+  checkTerminal(2);
   assert.match(toolOutput(requests[3]),/project/,"temporary terminal pwd");
   await send("确认当前项目",5);
   assert(requests[4].tools.some(t=>t.function.name==='bash'));
-  assert(!requests[4].tools.some(t=>t.function.name==='Terminal'));
+  assert(!toolsAt(4).some(name => name === 'Terminal' || name.startsWith('ssh_')));
   await click(".resource-context .scope");
   await press("恢复普通对话",".float");
   await until(".resource-context .mut");
+  const checkSelector = async name => {
+    await shot(name);
+    const [color, opacity] = await evaluate(`(() => {
+      const style = getComputedStyle(document.querySelector('.resource-context .target'));
+      return [style.backgroundColor, style.opacity];
+    })()`);
+    assert.match(color, /^rgb\(/, 'selector needs a solid background');
+    assert.equal(opacity, '1');
+  };
+  await checkSelector('target-empty');
   await click(".resource-trigger");
+  await until('.pop-pick .keys');
+  assert.match(await evaluate("document.querySelector('.pop-pick .keys').textContent"), /仅本次任务/);
+  await key('Escape');
+  await click(".resource-context .target");
+  await until('.pop-pick .keys');
+  assert.match(await evaluate("document.querySelector('.pop-pick .keys').textContent"), /固定到本对话/);
   await press("主机",".groups");
   await wait(()=>evaluate("document.querySelectorAll('.hits .result').length===2"),"host options");
   await click(".hits .result:last-child");
   await send("查看远程主机信息",6);
-  assert(requests[5].tools.some(t=>t.function.name==='ssh_exec'));
-  assert(!requests[5].tools.some(t=>t.function.name==='bash'));
+  checkRemote(5);
+  const hostTopic = (await tabs()).activeTabId.slice(5);
+  const hostPin = (await data()).pins[hostTopic];
+  assert.equal(hostPin?.kind,'host');
+  assert.equal(hostPin.id,'alias');
+  assert.equal(await evaluate("document.querySelector('.resource-context .target').textContent"),hostPin.name);
+  assert.equal(await evaluate("document.querySelector('.resource-context .scope').textContent"),'本对话');
+  await checkSelector('target-host');
+  await click('.app-rail-foot button:last-child');
+  await checkSelector('target-host-alt-theme');
+  await send("再次确认主机信息",7);
+  checkRemote(6);
+  console.log('PASS selected host stays pinned for the next turn, selector is opaque in both themes');
   await click(".app-rail-add[title='新建项目']");
   await field("项目名称","Remote");
   await field("所属主机","alias");
@@ -184,8 +225,10 @@ module.exports = async function smokeResources({ dir, chat, evaluate, click, wai
   await click(".dialog.choose .memberChoice");
   await wait(()=>evaluate("document.querySelector('.resource-context .target')?.innerText === 'Remote'"),"remote project composer");
   await delay(250);
-  await send("DF_REMOTE_READ",7);
-  assert.match(toolOutput(requests[7]), /Project fixture/);
+  await send("DF_REMOTE_READ",8);
+  checkRemote(7);
+  assert.match(toolOutput(requests[8]), /Project fixture/);
+  assert.deepEqual((await data()).pins[hostTopic],hostPin);
   await click(".app-rail-scroll .pRow:last-child .rmain");
   await until(".resource .file");
   await press("新建终端",".resource");
@@ -201,9 +244,11 @@ module.exports = async function smokeResources({ dir, chat, evaluate, click, wai
   await click(".pop-termAgent button");
   await wait(async () => (await tabs()).split?.rightTabId === 'terminal:'+remote,'SSH chat split');
   await shot("ssh-split");
-  await send("远程终端查看目录",9);
-  assert.match(toolOutput(requests[9]), /project/);
-  assert.match(toolOutput(requests[9]), /"remote.*true/);
+  await send("远程终端查看目录",10);
+  checkTerminal(9);
+  console.log('PASS tool scopes across local project, temporary PTY, SSH host, remote project and SSH PTY');
+  assert.match(toolOutput(requests[10]), /project/);
+  assert.match(toolOutput(requests[10]), /"remote.*true/);
   await click('.terminal-instance.active [title="终端菜单"]');
   await press("结束会话",".float");
   await press("结束会话",".dialog");
@@ -211,5 +256,21 @@ module.exports = async function smokeResources({ dir, chat, evaluate, click, wai
   assert.equal((await data()).bindings['terminal:'+remote],undefined);
   assert.equal((await data()).associations[remote],undefined);
   console.log("PASS SSH project directory, SFTP picker and shell");
+  // Start with a standalone terminal while another conversation is still cached.
+  await evaluate(`import('/src/shared/workspaceTabs.ts').then(m => {
+    m.activateWorkspaceTab('terminal:${t}', {restoreHostSplit:false});
+    m.clearWorkspaceSplit();
+  })`);
+  await wait(async () => (await tabs()).activeTabId === 'terminal:'+t, 'standalone terminal');
+  await evaluate(`import('/src/shared/hostWorkspace.ts').then(m => m.insertTerminalSelection(
+    ${JSON.stringify({tabId:t,sessionId:sid,text:'DF_SELECTED_OUTPUT'})}
+  ))`);
+  await wait(() => evaluate("document.querySelector('.chat-input-editor textarea')?.value === 'DF_SELECTED_OUTPUT'"), 'terminal selection delivered');
+  const selectedPair = (await tabs()).split;
+  assert.equal(selectedPair.rightTabId,'terminal:'+t);
+  const catalog = await evaluate("window.electronAPI.invoke('chat:topics:list')");
+  assert.equal(catalog.topics.find(row => 'chat:'+row.id === selectedPair.leftTabId)?.terminalTabId,t);
+  assert.equal(requests.length,11);
+  console.log('PASS standalone terminal selection opens its own chat without sending');
   console.log('PASS project, agent selection, independent terminal, keep-alive, split, temporary @ and restore');
 };

@@ -1,7 +1,7 @@
 import type { TerminalBinding } from "./chatSession";
 import type { SidebarGroup, SidebarItem } from "../components/terminal/terminalSidebarGroups";
 
-export type WorkspaceContentSurface = "chat" | "terminal" | "knowledge" | "pi" | "host" | "project";
+export type WorkspaceContentSurface = "home" | "chat" | "terminal" | "knowledge" | "pi" | "host" | "project";
 export type WorkspaceSurface = WorkspaceContentSurface | "browser";
 
 export interface ChatRailTopic {
@@ -29,6 +29,8 @@ export interface TerminalRailSnapshot {
   activeTabId: string;
   topicStatus: Record<string, { streaming: boolean; awaiting: boolean }>;
   ready?: boolean;
+  /** Drafts whose session or input queue could not yet be read. */
+  unresolvedTabIds?: readonly string[];
 }
 
 export interface WorkspaceNavState {

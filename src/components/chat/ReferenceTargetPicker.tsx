@@ -12,6 +12,7 @@ import {
   connectHostWorkspace,
   formatBoundTerminalHost,
   openBoundHostSession,
+  workspaceTerminalTopic,
   waitForChatTopic,
   type HostConnectTarget,
 } from "../../shared/hostWorkspace";
@@ -104,7 +105,7 @@ async function deliverExisting(target: ReferenceTarget, content: ReferenceConten
     const origin = getWorkspaceTabs().activeTabId;
     await checkReferenceTerminal(target);
     if (getWorkspaceTabs().activeTabId !== origin) return;
-    await openBoundHostSession(tabId, "left", topicId);
+    if (!await openBoundHostSession(tabId, "left", topicId)) return;
   } else selectChatTopic(topicId);
   await referenceChannel.stage({ topicId, agentId, tabId, sessionId, ...content, returnTo });
 }
@@ -127,10 +128,7 @@ export default function ReferenceTargetPicker() {
       try {
         const nav = getWorkspaceNav();
         const host = request.host ?? boundTerminalLabel(tabId, nav.terminal.groups);
-        const bound = tabId ? nav.chat.topics.filter((t) => t.terminalTabId === tabId) : [];
-        const topicId =
-          bound.find((t) => t.id === nav.chat.activeTopicId)?.id ??
-          (bound.length === 1 ? bound[0].id : undefined);
+        const topicId = tabId ? workspaceTerminalTopic(tabId, nav.chat.topics, "task").topic?.id : undefined;
         const content = await window.electronAPI.invoke("chat:reference:prepare", {
           title,
           host: host ?? undefined,

@@ -1,3 +1,4 @@
+const { allowsDiagnosisTool, assertBuiltinToolAllowed } = require('./ai/builtinToolScope.cjs');
 const { shouldPromptForTool, resolveToolApprovalMode, isReadOnlyTool } = require('./agentBuiltinCatalog.cjs');
 const { executeBuiltinTool } = require('./agentBuiltinExecutors.cjs');
 const { executeSkillsTool } = require('./agentSkillService.cjs');
@@ -392,7 +393,7 @@ async function confirmSavedSshHost(deps, args, toolCallId, commands) {
 
 async function executeAgentTool(toolCall, deps) {
   const name = toolCall?.function?.name;
-  if (deps.diagnostic || (deps.diagnosisGuard && name !== 'Terminal')) {
+  if (!allowsDiagnosisTool(name, deps)) {
     return { denied: true, resultText: '当前排障任务不允许此工具' };
   }
   deps.diagnosisGuard?.();
@@ -427,7 +428,7 @@ async function executeAgentTool(toolCall, deps) {
     if (deps.agentConfig?.chatMode === 'plan' && !isReadOnlyTool(name, args)) {
       throw new Error('只读模式禁止执行该操作');
     }
-    if (deps.allowedToolNames && !deps.allowedToolNames.has(name)) throw new Error('当前环境或配置未开放工具：' + name);
+    assertBuiltinToolAllowed(name, deps);
   } catch (e) {
     return { resultText: JSON.stringify({ ok: false, error: e.message }), denied: true };
   }

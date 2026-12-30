@@ -319,16 +319,19 @@ function registerChatSessionHandlers({
   function describeBoundTopic(topic) {
     if (!topic.terminalTabId || !topicIdPattern.test(topic.id)) return topic;
     const file = getSessionFilePath(topic.id);
-    let mtime;
-    try { mtime = fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs; }
-    catch { return { ...topic, hasHistory: true, terminalBinding: topic.terminalBinding || bindingFor(null, topic.terminalTabId) }; }
-    let info = history.get(topic.id);
-    if (!info || info.mtime !== mtime) {
-      info = { mtime, present: !!mtime && hasContent(readJsonOrEmpty(file, emptySession)) };
-      history.set(topic.id, info);
+    const terminalBinding = topic.terminalBinding || bindingFor(null, topic.terminalTabId);
+    try {
+      const mtime = fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs;
+      let info = history.get(topic.id);
+      if (!info || info.mtime !== mtime) {
+        info = { mtime, present: mtime != null && hasContent(readSessionView(file)) };
+        history.set(topic.id, info);
+      }
+      return { ...topic, terminalBinding, hasHistory: info.present, updatedAt: Math.max(topic.updatedAt || 0, mtime || 0) };
+    } catch {
+      // A temporarily unreadable view is not evidence of an empty conversation. Retry on the next list.
+      return { ...topic, terminalBinding, hasHistory: true };
     }
-    return { ...topic, terminalBinding: topic.terminalBinding || bindingFor(null, topic.terminalTabId),
-      hasHistory: info.present, updatedAt: Math.max(topic.updatedAt || 0, mtime || 0) };
   }
 
   function resolveTopicAgentId(agentId) {
@@ -368,13 +371,27 @@ function registerChatSessionHandlers({
 
   function readJsonOrEmpty(filePath, fallback) {
     try {
-      if (!fs.existsSync(filePath)) return fallback();
       const data = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-      return data && typeof data === 'object' ? data : fallback();
+      if (!data || typeof data !== 'object' || Array.isArray(data)) throw Error('无效的会话数据');
+      return data;
     } catch (e) {
-      console.warn('Failed to read file:', filePath, e);
-      return fallback();
+      if (e.code === 'ENOENT') return fallback();
+      throw e;
     }
+  }
+
+  function readSessionView(filePath) {
+    const view = readJsonOrEmpty(filePath, () => null);
+    if (view && !Array.isArray(view.messages)) throw Error('无效的会话历史');
+    return view;
+  }
+
+  function readTopics() {
+    const store = readJsonOrEmpty(topicsIndexPath(), emptyTopicsStore);
+    if (!Array.isArray(store.topics) || !store.topics.every(t => typeof t?.id === 'string' && t.id)) {
+      throw Error('无效的会话清单');
+    }
+    return store;
   }
 
   function writeJson(filePath, data) {
@@ -437,7 +454,7 @@ function registerChatSessionHandlers({
     const oldPath = sessionPath();
     if (!fs.existsSync(oldPath)) return;
 
-    const topics = readJsonOrEmpty(topicsIndexPath(), emptyTopicsStore);
+    const topics = readTopics();
     if (topics && topics.topics && topics.topics.length > 0) return;
 
     ensureDir(sessionsDir());
@@ -480,7 +497,7 @@ function registerChatSessionHandlers({
     if (topicId && (typeof topicId !== 'string' ||
       (!topicIdPattern.test(topicId) && !terminalTopicPattern.test(topicId)))) return emptySession();
     const filePath = getSessionFilePath(topicId);
-    const raw = readJsonOrEmpty(filePath, () => null);
+    const raw = readSessionView(filePath);
     const session = normalizeSession(raw);
     const recoveredInputIds = [];
     const known = new Set(session.messages.map((m) => m.id));
@@ -555,7 +572,7 @@ function registerChatSessionHandlers({
 
   ipcMain.handle('chat:topics:list', async (_event, opts) => {
     migrateLegacySessionIfNeeded();
-    let store = readJsonOrEmpty(topicsIndexPath(), emptyTopicsStore);
+    let store = readTopics();
     store = normalizeTopicsStore(store);
 
     // Keep activeId on a chat-visible topic when one exists. An empty chat list
@@ -598,7 +615,7 @@ function registerChatSessionHandlers({
   });
 
   ipcMain.handle('chat:topics:bindTerminal', (_event, { topicId, tabId, target, expectedFingerprint }) => {
-    const store = readJsonOrEmpty(topicsIndexPath(), emptyTopicsStore);
+    const store = readTopics();
     const topic = store.topics.find(t => t.id === topicId);
     if (!topic || !tabId || topic.terminalTabId !== tabId || !target) throw Error('原对话绑定已变化，请重新打开');
     const binding = bindingFor(target, tabId);
@@ -615,7 +632,7 @@ function registerChatSessionHandlers({
 
   ipcMain.handle('chat:topics:create', async (_event, { name, agentId, chatMode, knowledgeBaseIds, hostId, origin, terminalTabId, terminalTarget }) => {
     migrateLegacySessionIfNeeded();
-    const store = readJsonOrEmpty(topicsIndexPath(), emptyTopicsStore);
+    const store = readTopics();
     const now = Date.now();
     const newTopic = {
       id: genId(),
@@ -677,7 +694,7 @@ function registerChatSessionHandlers({
     ) {
       return { ok: false, error: 'Invalid fork payload' };
     }
-    const store = readJsonOrEmpty(topicsIndexPath(), emptyTopicsStore);
+    const store = readTopics();
     const sourceTopic = (store.topics || []).find((t) => t && t.id === sourceTopicId);
     if (!sourceTopic) return { ok: false, error: 'Topic not found' };
 
@@ -811,7 +828,7 @@ function registerChatSessionHandlers({
 
 
   ipcMain.handle('chat:topics:delete', async (_event, topicId) => {
-    const store = readJsonOrEmpty(topicsIndexPath(), emptyTopicsStore);
+    const store = readTopics();
     const topicIndex = store.topics.findIndex((t) => t.id === topicId);
     if (topicIndex === -1) return { ok: false, error: 'Topic not found' };
 
@@ -838,7 +855,7 @@ function registerChatSessionHandlers({
   });
 
   ipcMain.handle('chat:topics:rename', async (_event, { topicId, name }) => {
-    const store = readJsonOrEmpty(topicsIndexPath(), emptyTopicsStore);
+    const store = readTopics();
     const topic = store.topics.find((t) => t.id === topicId);
     if (!topic) return { ok: false, error: 'Topic not found' };
 
@@ -848,7 +865,9 @@ function registerChatSessionHandlers({
   });
 
   ipcMain.handle('chat:topics:updateMeta', async (_event, { topicId, chatMode, knowledgeBaseIds, mcpServerIds }) => {
-    const store = readJsonOrEmpty(topicsIndexPath(), emptyTopicsStore);
+    let store;
+    try { store = readTopics(); }
+    catch { return { ok: false, error: '读取会话清单失败' }; }
     if (mcpServerIds !== undefined && mcpServerIds !== null &&
         (!Array.isArray(mcpServerIds) || mcpServerIds.some((id) => typeof id !== 'string' || !id.trim()))) {
       return { ok: false, error: 'Invalid mcpServerIds' };
@@ -888,7 +907,7 @@ function registerChatSessionHandlers({
   });
 
   ipcMain.handle('chat:topics:setActive', async (_event, topicIdOrPayload) => {
-    const store = readJsonOrEmpty(topicsIndexPath(), emptyTopicsStore);
+    const store = readTopics();
     const payload =
       topicIdOrPayload && typeof topicIdOrPayload === 'object'
         ? topicIdOrPayload
@@ -908,7 +927,7 @@ function registerChatSessionHandlers({
   });
 
   ipcMain.handle('chat:topics:updateOrder', async (_event, { topicIds }) => {
-    const store = readJsonOrEmpty(topicsIndexPath(), emptyTopicsStore);
+    const store = readTopics();
     const now = Date.now();
     topicIds.forEach((id, index) => {
       const topic = store.topics.find((t) => t.id === id);
@@ -924,7 +943,7 @@ function registerChatSessionHandlers({
   /** Host-state write surface for hostConversationService (single entry point). */
   const topicStore = {
     readStore() {
-      return readJsonOrEmpty(topicsIndexPath(), emptyTopicsStore);
+      return readTopics();
     },
     writeStore(store) {
       return writeJson(topicsIndexPath(), store);

@@ -32,6 +32,28 @@ function contextFor(session, input) {
   return context;
 }
 
+// Only terminal control advances the input epoch. An empty diff must leave
+// both the shell and the manual-input counter untouched.
+function writeDraft(session, data) {
+  if (data) {
+    session.control.input(data);
+    // Never append a newline or retry a possibly partial write.
+    (session.stream || session.ptyProcess).write(data);
+  }
+  return { epoch: session.inputEpoch ?? 0, changed: !!data };
+}
+
+function takeSuggestion(session, id, epoch, expectedCommand) {
+  const suggestion = session.suggestion;
+  if (!suggestion || suggestion.id !== id || suggestion.epoch !== epoch || suggestion.expires <= Date.now() ||
+      (expectedCommand !== undefined && expectedCommand !== suggestion.command)) {
+    throw new Error('建议已过期，请重新生成');
+  }
+  delete session.suggestion;
+  clearTimeout(session.suggestionTimer);
+  return suggestion.command;
+}
+
 async function insert(session, input, checkTarget, foreground) {
   function ready() {
     if (checkTarget() !== session || input.epoch !== (session.inputEpoch ?? 0)) {
@@ -53,9 +75,7 @@ async function insert(session, input, checkTarget, foreground) {
   } else if (storedId) {
     command = require('./terminalCommandStore.cjs').resolveStored(session, input);
   } else if (suggestionId) {
-    if (session.suggestion?.id !== suggestionId || session.suggestion.expires <= Date.now()) throw new Error('建议已过期，请重新生成');
-    command = session.suggestion.command;
-    delete session.suggestion;
+    command = takeSuggestion(session, suggestionId, input.epoch);
   } else if (verificationId) {
     const verification = session.verification;
     if (verification?.id !== verificationId || verification.topicId !== input.topicId ||
@@ -67,14 +87,12 @@ async function insert(session, input, checkTarget, foreground) {
     command = row.command;
   }
   assertSingleLine(command);
-  session.control.input(command);
-  // Never append a newline or retry a possibly partial write.
-  (session.stream || session.ptyProcess).write(command);
+  return writeDraft(session, command);
 }
 
 // Only edit the confirmed, echoed single-line draft. Do not send a kill-line
 // shortcut (its binding is user-defined), an escape sequence or a newline.
-function editDraft(session, { epoch, before, after }) {
+function editDraft(session, { epoch, before, after, suggestionId }) {
   if (session.control.state() !== 'editing' || session.capture || session.inputEpoch !== epoch) {
     throw Error('终端输入已变化，请重新确认');
   }
@@ -84,9 +102,8 @@ function editDraft(session, { epoch, before, after }) {
   while (keep < before.length && before[keep] === after[keep]) keep++;
   if (!/^[\x20-\x7e\u3400-\u9fff，。？！、]{0,256}$/u.test(before.slice(keep))) throw Error('请手动编辑此命令');
   const edit = '\x7f'.repeat(before.length - keep) + after.slice(keep);
-  if (!edit) return;
-  session.control.input(edit);
-  (session.stream || session.ptyProcess).write(edit);
+  if (suggestionId !== undefined) takeSuggestion(session, suggestionId, epoch, after);
+  return writeDraft(session, edit);
 }
 
 function registerCommandActions(ipc, service, owned) {
@@ -143,7 +160,7 @@ function registerCommandActions(ipc, service, owned) {
         !result.command.slice(question.length).trim() || result.cautions.length || /[;&|\x60$<>]/.test(result.command))) throw Error('没有合适的补全建议');
       if (result.kind !== 'command') return result;
       const suggestionId = randomUUID();
-      session.suggestion = { id: suggestionId, generationId, command: result.command, expires: Date.now() + 300000 };
+      session.suggestion = { id: suggestionId, generationId, epoch, command: result.command, expires: Date.now() + 300000 };
       clearTimeout(session.suggestionTimer);
       session.suggestionTimer = setTimeout(() => { delete session.suggestion; }, 300000).unref();
       return { ...result, suggestionId, epoch };

@@ -1,3 +1,4 @@
+const { assertBuiltinToolAllowed } = require('./ai/builtinToolScope.cjs');
 const { readSettings, writeSettings } = require('./settingsStorage.cjs');
 const path = require('path');
 // Electron is main-process-only; keep its import lazy for unit tests.
@@ -409,7 +410,7 @@ async function toolTerminal(args, deps = {}) {
 async function executeBuiltinTool(toolName, args, deps = {}) {
   try {
     deps.assertEnvironment?.();
-    if (deps.allowedToolNames && !deps.allowedToolNames.has(toolName)) return fail('当前环境或配置未开放工具：' + toolName);
+    assertBuiltinToolAllowed(toolName, deps);
   } catch (e) { return fail(e.message); }
   if (require('./browserAutomation.cjs').TOOL_NAMES.includes(toolName)) {
     return JSON.stringify(await require('./browserService.cjs').executeBrowserTool(toolName, args, deps));

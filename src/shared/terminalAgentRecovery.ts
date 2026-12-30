@@ -1,17 +1,50 @@
 import type { Tab } from '../components/terminal/terminalSidebarGroups';
 import type { AgentSessionState } from './agentSession';
+import type { AgentInputSnapshot } from './agentInputs';
 import { emptyAgentSessionState } from './agentSession';
 import { buildChatSession, normalizeChatSession, trimSessionForStorage, type ChatSession } from './chatSession';
 
 const KEY = 'df_pi_terminal_agent_recovery';
 const liveSessions = new Map<string, ChatSession>();
 export interface TerminalAgentRecovery { tab: Tab; session?: ChatSession }
-export function readTerminalAgentRecovery(): TerminalAgentRecovery[] {
+function readRecoveryIndex(): TerminalAgentRecovery[] | null {
   try {
-    const rows = JSON.parse(localStorage.getItem(KEY) || '[]');
-    return Array.isArray(rows) ? rows.filter((r) => r?.tab && typeof r.tab.id === 'string' &&
-      (r.tab.kind === 'terminal' || r.tab.kind === 'ssh')).map((r) => ({ tab: safeTab(r.tab), ...(r.session ? { session: normalizeChatSession(r.session) } : {}) })) : [];
-  } catch { return []; }
+    const rows = JSON.parse(localStorage.getItem(KEY) ?? '[]');
+    if (!Array.isArray(rows)) return null;
+    return rows.filter((r) => r?.tab && typeof r.tab.id === 'string' &&
+      (r.tab.kind === 'terminal' || r.tab.kind === 'ssh')).map((r) => ({ tab: safeTab(r.tab), ...(r.session ? { session: normalizeChatSession(r.session) } : {}) }));
+  } catch { return null; }
+}
+export function readTerminalAgentRecovery(): TerminalAgentRecovery[] {
+  return readRecoveryIndex() ?? [];
+}
+
+/** Only forget a row once both its session and its pending input queue have been read. */
+export async function recoverTerminalDrafts(retry?: readonly string[]) {
+  if (retry?.length === 0) return { tabs: [] as Tab[], unresolved: [] as string[] };
+  const rows = readRecoveryIndex();
+  if (!rows) return null;
+  const tabs: Tab[] = [];
+  const unresolved: string[] = [];
+  for (const row of rows) {
+    const id = row.tab.id;
+    if (retry && !retry.includes(id)) continue;
+    try {
+      const session = await hydrateTerminalAgent(row);
+      const snapshot = await window.electronAPI.invoke('ai:stream_inputs', { topicId: `terminal:${id}` }) as AgentInputSnapshot;
+      if (!Array.isArray(snapshot?.items)) throw new Error('无效的终端待发送清单');
+      if (session.messages.length || session.draftInput || session.draftAttachments?.length ||
+          session.draftSelectedSkillIds?.length || session.draftSelectedHosts?.length ||
+          snapshot.items.some(item => item.status === 'pending')) {
+        tabs.push(row.tab);
+      } else {
+        forgetTerminalAgent(id);
+      }
+    } catch {
+      unresolved.push(id);
+    }
+  }
+  return { tabs, unresolved };
 }
 function safeTab(tab: Tab): Tab {
   const h = tab.sshHost;
@@ -38,6 +71,7 @@ export function rememberTerminalAgent(tab: Tab, state: AgentSessionState) {
 }
 export async function hydrateTerminalAgent({ tab, session }: TerminalAgentRecovery): Promise<ChatSession> {
   const stored = await window.electronAPI.invoke('chat:session:load', `terminal:${tab.id}`) as ChatSession & { stored?: boolean; recoveredInputIds?: string[] };
+  if (!Array.isArray(stored?.messages)) throw new Error('无效的终端会话');
   const disk = normalizeChatSession(stored);
   const recovered = !session || (stored.stored && disk.updatedAt >= session.updatedAt) ? disk : session;
   const known = new Set(recovered.messages.map((message) => message.id));

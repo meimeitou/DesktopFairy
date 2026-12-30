@@ -85,6 +85,15 @@ export function isChatPageTopic(topic: ChatTopic) {
   return !topic.host && (isBoundTerminalTopic(topic) || topic.origin !== "terminal");
 }
 
+/** Only a complete catalog can authorize removing restored tabs and drafts. */
+export function requireTopicCatalog(value: unknown): ChatTopicsStore {
+  const store = value as ChatTopicsStore;
+  if (!Array.isArray(store?.topics) || !store.topics.every(t => typeof t?.id === "string" && t.id)) {
+    throw new Error("无效的会话清单");
+  }
+  return store;
+}
+
 export interface ChatTopicsStore {
   version: typeof CHAT_TOPICS_VERSION;
   activeId: string | null;

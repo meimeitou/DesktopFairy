@@ -47,10 +47,29 @@ describe("workbench", () => {
     const nav = getWorkspaceNav();
     const current = { ...nav, chat: { ...nav.chat, topics: [a, b], activeTopicId: "b" } };
     expect(tabRecent(terminal, current, browser, catalog)).toMatchObject({ key: "chat:b", tabId: "t", kind: "term" });
+    const splits = [{ leftTabId: "chat:a", rightTabId: "terminal:t", focus: "right" as const }];
+    expect(tabRecent(terminal, current, browser, catalog, splits)).toMatchObject({ key: "chat:a", tabId: "t" });
     const start = rememberVisit(readHistory(), { key: "terminal:local", kind: "term", title: "本机", detail: "", at: 15, tabId: "t" });
     const next = rememberVisit(start, topicRecent(b, catalog));
     expect(listRecent(next, [b], catalog)).toHaveLength(1);
     expect(next.shortcuts).toEqual([]);
+  });
+
+  it("keeps the terminal in a manual split instead of recording its unrelated bound chat", () => {
+    const nav = getWorkspaceNav();
+    const bound = { ...topic, terminalTabId: "t", terminalBinding: { kind: "local" as const } };
+    const current = {
+      ...nav,
+      chat: { ...nav.chat, topics: [bound], activeTopicId: bound.id },
+      terminal: { ...nav.terminal, groups: [{
+        key: "local", kind: "local" as const, label: "本机", meta: "", lastAt: 1,
+        items: [{ key: "tab:t", kind: "terminal" as const, title: "本机", tabId: "t" }],
+      }] },
+    };
+    const splits = [{ leftTabId: "chat:pinned", rightTabId: "terminal:t", focus: "left" as const }];
+    const item = tabRecent(terminal, current, browser, catalog, splits);
+    expect(item).toMatchObject({ key: "terminal:local", tabId: "t", kind: "term" });
+    expect(item.topicId).toBeUndefined();
   });
 
   it("keeps query strings, SSH addresses and message text out of the stored index", () => {

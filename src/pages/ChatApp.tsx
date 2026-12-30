@@ -42,7 +42,7 @@ import {
   type WorkspaceTab,
 } from "../shared/workspaceTabs";
 import { getTerminalTools, subscribeTerminalTools } from "../shared/terminalToolsSidebar";
-import { openBoundHostSession } from "../shared/hostWorkspace";
+import { listenForHostSplits, openBoundHostSession } from "../shared/hostWorkspace";
 import {
   defaultSplitLeftFraction,
   splitLayoutKey,
@@ -62,14 +62,19 @@ const isMac =
 
 const params = new URLSearchParams(window.location.search);
 const viewParam = params.get("view");
+const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+const emptyBrowser: BrowserState = { tabs: [], activeTabId: null, paused: [] };
 const initialSurface: WorkspaceSurface =
-  viewParam === "terminal" ? "terminal" : "chat";
+  viewParam === "terminal" ? "terminal"
+  : viewParam === "chat" || navigation?.type === "reload" ? "chat" : "home";
 
 patchWorkspaceNav({
   surface: initialSurface,
   settingsOpen: viewParam === "settings" || viewParam === "knowledge",
   split: false,
 });
+// Apply the launch view before the first paint, including when a saved project or split was active.
+if (initialSurface === "home") syncWorkspaceTabs(getWorkspaceNav(), emptyBrowser);
 if (viewParam === "knowledge") openWorkspaceSettings({ tab: "knowledge" });
 
 function useWorkspaceNav() {
@@ -86,7 +91,7 @@ function ChatWindow() {
   const [mounted, setMounted] = useState({ chat: true, terminal: true, settings: viewParam === "settings" || viewParam === "knowledge" });
   const [isFullscreen, setIsFullscreen] = useState(false);
   const startWindowDrag = usePointerDrag();
-  const [browserState, setBrowserState] = useState<BrowserState>({ tabs: [], activeTabId: null, paused: [] });
+  const [browserState, setBrowserState] = useState<BrowserState>(emptyBrowser);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteItems, setPaletteItems] = useState<CommandItem[]>([]);
   const workbench = useWorkbench(nav, workspaceTabs, browserState);
@@ -249,16 +254,7 @@ function ChatWindow() {
     };
   }, []);
 
-  useEffect(() => {
-    const onBound = (event: Event) => {
-      const detail = (event as CustomEvent<string | { tabId?: string; topicId?: string; focus?: "left" | "right" }>).detail;
-      const tabId = typeof detail === "string" ? detail : detail?.tabId;
-      const focus = typeof detail === "object" && detail?.focus === "left" ? "left" : "right";
-      if (tabId) void openBoundHostSession(tabId, focus, typeof detail === "object" ? detail.topicId : undefined);
-    };
-    window.addEventListener("host:open-bound", onBound);
-    return () => window.removeEventListener("host:open-bound", onBound);
-  }, []);
+  useEffect(listenForHostSplits, []);
 
   const createBrowserTab = useCallback(() => {
     showBrowserSurface();

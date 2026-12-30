@@ -4,14 +4,14 @@ import { warning } from "@cherrystudio/ui";
 import { ensureBoundTopic } from "../../shared/hostWorkspace";
 import { terminalFollowUps, type DevService } from "../../shared/terminalDiagnosis";
 import type { TerminalBlocks } from "./terminalBlocks";
-import { assistError } from "./terminalTyping";
+import { assistError, type FillDraft } from "./terminalTyping";
 
 const api = window.electronAPI;
 
 type ReadyService = Exclude<DevService, { kind: "starting" }>;
-export default function DevServerCard({ blocks, info, dismiss, inserted, analyze }: {
+export default function DevServerCard({ blocks, info, dismiss, fillDraft, analyze }: {
   blocks: TerminalBlocks; info: ReadyService; dismiss: () => void;
-  inserted: (command: string, epoch: number) => void; analyze: () => void;
+  fillDraft: FillDraft; analyze: () => void;
 }) {
   const { sessionId, tabId, state } = blocks;
   const { port, commandId } = info;
@@ -43,9 +43,8 @@ export default function DevServerCard({ blocks, info, dismiss, inserted, analyze
         dismiss();
       } else if (action === "insert") {
         if (state?.epoch == null) return;
-        await api.invoke("terminal:command:insert", { sessionId, tabId, epoch: state.epoch,
+        await fillDraft(command, { epoch: state.epoch,
           serviceId: commandId, serviceCommand: stage === "check" ? "check" : "alternative" });
-        inserted(command, state.epoch + 1);
       } else {
         const result = await api.invoke("terminal:command:service", { ...target, action });
         if (result?.kind === "running") setStatus(result.status);

@@ -1,4 +1,5 @@
 import type { SelectedHost } from "./hostSelection";
+import type { ResourceTarget } from "./resources";
 /**
  * 智能体会话状态机 — 单一 owner of 智能体流生命周期。
  *
@@ -32,6 +33,8 @@ export type { ToolTerminalState };
 export interface AgentSessionState {
   messages: ChatMsg[];
   input: string;
+  /** In-memory selection for this draft. Saved pins belong to the topic settings. */
+  resourceDraft?: ResourceTarget;
   selectedSkillIds?: string[];
   selectedHosts?: SelectedHost[];
   hostErrors?: Record<string, string>;
@@ -160,6 +163,7 @@ export function beginSend(
     userText: string;
     reference?: ChatMsg["reference"];
     terminalSessionId?: string;
+    resourceTarget?: ResourceTarget;
     isCompact?: boolean;
     keepInput?: boolean;
     attachments?: ChatMsg["attachments"];
@@ -179,6 +183,7 @@ export function beginSend(
             id: genSessionId(),
             role: "user" as const,
             content: opts.userText,
+            ...(opts.resourceTarget && { resourceTarget: opts.resourceTarget }),
             ...(opts.reference && { reference: opts.reference }),
             ...(opts.reference?.source?.kind === "message" && opts.reference.source.surface === "desktop" &&
               { referenceTurn: { requestId: opts.requestId, sessionId: opts.terminalSessionId } }),

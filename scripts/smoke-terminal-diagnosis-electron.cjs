@@ -89,6 +89,7 @@ const http = createServer(async (req, res) => {
     const content = body.messages.at(-1).content;
     const data = JSON.parse(typeof content === 'string' ? content : content[0].text);
     const reply = data.mode === 'complete' ? {kind:'command',command:data.question + ' DF_PREFIX',explanation:'追加参数', cautions:[]} :
+      data.mode === 'cmd' && data.question === 'DF_NO_CHANGE' ? {kind:'command',command:'查看内存',explanation:'保持原文',cautions:[]} :
       data.mode === 'cmd' ? {kind:'command',command:'printf DF_GENERATED',explanation:'打印标记',cautions:[]} :
         {kind:'answer',text:'分析完成 ' + data.mode};
     send({role:'assistant',content:JSON.stringify(reply)});
@@ -266,6 +267,7 @@ const connect = async target => {
 };
 const input = ({sessionId}, data) => evaluate(`window.electronAPI.invoke('${sessionId.startsWith('ssh_') ? 'ssh' : 'pty'}:input', ${JSON.stringify({sessionId, data})})`);
 const bar = '.terminal-instance.active .terminal-command-bar';
+const statusBar = bar + ':has(> span[aria-live])';
 const historyPanel = '.terminal-instance.active .terminal-tools .tc-history';
 const lastPrompt = () => JSON.stringify(requests.at(-1).messages.at(-1));
 async function sendDraft(count) {
@@ -733,10 +735,10 @@ async function smoke() {
   for (const [index, shell] of ['bash','zsh','bash'].entries()) {
     const before = sshWrites;
     const target = await connect({kind:'quick',host:{id:shell,name:shell,host:'127.0.0.1',port,user:shell,authMethod:'password',password}});
-    await wait(() => evaluate(`document.querySelector('${bar}')?.innerText.includes('${shell} · 命令识别已启用')`), shell+' automatic integration');
+    await wait(() => evaluate(`document.querySelector('${statusBar}')?.innerText.includes('${shell} · 命令识别已启用')`), shell+' automatic integration');
     assert.equal(sshWrites, before, 'no bootstrap text written to PTY');
     await input(target, 'test "$DF_PROFILE" = preserved && (exit 7)\r');
-    await wait(() => evaluate(`document.querySelector('${bar}')?.innerText.includes('退出 7')`), shell+' exit');
+    await wait(() => evaluate(`document.querySelector('${statusBar}')?.innerText.includes('退出 7')`), shell+' exit');
     assert.equal(sshWrites, before + 1);
     const state = await evaluate(`window.electronAPI.invoke('terminal:command:state', ${JSON.stringify({...target,includeRecent:true})})`);
     assert.equal(state.recent.length, 1);

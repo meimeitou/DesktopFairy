@@ -71,6 +71,7 @@ import {
   generateTopicTitle,
   isAgentRailTopic,
   isChatPageTopic,
+  requireTopicCatalog,
   type ChatTopic,
 } from "../shared/chatSession";
 import {
@@ -121,7 +122,8 @@ import { coldTopicEntries, mergeRefTopicStates } from "../shared/topicStateSync"
 import { prepareSkillInvocation, type SkillResendOptions } from "../shared/skillInvocation";
 
 import { failure, pinResource, talk } from "../components/resources/actions";
-import { resourceData, kindName, type ResourceTarget } from "../shared/resources";
+import { resourceData, kindName } from "../shared/resources";
+import { changeResourceScope, resourceForRequest, resourceSelection } from "../shared/agentResourceScope";
 
 type SendResendOptions = SkillResendOptions & {
   resendAttachments?: ChatAttachment[];
@@ -131,8 +133,7 @@ const api = window.electronAPI;
 const SESSION_SAVE_DEBOUNCE_MS = 400;
 
 type TopicPageState = AgentSessionState & {
-  temporaryTarget?: ResourceTarget;
-  pinDraft?: boolean;
+  sessionLoadFailed?: boolean;
   attachments: ChatAttachment[];
   invalidAttachmentPaths: Set<string>;
 };
@@ -214,7 +215,8 @@ export default function ChatPage({
   const [topics, setTopics] = useState<ChatTopic[]>([]);
   const topicsRef = useRef<ChatTopic[]>([]);
   const agentInputs = useAgentInputs(activeTopicId);
-  const [topicsLoaded, setTopicsLoaded] = useState(false);
+  const [catalogState, setCatalogState] = useState<"loading" | "unavailable" | "ready">("loading");
+  const topicsLoaded = catalogState !== "loading";
   const [skills, setSkills] = useState<AgentSkillDescriptor[]>([]);
   const chatSettings = useSettings();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -226,12 +228,13 @@ export default function ChatPage({
 
   const activeState = topicStates[activeTopicId ?? ""] ?? emptyTopicState();
   const activePin = resourceData(chatSettings).pins[activeTopicId];
-  const selectedResource = activeState.temporaryTarget ?? activePin;
   const activeSessionReady = activeState.sessionReady;
   const { messages, input, attachments, streaming, invalidAttachmentPaths } =
     activeState;
+  const { selected: selectedResource, target: composerTarget, once } = resourceSelection(
+    { resourceDraft: activeState.resourceDraft, messages, streaming }, activePin,
+  );
 
-  const composerTarget = streaming ? messages.findLast(m => m.role === "user")?.resourceTarget : selectedResource;
   const messageListRef = useRef<MessageListHandle>(null);
   const scrollToBottom = useCallback(() => {
     messageListRef.current?.scrollToBottom();
@@ -247,6 +250,7 @@ export default function ChatPage({
   >(() => {});
   const handleClearContextRef = useRef<() => void>(() => {});
   const agentSendLockRef = useRef(new Set<string>());
+  const pendingInserts = useRef(new Map<string, string[]>());
   /**
    * Frozen snapshots of contextMessages / contextUsage while streaming.
    * Token estimation is O(n) over all messages; recomputing every RAF frame
@@ -488,10 +492,12 @@ export default function ChatPage({
       [topicId]: {
         ...(prev[topicId] ?? emptyTopicState()),
         sessionReady: false,
+        sessionLoadFailed: false,
       },
     }));
     try {
-      const raw = (await api.invoke("chat:session:load", topicId)) as unknown;
+      const raw = await api.invoke("chat:session:load", topicId) as { messages?: unknown[] };
+      if (!Array.isArray(raw?.messages)) throw new Error("无效的会话历史");
       const session = normalizeChatSession(raw);
       const invalid = await collectInvalidAttachmentPaths(session.messages);
       setTopicStates((prev) => ({
@@ -511,87 +517,66 @@ export default function ChatPage({
         },
       }));
     } catch {
-      setTopicStates((prev) => ({
+      // A failed read must never authorize a flush of an empty session on tab switch.
+      setTopicStates(prev => !prev[topicId] ? prev : ({
         ...prev,
-        [topicId]: { ...emptyTopicState(), sessionReady: true },
+        [topicId]: { ...prev[topicId], sessionReady: false, sessionLoadFailed: true },
       }));
     }
   }, []);
 
-  const loadTopics = useCallback(async () => {
-    try {
-      const store = (await api.invoke("chat:topics:list")) as {
-        activeId: string | null;
-        topics: ChatTopic[];
-      };
-      const sorted = [...(store.topics || [])]
-        .filter((t) => isChatPageTopic(t))
-        .sort((a, b) => b.orderKey - a.orderKey);
-      setTopics(sorted);
-      const paneId = paneTopicIdRef.current;
-      const activeId = paneId && sorted.some((t) => t.id === paneId)
-        ? paneId
-        : sorted.some((t) => t.id === store.activeId)
-          ? store.activeId
-          : (sorted.find(isAgentRailTopic)?.id ?? null);
-      setActiveTopicId(activeId);
-      if (activeId) {
-        await loadSessionForTopic(activeId);
-      }
-      setTopicsLoaded(true);
-    } catch {
-      setTopicsLoaded(true);
-    }
-  }, [loadSessionForTopic]);
-
+  // Only a successful catalog read can retire tabs, references or in-flight topic state.
   useEffect(() => {
-    void loadTopics();
-  }, [loadTopics]);
-
-  // 终端页与聊天页各挂一份 topic 列表（两页都 keep-alive），任一侧增删后互相通知。
-  const refreshTopicList = useCallback(async () => {
-    try {
-      const store = (await api.invoke("chat:topics:list")) as {
-        activeId: string | null;
-        topics: ChatTopic[];
-      };
-      const sorted = [...(store.topics || [])]
-        .filter((t) => isChatPageTopic(t))
-        .sort((a, b) => b.orderKey - a.orderKey);
-      const remaining = new Set(sorted.map((topic) => topic.id));
-      for (const [topicId, state] of Object.entries(topicStatesRef.current)) {
-        if (remaining.has(topicId) || !state.requestId) continue;
-        abortTopicStream(topicId, state.requestId);
-        void api.invoke("agent:abort", { requestId: state.requestId });
-      }
-      setTopicStates((prev) => {
-        const next = { ...prev };
-        for (const topicId of Object.keys(next)) {
-          if (!remaining.has(topicId)) delete next[topicId];
+    let latest = 0;
+    const refreshTopicList = async (initial = false) => {
+      const request = ++latest;
+      try {
+        const store = requireTopicCatalog(await api.invoke("chat:topics:list"));
+        if (request !== latest) return;
+        const sorted = store.topics.filter(isChatPageTopic).sort((a, b) => b.orderKey - a.orderKey);
+        const remaining = new Set(sorted.map(topic => topic.id));
+        if (!initial) {
+          for (const id of pendingInserts.current.keys()) {
+            if (!remaining.has(id)) pendingInserts.current.delete(id);
+          }
+          for (const [topicId, state] of Object.entries(topicStatesRef.current)) {
+            if (remaining.has(topicId) || !state.requestId) continue;
+            abortTopicStream(topicId, state.requestId);
+            void api.invoke("agent:abort", { requestId: state.requestId });
+          }
+          setTopicStates(prev => {
+            const next = { ...prev };
+            for (const topicId of Object.keys(next)) {
+              if (topicId && !remaining.has(topicId)) delete next[topicId];
+            }
+            return next;
+          });
         }
-        return next;
-      });
-      setTopics(sorted);
-      const current = activeTopicIdRef.current;
-      // 当前话题还在 → 不动会话与输入（避免打断正在输入/流式的内容）。
-      if (current && sorted.some((t) => t.id === current)) return;
-      const nextId = sorted.some((t) => t.id === store.activeId)
-        ? store.activeId
-        : (sorted.find(isAgentRailTopic)?.id ?? null);
-      setActiveTopicId(nextId);
-      if (nextId && !topicStatesRef.current[nextId]) await loadSessionForTopic(nextId);
-    } catch {
-      // 读失败时保持现状：清空列表会把当前会话也一起切走。
-    }
-  }, [loadSessionForTopic]);
-
-  useEffect(() => {
-    const onChanged = () => {
-      void refreshTopicList();
+        setTopics(sorted);
+        const preferred = initial ? paneTopicIdRef.current : activeTopicIdRef.current;
+        const draft = !initial && !preferred && topicStatesRef.current[""];
+        const keepDraft = draft && (draft.resourceDraft || draft.input || draft.attachments.length || draft.selectedSkillIds?.length);
+        const nextId = keepDraft ? null : preferred && remaining.has(preferred) ? preferred
+          : remaining.has(store.activeId) ? store.activeId : (sorted.find(isAgentRailTopic)?.id ?? null);
+        setActiveTopicId(nextId);
+        // Keep a live draft or stream intact during refresh, including after a failed first read.
+        if (nextId && (initial || !topicStatesRef.current[nextId])) await loadSessionForTopic(nextId);
+        if (request === latest) setCatalogState("ready");
+      } catch {
+        // Let the editor render without treating a failed read as an empty catalog.
+        if (request === latest) {
+          setCatalogState(current => current === "loading" ? "unavailable" : current);
+        }
+      }
     };
+    void refreshTopicList(true);
+    const onChanged = () => { void refreshTopicList(); };
     window.addEventListener("chat:topics-changed", onChanged);
-    return () => window.removeEventListener("chat:topics-changed", onChanged);
-  }, [refreshTopicList]);
+    return () => {
+      latest++;
+      window.removeEventListener("chat:topics-changed", onChanged);
+    };
+  }, [loadSessionForTopic]);
 
   const handleSelectTopic = useCallback(
     (topicId: string) => {
@@ -604,7 +589,7 @@ export default function ChatPage({
       setActiveTopicId(topicId);
       setEditingMsgId(null);
       const latest = topicStatesRef.current[topicId];
-      if (latest) {
+      if (latest && !latest.sessionLoadFailed) {
         // Hydrate React state from ref (may be ahead after background streaming).
         setTopicStates((prev) => ({ ...prev, [topicId]: latest }));
       } else {
@@ -643,10 +628,9 @@ export default function ChatPage({
         && currentTopic.agentId === agent.id
         && !currentTopic.host
         && !currentTopic.terminalTabId
-        && !resourceData(settings).pins[currentTopic.id]
-        && !currentState?.temporaryTarget
         && !(currentTopic.name || "").trim()
         && currentState?.sessionReady
+        && !resourceSelection(currentState, resourceData(settings).pins[currentTopic.id]).selected
         && currentState.messages.length === 0
         && !currentState.input
         && !currentState.attachments.length
@@ -672,15 +656,16 @@ export default function ChatPage({
         }
         const topic = result.topic;
         const draft = currentActive ? null : topicStatesRef.current[""];
+        const { resourceDraft, pin } = changeResourceScope(draft?.resourceDraft, { kind: "created" }, topic.id);
         const nextState = {
           ...emptyTopicState(),
           sessionReady: true,
           input: draft?.input ?? "",
           attachments: draft?.attachments ?? [],
           selectedSkillIds: draft?.selectedSkillIds,
-          temporaryTarget: draft?.pinDraft ? undefined : draft?.temporaryTarget,
+          resourceDraft,
         };
-        if (draft?.pinDraft && draft.temporaryTarget) pinResource(topic.id,draft.temporaryTarget);
+        if (pin) pinResource(topic.id, pin);
         const nextRef = { ...topicStatesRef.current, [topic.id]: nextState };
         if (!currentActive) delete nextRef[""];
         topicStatesRef.current = nextRef;
@@ -1105,8 +1090,8 @@ export default function ChatPage({
     reference.tabId !== activeTopic?.terminalTabId || reference.sessionId !== activeSession);
 
   useEffect(() => {
-    if (owner && topicsLoaded) pruneReferences(topics);
-  }, [owner, topics, topicsLoaded]);
+    if (owner && catalogState === "ready") pruneReferences(topics);
+  }, [owner, topics, catalogState]);
 
   useEffect(() => {
     if (!isActive || !activeTopicId || !activeSessionReady) return;
@@ -1270,9 +1255,9 @@ export default function ChatPage({
         if (!agent) return warning("对话或智能体已删除，请重新选择");
         const apiConfig = getChatApiConfig(settings, agent);
         if (!apiConfig?.apiHost || !apiConfig.modelName) return;
-        const last = state.messages.findLast(m => m.role === "user" || m.type === "clear");
-        const resourceTarget = last?.resourceTarget;
-        const terminalSessionId = resourceTarget?.sessionId ?? pinned.session;
+        const { source: last, resourceTarget, terminalSessionId } = resourceForRequest(
+          state, { kind: "continue" }, pinned.session,
+        );
         if (last?.referenceTurn?.limited) {
           try {
             await checkReferenceResume({ topicId, agentId: agent.id, tabId: topic?.terminalTabId, sessionId: terminalSessionId },
@@ -1324,7 +1309,7 @@ export default function ChatPage({
       const pinned = pinSession(topicId);
       if (!pinned.valid()) { warning("终端已断开，请重新连接后再发送"); return; }
       const state = topicStatesRef.current[topicId];
-      if (!state) return;
+      if (!state?.sessionReady) return;
       if (agentSendLockRef.current.has(topicId)) return;
       const ref = overrideText === undefined ? getReference(topicId) : undefined;
       if (ref && (state.streaming || hasPending || getPendingInteractions(state.messages).length)) {
@@ -1332,7 +1317,7 @@ export default function ChatPage({
         return;
       }
       if (state.streaming) {
-        if (state.messages.findLast(m => m.role === "user")?.resourceTarget) {
+        if (resourceSelection(state).target) {
           warning("请等待当前指定对象的任务完成后再发送");
           return;
         }
@@ -1383,11 +1368,13 @@ export default function ChatPage({
         warning("请输入要使用技能完成的任务。");
         return;
       }
-      const previous = options?.resendMessageId
-        ? state.messages.find(m => m.id === options.resendMessageId) : undefined;
-      const resourceTarget = isCompactRequest ? undefined : previous ? previous.resourceTarget :
-        state.temporaryTarget ? { ...state.temporaryTarget, once: true as const } :
-        resourceData(getSettingsSnapshot()).pins[topicId];
+      const { source: previous, resourceTarget, terminalSessionId } = resourceForRequest(
+        state,
+        isCompactRequest ? { kind: "compact" } : {
+          kind: "message", pin: resourceData(getSettingsSnapshot()).pins[topicId], rewindMessageId: options?.resendMessageId,
+        },
+        pinned.session,
+      );
       if (resourceTarget?.kind === "terminal" && (!resourceTarget.sessionId || getTerminalSessionId(resourceTarget.id) !== resourceTarget.sessionId)) {
         warning("终端已断开或会话已切换，请重新选择");
         return;
@@ -1474,7 +1461,6 @@ export default function ChatPage({
               topicStatesRef.current[topicId]?.input !== state.input) throw Error("对话或草稿已变化，请重新确认");
           } catch (e) { warning((e as Error).message); return; }
         }
-        const terminalSessionId = resourceTarget?.sessionId ?? pinned.session;
         if (!pinned.valid()) {
           warning("终端尚未就绪或已断开，请稍后再发送");
           return;
@@ -1513,10 +1499,6 @@ export default function ChatPage({
         if (result.status === "rejected") {
           warning(result.error);
           return;
-        }
-        if (resourceTarget && !previous && state.temporaryTarget) {
-          patchTopicState(topicId, live => live.temporaryTarget === state.temporaryTarget
-            ? { ...live, temporaryTarget: undefined, pinDraft:false } : live, { forceReact:true });
         }
         if (ref) removeReference(ref);
         if (state.messages.length === 0 && !resourceData(settings).pins[topicId]) {
@@ -1790,6 +1772,21 @@ export default function ChatPage({
     return ids;
   }, [topicStates]);
 
+  // A terminal can select a branch before its saved draft has finished loading.
+  const flushInsert = useCallback((topicId: string) => {
+    const texts = pendingInserts.current.get(topicId);
+    if (!texts || !topicStatesRef.current[topicId]?.sessionReady) return;
+    pendingInserts.current.delete(topicId);
+    patchTopicState(topicId, state => ({
+      ...state, input: [state.input, ...texts].filter(Boolean).join("\n"),
+    }), { forceReact: true });
+    scheduleTopicSave(topicId);
+  }, [patchTopicState, scheduleTopicSave]);
+
+  useEffect(() => {
+    for (const id of pendingInserts.current.keys()) flushInsert(id);
+  }, [topicStates, flushInsert]);
+
   useEffect(() => {
     const onSelect = (event: Event) => {
       const topicId = (event as CustomEvent<string>).detail;
@@ -1822,13 +1819,10 @@ export default function ChatPage({
       if (topicId) void handleDeleteTopic(topicId);
     };
     const onInsertInput = (event: Event) => {
-      const text = (event as CustomEvent<string>).detail;
-      const topicId = paneTopicIdRef.current || activeTopicIdRef.current;
+      const { text, topicId } = (event as CustomEvent<{ text: string; topicId: string }>).detail;
       if (!topicId || !text) return;
-      patchTopicState(topicId, (state) => ({
-        ...state,
-        input: [state.input, text].filter(Boolean).join("\n"),
-      }));
+      pendingInserts.current.set(topicId, [...(pendingInserts.current.get(topicId) ?? []), text]);
+      flushInsert(topicId);
     };
     if (!owner) return;
     window.addEventListener("chat:select-topic", onSelect);
@@ -1847,7 +1841,7 @@ export default function ChatPage({
       window.removeEventListener("chat:delete-topic", onDeleteTopic);
       window.removeEventListener("chat:insert-input", onInsertInput);
     };
-  }, [handleSelectTopic, handleSelectAgent, handleCreateTopic, handleDeleteTopic, hideSidebar, owner, patchTopicState]);
+  }, [handleSelectTopic, handleSelectAgent, handleCreateTopic, handleDeleteTopic, hideSidebar, owner, flushInsert]);
 
   useEffect(() => {
     if (!paneTopicId || !topicsLoaded) return;
@@ -1871,9 +1865,9 @@ export default function ChatPage({
       activeTopicId,
       loadingTopicIds: [...streamingTopicIds],
       awaitingTopicIds: [...awaitingTopicIds],
-      ready: topicsLoaded,
+      ready: catalogState === "ready",
     });
-  }, [topics, activeTopicId, streamingTopicIds, awaitingTopicIds, topicsLoaded, owner]);
+  }, [topics, activeTopicId, streamingTopicIds, awaitingTopicIds, catalogState, owner]);
 
   useEffect(() => {
     if (!isActive) return;
@@ -2104,7 +2098,9 @@ export default function ChatPage({
             reveal={() => messageListRef.current?.revealDiagnosis(lastTurnId ?? diagnosisTarget.requestId)}
             storedId={verificationId} save={saveVerification}/>
         )}
-        {draft ? <ChatInputBar key={draft.diagnosis?.evidenceId}
+        {activeState.sessionLoadFailed && activeTopicId ? (
+          <Button variant="ghost" onClick={() => void loadSessionForTopic(activeTopicId)}>会话读取失败，点击重试</Button>
+        ) : draft ? <ChatInputBar key={draft.diagnosis?.evidenceId}
           input={draft.question}
           onInputChange={(question) => setDiagnosisDrafts((prev) => prev[draft.topicId]?.diagnosis === draft.diagnosis
             ? { ...prev, [draft.topicId]: { ...draft, question } } : prev)}
@@ -2123,18 +2119,13 @@ export default function ChatPage({
           }} /> : <ChatInputBar key={activeTopicId}
           selection={activeTopic?.terminalTabId || activeTopic?.host || activeTopic?.origin === "terminal" ? undefined : {
             target: composerTarget,
-            once: streaming ? !!composerTarget?.once : !!activeState.temporaryTarget && !activeState.pinDraft,
-            change: (target,scope) => {
+            once,
+            change: (choice) => {
               if (!activeTopicId) ensureDraftTopicState();
-              // Reconfirming a one-off override must leave the underlying pin intact.
-              if (activeTopicId && scope === "pin") pinResource(activeTopicId, target);
-              if (activeTopicId && (scope === "clear" || (scope === "once" && !activeState.temporaryTarget))) {
-                pinResource(activeTopicId);
-              }
-              patchTopicState(activeTopicId || "", prev => ({ ...prev,
-                temporaryTarget: scope === "pin" && activeTopicId ? undefined : target,
-                pinDraft: scope === "pin" && !activeTopicId,
-              }), { forceReact:true });
+              const id = activeTopicId ?? "";
+              const { resourceDraft, pin } = changeResourceScope(topicStatesRef.current[id]?.resourceDraft, choice, activeTopicId);
+              if (activeTopicId && pin !== undefined) pinResource(activeTopicId, pin ?? undefined);
+              patchTopicState(id, prev => ({ ...prev, resourceDraft }), { forceReact: true });
             },
           }}
           terminalOffline={Boolean(activeTopic?.terminalTabId && !activeSession)}

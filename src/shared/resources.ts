@@ -39,7 +39,7 @@ export interface Resource extends ResourceTarget {
   offline?: boolean;
 }
 
-export function resourceData(settings: AppSettings): ResourceData {
+export function resourceData(settings: Pick<AppSettings, "workspaceResources">): ResourceData {
   const data = settings.workspaceResources;
   return {
     projects: Array.isArray(data?.projects) ? data.projects : [],

@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyAgentSessionState, applyDone } from "../../shared/agentSession";
+import { changeResourceScope, resourceForRequest, resourceSelection } from "../../shared/agentResourceScope";
+import type { ResourceTarget } from "../../shared/resources";
 import type { AgentConfig } from "../../shared/agent";
 import type { ChatAttachment } from "../../shared/chatAttachments";
 import type { ChatMsg } from "../../shared/chatMessages";
@@ -48,6 +50,73 @@ function fixture(topicId = "local") {
 beforeEach(() => { invoke.mockReset(); });
 
 describe("submitAgentRequest through the Electron transport", () => {
+  const pin: ResourceTarget = { kind: "project", id: "p", name: "A", hostId: "local", path: "/a" };
+  const target: ResourceTarget = { kind: "terminal", id: "t", name: "B", hostId: "local", sessionId: "pty_1" };
+
+  function temporaryRequest() {
+    const run = fixture();
+    run.edit(changeResourceScope(undefined, { kind: "pick", target }, "local"));
+    run.options.submitted = run.state();
+    const { resourceTarget, terminalSessionId } = resourceForRequest(run.state(), { kind: "message", pin });
+    Object.assign(run.options.request, { resourceTarget, terminalSessionId });
+    return run;
+  }
+
+  it("keeps @ on rejection and on the accepted turn, then restores the pin for the next message", async () => {
+    const run = temporaryRequest();
+    invoke.mockResolvedValueOnce({ mode: "blocked", requestId: "other" });
+    expect((await run.submit()).status).toBe("rejected");
+    expect(resourceSelection(run.state(), pin)).toMatchObject({ target, once: true });
+    expect(run.state().messages).toEqual([old, clear]);
+
+    invoke.mockImplementation(async (_, { requestId }) => ({ mode: "started", requestId }));
+    expect((await run.submit()).status).toBe("accepted");
+    const payload = invoke.mock.calls[1][1];
+    const snapshot = { ...target, once: true };
+    expect(payload).toMatchObject({ terminalSessionId: "pty_1", resourceTarget: snapshot, userMessage: { resourceTarget: snapshot } });
+    expect(resourceSelection(run.state(), pin)).toMatchObject({ target: snapshot, once: true });
+    run.edit(applyDone(run.state(), { requestId: payload.requestId }).state);
+    expect(resourceSelection(run.state(), pin)).toMatchObject({ target: pin, once: false });
+    expect(resourceForRequest(run.state(), { kind: "continue" }).resourceTarget).toEqual(snapshot);
+    expect(resourceForRequest(run.state(), { kind: "message", pin }).resourceTarget).toEqual(pin);
+  });
+
+  it("preserves a fresh selection of the same object during an in-flight request", async () => {
+    const run = temporaryRequest();
+    invoke.mockImplementation(async (_, { requestId }) => {
+      run.edit(changeResourceScope(run.state().resourceDraft, { kind: "pick", target }, "local"));
+      return { mode: "started", requestId };
+    });
+    expect((await run.submit()).status).toBe("accepted");
+    expect(resourceSelection(run.state(), pin).selected).toMatchObject(target);
+    expect(run.state().attachments).toEqual([]);
+  });
+
+  it("consumes @ on a quick action even if the stream finishes first, preserving the typed draft", async () => {
+    const run = temporaryRequest();
+    run.options.input = { kind: "message", text: "pwd", rawText: "pwd", resend: true };
+    invoke.mockImplementation(async (_, { requestId }) => {
+      run.edit(applyDone(run.state(), { requestId }).state);
+      return { mode: "started", requestId };
+    });
+    expect((await run.submit()).status).toBe("accepted");
+    expect(resourceSelection(run.state(), pin).target).toEqual(pin);
+    expect(run.state()).toMatchObject({ input: "submitted text", attachments: [attachment] });
+  });
+
+  it("resends a historical turn without consuming the current @ draft", async () => {
+    const run = temporaryRequest();
+    run.edit({ messages: [{ ...old, resourceTarget: pin }] });
+    run.options.submitted = run.state();
+    const { resourceTarget, terminalSessionId } = resourceForRequest(run.state(), { kind: "message", rewindMessageId: old.id });
+    Object.assign(run.options.request, { resourceTarget, terminalSessionId });
+    run.options.input = { kind: "message", text: "again", rawText: "again", resend: true, rewindMessageId: old.id };
+    invoke.mockImplementation(async (_, { requestId }) => ({ mode: "started", requestId }));
+    expect((await run.submit()).status).toBe("accepted");
+    expect(invoke.mock.calls[0][1].userMessage?.resourceTarget).toEqual(pin);
+    expect(resourceSelection(run.state(), pin)).toMatchObject({ selected: target, target: pin, once: false });
+  });
+
   it.each([false, true])("keeps a single reference separate from editable text on resend=%s", async (resend) => {
     const run = fixture("host-topic");
     const reference = { title: "主机", text: "原始记录", warnings: [],

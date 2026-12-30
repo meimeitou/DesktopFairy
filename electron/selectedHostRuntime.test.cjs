@@ -119,3 +119,37 @@ it('uses the exact selected id even when another machine has that id as its disp
   expect(result.data.ok).toBe(true);
   expect(result.events.some((e) => e.status === 'awaiting_input')).toBe(false);
 });
+
+it('never transfers approval when the selected host or its credentials change mid-call', async () => {
+  const { buildAgentToolDeps } = require('./ai/agentStreamShared.cjs');
+  const makeRequest = id => {
+    const target = { kind: 'host', id, hostId: id, host: pick(id) };
+    const environment = resolveAgentEnvironment({ topicId: topic.id, resourceTarget: target, hostConversationService: svc });
+    return buildAgentToolDeps({
+      topicId: topic.id, requestId: 'request-' + id, context: environment.context,
+      agentConfig: { chatMode: 'normal' }, resourceTarget: target,
+      hostRuntime: environment.hostRuntime, assertEnvironment: environment.assertValid,
+    });
+  };
+  delete topic.host;
+  const first = makeRequest('a');
+  const execute = vi.fn();
+  const command = hostId => ({
+    id: 'check', function: { name: 'ssh_exec', arguments: JSON.stringify({ hostId, command: 'pwd' }) },
+  });
+  const result = await executeAgentTool(command(), {
+    ...first, nativeTool: { execute },
+    safeSend: (_channel, event) => {
+      if (event.status !== 'awaiting_approval') return;
+      settings.sshHosts[0].credentialId = 'replacement';
+      queueMicrotask(() => approval.dispatchToolApproval(event.approvalId, true));
+    },
+  });
+  expect(JSON.parse(result.resultText).error).toContain('凭据已变化');
+  const second = makeRequest('b');
+  expect(second.hostRuntime.isGranted('a')).toBe(false);
+  expect(second.allowedToolNames).toEqual(first.allowedToolNames);
+  const wrongTarget = await executeAgentTool(command('a'), { ...second, nativeTool: { execute } });
+  expect(JSON.parse(wrongTarget.resultText).error).toContain('指定对象不匹配');
+  expect(execute).not.toHaveBeenCalled();
+});
