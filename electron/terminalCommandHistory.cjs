@@ -240,6 +240,7 @@ function createTerminalCommandHistory(commandSource = 'shell', hooks = {}) {
       const { command, commandSource, cwd, output, exitCode, truncated } = record;
       return { command, commandSource, cwd, output, exitCode, truncated };
     },
+    get running() { return active; },
     get bashFirstOnly() { return shell === 'bash-first-command'; },
     get sequence() { return sequence; },
     get trustedCwd() { return trustedCwd; },

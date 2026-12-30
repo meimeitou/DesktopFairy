@@ -224,6 +224,7 @@ async function listLocalFolder({ sender }, input) {
 }
 
 function registerFileHandlers(ipcMain) {
+  require('./workspaceResourceService.cjs').registerResourceHandlers(ipcMain);
   ipcMain.handle('terminal:local-files:list', listLocalFolder);
   ipcMain.handle('terminal:local-files:reveal', ({ sender }, input) => {
     localSession(sender, input);

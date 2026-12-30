@@ -1,8 +1,9 @@
+import { updateResources } from "../components/resources/actions";
 import { createPortal } from "react-dom";
 import { readTerminalAgentRecovery, forgetTerminalAgent, hydrateTerminalAgent } from "../shared/terminalAgentRecovery";
 import { Button, warning } from "@cherrystudio/ui";
 
-import { useEffect, useRef, useState, useCallback, useMemo } from "react";
+import { useEffect, useRef, useState, useCallback, useMemo, useSyncExternalStore } from "react";
 import { Terminal } from "@xterm/xterm";
 import type { Terminal as TerminalType } from "@xterm/xterm";
 import { useConfirm } from "../hooks/useConfirm";
@@ -13,7 +14,7 @@ import { Unicode11Addon } from "@xterm/addon-unicode11";
 import "@xterm/xterm/css/xterm.css";
 import "./TerminalPage.css";
 import { publishWorkspaceStatus } from "../shared/workspaceStatus";
-import { openWorkspaceSettings, publishTerminalRail } from "../shared/workspaceNav";
+import { getWorkspaceNav, subscribeWorkspaceNav, openWorkspaceSettings, publishTerminalRail } from "../shared/workspaceNav";
 import { activateWorkspaceTab, getWorkspaceTabs, registerTerminalCloseHandler } from "../shared/workspaceTabs";
 import { connectHostWorkspace, openBoundHostSession, publicTerminalTarget, type HostConnectTarget } from "../shared/hostWorkspace";
 import { chooseReferenceTarget } from "../shared/conversationReference";
@@ -32,6 +33,9 @@ import { discardDiagnosisText, hasReportDraft } from '../shared/terminalDiagnosi
 import { SshReconnect, archiveScreen, type SshState, type SshArchive } from "../components/terminal/sshReconnect";
 import { TerminalBlocks } from "../components/terminal/terminalBlocks";
 import TerminalCommandBar from "../components/terminal/TerminalCommandBar";
+import TerminalAssist from "../components/terminal/TerminalAssist";
+import { DEFAULT_TERMINAL_ASSIST } from "../shared/terminalSettings";
+import type { AgentConfig } from "../shared/agent";
 import TerminalSelectionTooltip from "../components/terminal/TerminalSelectionTooltip";
 import TerminalContextMenu from "../components/terminal/TerminalContextMenu";
 import TerminalSearchBar from "../components/terminal/TerminalSearchBar";
@@ -122,6 +126,8 @@ function TerminalInstance({
   expectedFingerprint,
   savedHostId,
   terminalSettings,
+  agent,
+  topicId,
   onSessionReady,
   onConnectionPhase,
   onSessionEnd,
@@ -151,6 +157,8 @@ function TerminalInstance({
   expectedFingerprint?: string;
   savedHostId?: string;
   terminalSettings: TerminalSettings;
+  agent?: AgentConfig;
+  topicId?: string;
   onSessionReady?: (tabId: string, sessionId: string, kind: "terminal" | "ssh") => void;
   onConnectionPhase: (id: string, phase: SshState["phase"]) => void;
   onSessionEnd?: (tabId: string, sessionId: string) => void;
@@ -173,6 +181,15 @@ function TerminalInstance({
   const sessionIdRef = useRef<string>("");
   const reconnect = useRef<SshReconnect | null>(null);
   const [connection, setConnection] = useState<SshState>();
+  useEffect(() => {
+    if (connection?.phase !== "offline" || connection.blocked) return;
+    const restart = (event: Event) => {
+      const { action, id } = (event as CustomEvent).detail;
+      if (action === "reconnect" && id === tabId) reconnect.current?.start("manual");
+    };
+    window.addEventListener("terminal:manage", restart);
+    return () => window.removeEventListener("terminal:manage", restart);
+  }, [tabId, connection?.phase, connection?.blocked]);
   const [archive, setArchive] = useState<SshArchive>();
   const [reading, setReading] = useState(false);
   const readingRef = useRef(false);
@@ -294,7 +311,8 @@ function TerminalInstance({
 
       const inputData = xterm.onData((data) => {
         if (viewActive && sessionIdRef.current && !readingRef.current) {
-          api.invoke(inputChannel, { sessionId: sessionIdRef.current, data });
+          const forwarded = blocksRef.current?.assist?.data(data) ?? data;
+          if (forwarded) api.invoke(inputChannel, { sessionId: sessionIdRef.current, data: forwarded });
         }
       });
 
@@ -311,6 +329,11 @@ function TerminalInstance({
       };
 
       xterm.attachCustomKeyEventHandler((event) => {
+        if (viewActive && !readingRef.current && blocksRef.current?.assist?.key(event)) {
+          event.preventDefault();
+          event.stopPropagation();
+          return false;
+        }
         if (event.metaKey && event.type === "keydown") {
           if (event.code === "KeyH" && event.shiftKey && !event.altKey && !event.ctrlKey && !event.isComposing) {
             event.preventDefault();
@@ -524,7 +547,7 @@ function TerminalInstance({
           const {cols,rows} = sizeForCreate();
           return api.invoke("ssh:create", {
             ...(!savedHostId && buildSshConnectionParams(host,settings.sshCredentials)),
-            ...dial,savedHostId,expectedFingerprint,cols,rows,tabId,
+            ...dial,savedHostId,expectedFingerprint,cols,rows,tabId,cwd,
           });
         },
         kill: args => { void api.invoke("ssh:kill",{...args,tabId}).catch(() => {}); },
@@ -624,7 +647,7 @@ function TerminalInstance({
   }, [fitKey, visible]);
 
   useEffect(() => {
-    if (!isActive || readingRef.current) return;
+    if (!isActive || readingRef.current || shellRef.current?.querySelector(".ta-panel :focus")) return;
     xtermRef.current?.focus();
   }, [isActive]);
 
@@ -642,6 +665,9 @@ function TerminalInstance({
       <div className="terminal-viewport">
         <div ref={gutterRef} className="tc-gutter" role="group" aria-label="命令标记" />
         <div ref={terminalRef} className="terminal-xterm-host" />
+        {blocks && <TerminalAssist key={blocks.sessionId} blocks={blocks} active={visible && !reading}
+          prefs={terminalSettings.assist ?? DEFAULT_TERMINAL_ASSIST} agent={agent} topicId={topicId}/>}
+
         {children}
       </div>
       {connection && connection.phase !== "connected" && <div className="terminal-command-bar ssh-status" role="status">
@@ -654,7 +680,7 @@ function TerminalInstance({
         showHistory(false);
         xtermRef.current?.focus();
       }}/>}
-      {blocks && <TerminalCommandBar sessionLabel={sessionLabel} onSearch={onSearch}
+      {blocks && <TerminalCommandBar assistantName={agent?.name} analysis={terminalSettings.assist?.analysis ?? true} sessionLabel={sessionLabel} onSearch={onSearch}
         previous={archive ? () => { xtermRef.current?.blur(); showHistory(true); } : undefined} key={blocks.sessionId} blocks={blocks} visible={visible}
         focusTerminal={() => {
           if (sessionIdRef.current === blocks.sessionId && shellRef.current?.getClientRects().length) xtermRef.current?.focus();
@@ -907,6 +933,16 @@ export default function TerminalPage({
     pendingCommandMapRef.current.delete(id);
     discardDiagnosisText(id);
     forgetTerminalAgent(id);
+    if (getSettingsSnapshot().workspaceResources?.bindings[`terminal:${id}`] ||
+        getSettingsSnapshot().workspaceResources?.associations[id]) {
+      updateResources(data => {
+        const bindings = { ...data.bindings };
+        const associations = { ...data.associations };
+        delete bindings[`terminal:${id}`];
+        delete associations[id];
+        return { ...data,bindings,associations };
+      });
+    }
     recoveredTabIds.current.delete(id);
     setAwaitingReconnect((prev) => { const next = new Set(prev); next.delete(id); return next; });
     if (closed.kind === "terminal" || closed.kind === "ssh") {
@@ -1017,11 +1053,11 @@ export default function TerminalPage({
     [],
   );
 
-  const handleConnectSsh = useCallback((hostId: string) => {
+  const handleConnectSsh = useCallback((hostId: string, options?: { title?: string; cwd?: string }) => {
     const host = settings.sshHosts.find((h) => h.id === hostId);
     if (!host) return "";
     const newId = `ssh_${Date.now()}_${Math.random().toString(36).slice(2)}`;
-    setTabs((prev) => [...prev, { id: newId, title: host.name, kind: "ssh", sshHostId: hostId }]);
+    setTabs((prev) => [...prev, { id: newId, title: options?.title || host.name, cwd: options?.cwd, kind: "ssh", sshHostId: hostId }]);
     activateTab(newId);
     handleSettingsChange({ sshRecent: appendSshRecent(settings.sshRecent, host) });
     return newId;
@@ -1341,10 +1377,10 @@ export default function TerminalPage({
     return () => window.removeEventListener("terminal:run-command", flush);
   }, [activeTabId, pasteCommandToTab]);
 
-  const handleAddTab = useCallback((title?: string) => {
+  const handleAddTab = useCallback((title?: string, cwd?: string) => {
     const newId = `tab_${Date.now()}_${Math.random().toString(36).slice(2)}`;
     const newTitle = typeof title === "string" && title.trim() ? title.trim() : `终端 ${nextTabIndex.current++}`;
-    setTabs((prev) => [...prev, { id: newId, title: newTitle, kind: "terminal" as const }]);
+    setTabs((prev) => [...prev, { id: newId, title: newTitle, cwd, kind: "terminal" as const }]);
     activateTab(newId);
     return { tabId: newId, title: newTitle };
   }, [activateTab]);
@@ -1377,7 +1413,7 @@ export default function TerminalPage({
     return !detail || await confirm({ title: "关闭终端", content: detail + "确定关闭此标签页吗？" });
   }, [confirm]);
 
-  useEffect(() => registerTerminalCloseHandler({ canClose: canCloseTab, close: closeTabById }), [canCloseTab, closeTabById]);
+  useEffect(() => registerTerminalCloseHandler({ keepAlive: true, canClose: canCloseTab, close: closeTabById }), [canCloseTab, closeTabById]);
 
   const requestCloseTab = useCallback(async (id: string, disconnectOnly = false) => {
     if (!await canCloseTab(id)) return;
@@ -1589,10 +1625,31 @@ export default function TerminalPage({
     return () => window.removeEventListener("terminal:resume-bound", reconnect);
   }, [resume]);
 
+  useEffect(() => {
+    const manage = (event: Event) => {
+      const {id,action,value} = (event as CustomEvent).detail;
+      if (action === "rename" && value) setTabs(prev => prev.map(t => t.id === id ? {...t,title:value} : t));
+      if (action === "end") void requestCloseTab(id);
+      if (action === "reconnect") {
+        const topic = topicsRef.current.find(t => t.terminalTabId === id);
+        if (topic && tabsRef.current.find(t => t.id === id)?.offline) void resume(topic);
+        else setAwaitingReconnect(prev => {
+          if (!prev.has(id)) return prev;
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
+      }
+    };
+    window.addEventListener("terminal:manage",manage);
+    return () => window.removeEventListener("terminal:manage",manage);
+  },[requestCloseTab,resume]);
+
   const settingsActive = tabs.some(
     (t) => t.kind === "settings" && t.id === activeTabId,
   );
 
+  const chatRail = useSyncExternalStore(subscribeWorkspaceNav, () => getWorkspaceNav().chat);
   const effectiveSidebarCollapsed = hideSidebar || sidebarCollapsed;
   const paneVisible = (tabId: string) => (
     visibleTabIds ? visibleTabIds.includes(tabId) : tabId === activeTabId || tabId === companionTabId
@@ -1626,8 +1683,15 @@ export default function TerminalPage({
   };
 
   useEffect(() => {
-    if (historyReady) publishTerminalRail({ groups, activeTabId, topicStatus, ready: true });
-  }, [groups, activeTabId, topicStatus, historyReady]);
+    if (historyReady) {
+      const sessions = tabs.flatMap(t => {
+        if (t.kind !== "terminal" && t.kind !== "ssh") return [];
+        const hostId = t.kind === "terminal" ? "local" : t.sshHostId || groups.find(g => g.items.some(i => i.tabId === t.id))?.hostId;
+        return hostId ? [{id:t.id,title:t.title,hostId,cwd:t.cwd,offline:t.offline,phase:t.phase}] : [];
+      });
+      publishTerminalRail({ groups, sessions, activeTabId, topicStatus, ready: true });
+    }
+  }, [groups, activeTabId, topicStatus, historyReady, tabs]);
 
   useEffect(() => {
     const restore = (event: Event) => {
@@ -1682,20 +1746,22 @@ export default function TerminalPage({
     const onOpenSession = (event: Event) => {
       const detail = (event as CustomEvent<{
         requestId?: string;
+        title?: string;
+        cwd?: string;
         target?: { kind: "local" } | { kind: "host"; hostId: string } | { kind: "quick"; host: SshHost };
       }>).detail;
       const target = detail?.target;
       if (!detail?.requestId || !target) return;
       try {
         if (target.kind === "local") {
-          const opened = handleAddTab("本机");
+          const opened = handleAddTab(detail.title || "本机", detail.cwd);
           window.dispatchEvent(new CustomEvent("terminal:session-opened", {
             detail: { requestId: detail.requestId, tabId: opened.tabId, title: "本机" },
           }));
           return;
         }
         if (target.kind === "host") {
-          const tabId = handleConnectSsh(target.hostId);
+          const tabId = handleConnectSsh(target.hostId, detail);
           const host = settings.sshHosts.find((item) => item.id === target.hostId);
           if (!tabId) throw new Error("主机不存在");
           window.dispatchEvent(new CustomEvent("terminal:session-opened", {
@@ -1859,6 +1925,8 @@ export default function TerminalPage({
               </div>;
             }
             const endpoint = tab.sshHost ?? settings.sshHosts.find(h => h.id === tab.sshHostId);
+            const bound = (chatRail.ready ? chatRail.topics : topics).filter(t => t.terminalTabId === tab.id);
+            const topic = bound.find(t => t.id === chatRail.activeTopicId) ?? (bound.length === 1 ? bound[0] : undefined);
             return (
               <TerminalInstance
                 sessionLabel={endpoint ? endpoint.user + "@" + endpoint.host : tab.title || "本机"}
@@ -1878,6 +1946,8 @@ export default function TerminalPage({
                 savedHostId={tab.sshHostId}
                 sshHost={tab.sshHost}
                 terminalSettings={settings.terminal}
+                topicId={topic?.id}
+                agent={settings.agents.find(a => a.id === (topic?.agentId ?? settings.workspaceResources?.bindings[`terminal:${tab.id}`]?.[0])) ?? getDefaultAssistant(settings)}
                 onConnectionPhase={handleConnectionPhase}
                 onSessionReady={handleSessionReady}
                 onSessionEnd={handleSessionEnd}
@@ -1902,6 +1972,12 @@ export default function TerminalPage({
                     text={selectionTip.text}
                     x={selectionTip.x}
                     y={selectionTip.y}
+                    onAsk={() => {
+                      if (selectionTip.sessionId === sessionMapRef.current.get(tab.id)?.sessionId) {
+                        window.dispatchEvent(new CustomEvent("terminal:ask", { detail: selectionTip }));
+                      }
+                      setSelectionTip(null);
+                    }}
                     onDiagnose={() => {
                       window.dispatchEvent(new CustomEvent("terminal:diagnose", { detail: { tabId: selectionTip.tabId, selection: selectionTip.text } }));
                       setSelectionTip(null);
@@ -1965,7 +2041,7 @@ export default function TerminalPage({
           style={picker.style}
           sshHosts={settings.sshHosts}
           onPickLocal={() => handleAddTab("本机")}
-          onPickHost={handleConnectSsh}
+          onPickHost={id => handleConnectSsh(id)}
           onQuickConnect={handleQuickConnect}
           onNewConversation={(hostId) => void handleNewConversation(hostId)}
           onNewLocalConversation={() => void handleNewLocalConversation()}

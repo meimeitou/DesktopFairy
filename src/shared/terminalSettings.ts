@@ -4,7 +4,13 @@ export type CursorStyle = "block" | "beam" | "underline";
 // 'auto' = 同时尝试所有可用方式（agent + privateKey + password），由 ssh2 按服务端允许的方法依次尝试。
 export type SshAuthMethod = "auto" | "password" | "privateKey" | "agent";
 
+export const DEFAULT_TERMINAL_ASSIST = {
+  slash: true, history: true, ai: false, correction: true, natural: true, analysis: true,
+};
+export type TerminalAssistOptions = typeof DEFAULT_TERMINAL_ASSIST;
+
 export interface TerminalSettings {
+  assist?: TerminalAssistOptions;
   /** xterm.js font size in pixels */
   fontSize: number;
   /** CSS font-family string for xterm.js */
@@ -83,6 +89,7 @@ const LEGACY_TERMINAL_FONT_FAMILIES = new Set([
 ]);
 
 export const DEFAULT_TERMINAL_SETTINGS: TerminalSettings = {
+  assist: DEFAULT_TERMINAL_ASSIST,
   fontSize: 13,
   fontFamily: DEFAULT_TERMINAL_FONT_FAMILY,
   scrollback: 10000,
@@ -110,7 +117,13 @@ export function normalizeTerminalSettings(value: unknown): TerminalSettings {
   const v = (value ?? {}) as Partial<TerminalSettings>;
   const fontSize = Number(v.fontSize);
   const scrollback = Number(v.scrollback);
+  const assist = { ...DEFAULT_TERMINAL_ASSIST };
+  for (const key of Object.keys(assist) as (keyof TerminalAssistOptions)[]) {
+    const enabled = v.assist?.[key];
+    if (typeof enabled === "boolean") assist[key] = enabled;
+  }
   return {
+    assist,
     fontSize: Number.isFinite(fontSize)
       ? Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, Math.round(fontSize)))
       : DEFAULT_TERMINAL_SETTINGS.fontSize,

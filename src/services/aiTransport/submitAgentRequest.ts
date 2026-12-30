@@ -81,6 +81,7 @@ export async function submitAgentRequest<State extends ComposerState>(
       keepInput: true,
     });
   const userMessage = message && next.messages.length === transcript.length + 2 ? next.messages.at(-2) : undefined;
+  if (userMessage && request.resourceTarget) userMessage.resourceTarget = request.resourceTarget;
   if (userMessage && request.terminalSessionId && (request.diagnosis || request.diagnosisFollowUp)) {
     userMessage.diagnosisTarget = request.diagnosisFollowUp ?? { requestId, sessionId: request.terminalSessionId };
     userMessage.diagnosisTurn = {

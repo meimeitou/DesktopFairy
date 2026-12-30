@@ -3,7 +3,7 @@ export type LocalEntry = { name: string; path: string; directory: boolean; link:
 export type LocalFolder = { folder: string; parent: string; entries: LocalEntry[] };
 
 // A mounted command bar owns its session. The title bar only sees its toggle.
-type Controller = { open: boolean; toggle: () => void };
+type Controller = { show?: (page: ToolsPage) => void; open: boolean; toggle: () => void };
 const tools = new Map<string, Controller>();
 const listeners = new Set<() => void>();
 export const getTerminalTools = (tabId?: string) => (tabId ? tools.get(tabId) : undefined);

@@ -21,6 +21,9 @@ import { createPortal } from "react-dom";
 import { openPiPlugins } from "../shared/workspaceTabs";
 import { BUILTIN_PLUGINS, pluginEntries } from "../shared/piPlugins";
 import AgentAvatar from "./AgentAvatar";
+import { Settings2, Columns2 } from "lucide-react";
+import { ResourceRail } from "./resources/ResourceRail";
+import { show } from "./resources/actions";
 import AgentContextMenu from "./chat/AgentContextMenu";
 import { useSidebarWidth } from "../hooks/useSidebarWidth";
 import { useSettings, setSettings } from "../shared/settingsStore";
@@ -194,7 +197,7 @@ export default function AppRail({
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="搜索对话、主机"
+            placeholder="搜索对话、资源"
             aria-label="筛选导航"
           />
           <button type="button" className="app-rail-search-jump" onClick={onSearch} title="跳转">
@@ -217,7 +220,7 @@ export default function AppRail({
       <div className="app-rail-scroll">
         <section className="app-rail-section">
           <header className="app-rail-section-head">
-            <span>智能体</span>
+            <button type="button" className="resource-section-toggle" onClick={() => toggle("agents")}><ChevronDown size={12} className={folded.agents ? "folded" : ""} />智能体</button>
             <button
               type="button"
               className="app-rail-add"
@@ -227,12 +230,12 @@ export default function AppRail({
               <Plus size={14} />
             </button>
           </header>
-          {agents.filter((agent) => {
-            const topics = nav.chat.topics.filter((topic) => topic.agentId === agent.id && !topic.terminalTabId);
+          {(!folded.agents || searching) && agents.filter((agent) => {
+            const topics = nav.chat.topics.filter((topic) => topic.agentId === agent.id);
             return railMatches(query, agent.name, ...topics.map((topic) => topic.name));
           }).map((agent) => {
             const topics = nav.chat.topics
-              .filter((topic) => topic.agentId === agent.id && !topic.terminalTabId)
+              .filter((topic) => topic.agentId === agent.id)
               .filter((topic) => railMatches(query, topic.name, agent.name))
               .sort((a, b) => b.orderKey - a.orderKey);
             const active = !home && nav.surface === "chat" && topics.some((topic) => topic.id === nav.chat.activeTopicId);
@@ -280,6 +283,9 @@ export default function AppRail({
                     </span>
                   </button>
                   )}
+                  <button type="button" className="app-rail-caret-btn" title="智能体设置" onClick={() => requestEditAgent(agent.id)}>
+                    <Settings2 size={14} />
+                  </button>
                   {open && <button type="button" className="app-rail-caret-btn app-rail-agent-more"
                     aria-haspopup="menu" title="智能体操作" aria-label={agent.name + " 智能体操作"}
                     onClick={event => {
@@ -308,9 +314,10 @@ export default function AppRail({
                           key={topic.id}
                           type="button"
                           className={`app-rail-child${!home && nav.surface === "chat" && nav.chat.activeTopicId === topic.id ? " active" : ""}`}
-                          onClick={() => selectChatTopic(topic.id)}
+                          onClick={() => topic.terminalTabId ? void openBoundHostSession(topic.terminalTabId, "left", topic.id) : selectChatTopic(topic.id)}
                         >
                           <span>{topic.name || "新对话"}</span>
+                          {(topic.terminalTabId || settings.workspaceResources?.pins[topic.id]?.kind === "terminal") && <Columns2 size={12} />}
                           {(awaiting || loading) && <i className={`app-rail-dot${awaiting ? " awaiting" : ""}`} />}
                           <span
                             className="app-rail-child-action"
@@ -345,14 +352,21 @@ export default function AppRail({
 
         <section className="app-rail-section">
           <header className="app-rail-section-head">
-            <span>主机</span>
+            <button type="button" className="resource-section-toggle" onClick={() => toggle("projects")}><ChevronDown size={12} className={folded.projects ? "folded" : ""} />项目</button>
+            <button type="button" className="app-rail-add" title="新建项目" onClick={() => show("project")}><Plus size={14} /></button>
+          </header>
+          {(!folded.projects || searching) && <ResourceRail section="project" query={query} home={home} />}
+        </section>
+        <section className="app-rail-section">
+          <header className="app-rail-section-head">
+            <button type="button" className="resource-section-toggle" onClick={() => toggle("hosts")}><ChevronDown size={12} className={folded.hosts ? "folded" : ""} />主机</button>
             <span className="app-rail-section-actions">
               <button
                 type="button"
                 className="app-rail-add"
                 title="新增主机"
                 aria-label="新增主机"
-                onClick={() => openWorkspaceSettings({ tab: "ssh", addHost: true })}
+                onClick={() => show("host")}
               >
                 <Plus size={14} />
               </button>
@@ -368,7 +382,12 @@ export default function AppRail({
               </button>
             </span>
           </header>
-          {hosts.filter((group) => railMatches(query, group.label, group.meta, ...group.items.map((item) => item.title))).map((group) => {
+          {(!folded.hosts || searching) && <ResourceRail section="host" query={query} home={home} />}
+          {(!folded.hosts || searching) && hosts.map(group => ({
+            ...group,
+            items: group.items.filter(item => group.kind === "quick" || (group.kind === "host" && !group.hostId) ||
+              (!item.boundTabId && !item.tabId) || (item.kind === "host-chat" && !item.boundTabId)),
+          })).filter(group => group.items.length && railMatches(query, group.label, group.meta, ...group.items.map((item) => item.title))).map((group) => {
             const active = !home && nav.surface === "terminal" && group.items.some((item) => item.tabId && item.tabId === nav.terminal.activeTabId);
             const open = searching || (folded[group.key] === undefined ? active || group.items.length > 0 : !folded[group.key]);
             return (

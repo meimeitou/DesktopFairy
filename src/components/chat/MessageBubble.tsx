@@ -21,6 +21,7 @@ import AgentAvatar from "../AgentAvatar";
 export interface MessageBubbleProps {
   msg: ChatMsg;
   recall?: ChatMsg;
+  noToolCall?: boolean;
   returnTo?: MessageSource;
   isStreamingTarget: boolean;
   /** Topic-level stream; reasoning lives on the first assistant, not always the last. */
@@ -47,6 +48,7 @@ export interface MessageBubbleProps {
 function MessageBubble({
   msg,
   recall,
+  noToolCall,
   returnTo,
   isStreamingTarget,
   streaming = false,
@@ -161,6 +163,7 @@ function MessageBubble({
         <div className="msg-header">
           {!isUser && showAvatar && agentName && <strong>{agentName}</strong>}
           <span className="msg-header-time">{formatMsgTime(msg.timestamp)}</span>
+          {noToolCall && <span className="msg-header-time" title="没有工具调用记录，无法确认模型操作了指定对象">本轮未调用工具</span>}
         </div>
         {recall && <MemoryHistory msg={recall}/>}
         {isUser && msg.reference && <ConversationReference content={msg.reference} />}
@@ -219,7 +222,7 @@ function MessageBubble({
             rows={3}
           />
         ) : isUser ? (
-          <span className="msg-plain"><InlineReferences text={msg.content} skillIds={msg.selectedSkillIds} hosts={msg.selectedHosts} /></span>
+          <span className="msg-plain">{msg.resourceTarget && <b className="resource-mention" title={msg.resourceTarget.path}>@{msg.resourceTarget.name} </b>}<InlineReferences text={msg.content} skillIds={msg.selectedSkillIds} hosts={msg.selectedHosts} /></span>
         ) : (
           <ChatMarkdown
             content={msg.content}

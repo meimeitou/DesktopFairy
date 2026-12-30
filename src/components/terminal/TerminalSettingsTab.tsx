@@ -1,5 +1,5 @@
 import { flushSettingsSave, getSettingsSnapshot } from "../../shared/settingsStore";
-import { Button, Dialog, DialogContent, DialogHeader, DialogTitle, Input, warning } from "@cherrystudio/ui";
+import { Button, Dialog, DialogContent, DialogHeader, DialogTitle, Input, Switch, warning } from "@cherrystudio/ui";
 import { Form, FormItem } from "../Form";
 import { ChevronDown, Copy, Eye, FolderPlus, KeyRound, Pencil, Plug, Plus, RefreshCw, Server, Trash2, Zap } from "lucide-react";
 import Select from "../Select";
@@ -7,12 +7,20 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useConfirm } from "../../hooks/useConfirm";
 import type { AppSettings } from "../../shared/settings";
 import type { SshHost, SshCredential, SshAuthMethod } from "../../shared/terminalSettings";
-import { buildSshConnectionParams, DEFAULT_TERMINAL_FONT_FAMILY, SSH_UNGROUPED_LABEL } from "../../shared/terminalSettings";
+import { buildSshConnectionParams, DEFAULT_TERMINAL_ASSIST, DEFAULT_TERMINAL_FONT_FAMILY, SSH_UNGROUPED_LABEL } from "../../shared/terminalSettings";
 import "../../pages/SettingsPage.css";
 import "../../pages/TerminalPage.css";
 
 
 const api = window.electronAPI;
+const assistance = [
+  ["slash", "斜杠指令", "在空白命令行输入 / 打开菜单，按空格询问智能体。"],
+  ["history", "行内智能补全", "匹配当前主机命令历史，按 → 接受，Tab 仍由 Shell 处理。"],
+  ["ai", "AI 自动补全", "输入停顿后将命令前缀发送给当前模型。关闭时可手动请求单次补全。"],
+  ["correction", "命令纠错", "在本地识别常见拼写错误，修正时保留参数。"],
+  ["natural", "自然语言识别", "输入中文需求时，提示转给智能体。"],
+  ["analysis", "失败提示", "命令失败时显示排查入口，点击分析后才调用模型。"],
+] as const;
 const terminalFonts = [
   { key: DEFAULT_TERMINAL_FONT_FAMILY, label: "Menlo" },
   { key: '"SF Mono", ' + DEFAULT_TERMINAL_FONT_FAMILY, label: "SF Mono" },
@@ -154,6 +162,7 @@ export default function TerminalSettingsTab({
   const [credFormApi] = Form.useForm();
 
   const { terminal, sshHosts, sshGroups, sshCredentials } = settings;
+  const assist = terminal.assist ?? DEFAULT_TERMINAL_ASSIST;
   const [editingFont, setEditingFont] = useState(false);
   const customFont = editingFont || !terminalFonts.some(font => font.key === terminal.fontFamily);
 
@@ -621,6 +630,19 @@ export default function TerminalSettingsTab({
                 <Input id="terminal-scrollback" type="number" min={1000} max={100000} step={1000} value={terminal.scrollback} onChange={(e) => updateTerminal({ scrollback: Number(e.target.value) })} />
               </div>
             </div>
+          </section>
+          <section className="settings-section terminal-assist-settings">
+            <h3>智能辅助</h3>
+            <div className="terminal-appearance-grid">
+            {assistance.map(([key, label, hint]) => (
+              <div className="field-row" key={key}>
+                <label htmlFor={"terminal-assist-" + key}>{label}<small>{hint}</small></label>
+                <Switch id={"terminal-assist-" + key} aria-label={label} checked={assist[key]}
+                  onCheckedChange={enabled => updateTerminal({ assist: { ...assist, [key]: enabled } })}/>
+              </div>
+            ))}
+            </div>
+            <small>密码输入和交互程序中暂停辅助。命令填入后请手动回车执行。</small>
           </section>
           </>
         )}

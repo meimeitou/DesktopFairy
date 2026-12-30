@@ -47,6 +47,41 @@ describe("workspaceTabs", () => {
     });
   });
 
+  it("retains resource panels across chat and terminal updates, including split layout", () => {
+    vi.stubGlobal("window", new EventTarget());
+    try {
+      openWorkspaceTab("host","local");
+      openWorkspaceTab("project","work");
+      openWorkspaceTab("project","work");
+      syncWorkspaceTabs(getWorkspaceNav(), emptyBrowser);
+      expect(getWorkspaceTabs().tabs.map(t => t.id)).toEqual(["host:local","project:work"]);
+      expect(getWorkspaceTabs().activeTabId).toBe("project:work");
+      expect(getWorkspaceNav().resourceId).toBe("work");
+      bindWorkspaceSplit("project:work","host:local");
+      syncWorkspaceTabs(getWorkspaceNav(), emptyBrowser);
+      expect(getWorkspaceTabs().split?.leftTabId).toBe("project:work");
+      expect(getWorkspaceNav().surface).toBe("host");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("dismisses retained terminal tabs without destroying the shell", async () => {
+    vi.stubGlobal("window", new EventTarget());
+    const handler = { keepAlive:true, canClose:vi.fn(async () => true), close:vi.fn() };
+    const dispose = registerTerminalCloseHandler(handler);
+    try {
+      openWorkspaceTab("terminal","one");
+      await closeWorkspaceTab("terminal:one");
+      expect(handler.canClose).not.toHaveBeenCalled();
+      expect(handler.close).not.toHaveBeenCalled();
+      expect(getWorkspaceTabs().tabs).toHaveLength(0);
+    } finally {
+      dispose();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("keeps one Pi tab selected through resource sync, splits, and closing", () => {
     vi.stubGlobal("window", new EventTarget());
     try {

@@ -274,6 +274,19 @@ function pickHostFromAnswer(matches, answer) {
 /** One AskUserQuestion before ssh_* when the user named a host that is not yet granted. */
 async function confirmSavedSshHost(deps, args, toolCallId, commands) {
   const rt = deps.hostRuntime;
+  if (deps.resourceTarget) {
+    // A resource request has exactly one verified host. Never enumerate other
+    // saved hosts or ask the user to confirm a different one for this turn.
+    const host = deps.resourceTarget.host;
+    const explicit = typeof args.host === 'string' ? args.host.trim() : '';
+    if (!host || host.id !== rt.defaultHostId || (args.hostId && args.hostId !== host.id) ||
+        (explicit && ![host.id, host.name, host.host, host.user + '@' + host.host].includes(explicit))) {
+      return { error: '操作主机与本轮指定对象不匹配' };
+    }
+    args.hostId = host.id;
+    delete args.host;
+    return { asked: false };
+  }
   if (rt.requireExplicitHost && !String(args.hostId || '').trim()) {
     return { error: '本轮选择了多台机器，请为此次 ssh_* 操作明确提供真实 hostId；不得使用隐式默认目标。' };
   }
@@ -466,6 +479,8 @@ async function executeAgentTool(toolCall, deps) {
       commands?.stop();
       return { resultText: JSON.stringify({ ok: false, error: confirmed.error, ...(confirmed.clarification ? { hostClarification: confirmed.clarification } : {}) }), denied: false };
     }
+    if (deps.resourceTarget && args.hostId !== deps.resourceTarget.hostId)
+      return blocked(new Error('操作主机与本轮指定对象不匹配'));
     args.targetLabel = deps.hostRuntime.describeHost?.(args.hostId) || args.hostId;
     rawArgs = JSON.stringify(args);
     try {

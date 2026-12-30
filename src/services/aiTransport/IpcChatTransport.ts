@@ -38,6 +38,7 @@ export interface AgentStreamOpenPayload {
   contextEpoch?: string;
   rewindMessageId?: string;
   userMessage?: import("../../shared/chatMessages").ChatMsg;
+  resourceTarget?: import("../../shared/resources").ResourceTarget;
   selectedHosts?: SelectedHost[];
   selectedSkillIds?: string[];
   topicId: string;

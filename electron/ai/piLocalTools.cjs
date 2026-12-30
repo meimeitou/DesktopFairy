@@ -30,9 +30,9 @@ function getLocalToolCwd() {
   return path.resolve(process.env.DF_AGENT_FS_BASE || os.homedir());
 }
 
-function createPiLocalTools(sdk, { protectedDir, envVars, context } = {}) {
+function createPiLocalTools(sdk, { protectedDir, envVars, context, localCwd } = {}) {
   if (context === 'host') return new Map();
-  const cwd = getLocalToolCwd();
+  const cwd = localCwd || getLocalToolCwd();
   const dataDir = typeof protectedDir === 'function' ? protectedDir() : protectedDir;
   const protectedPath = dataDir ? path.resolve(dataDir) : null;
   async function assertWritable(target) {

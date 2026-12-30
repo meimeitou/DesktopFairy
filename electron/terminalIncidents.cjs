@@ -2,7 +2,7 @@ const { randomUUID } = require('node:crypto');
 const errors = [
   [/command not found|命令未找到|找不到命令/i, '命令未找到'],
   [/permission denied|权限不够|权限不足|拒绝访问/i, '权限不足'],
-  [/address already in use|地址已被使用/i, '端口占用'],
+  [/address already in use|EADDRINUSE|port \d+ is already in use|地址已被使用/i, '端口占用'],
   [/no space left on device|设备上没有空间/i, '磁盘空间不足'],
   [/connection refused|拒绝连接/i, '连接被拒绝'],
   [/configuration file .*test failed|nginx: \[emerg\]/i, '配置检查异常'],

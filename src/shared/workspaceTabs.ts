@@ -1,7 +1,7 @@
 import type { BrowserState } from "./browser";
 import { getWorkspaceNav, patchWorkspaceNav, type WorkspaceNavState } from "./workspaceNav";
 
-export type WorkspaceTabKind = "chat" | "terminal" | "knowledge" | "browser" | "pi";
+export type WorkspaceTabKind = "chat" | "terminal" | "knowledge" | "browser" | "pi" | "host" | "project";
 export type WorkspaceSplitSide = "left" | "right";
 
 export const WORKSPACE_TAB_COLORS = [
@@ -360,6 +360,7 @@ export function openPiPlugins(showMemory = false) {
 function currentResourceKey(nav: WorkspaceNavState, browserActiveTabId: string | null) {
   if (nav.surface === "chat") return nav.chat.activeTopicId ? `chat:${nav.chat.activeTopicId}` : "";
   if (nav.surface === "terminal") return nav.terminal.activeTabId ? `terminal:${nav.terminal.activeTabId}` : "";
+  if (nav.surface === "project" || nav.surface === "host") return `${nav.surface}:${nav.resourceId}`;
   if (nav.surface === "pi") return "pi:plugins";
   if (nav.surface === "knowledge") return `knowledge:${nav.knowledgeId || "knowledge"}`;
   if (nav.surface === "browser") return browserActiveTabId ? `browser:${browserActiveTabId}` : "";
@@ -387,6 +388,7 @@ export function syncWorkspaceTabs(nav: WorkspaceNavState, browser: BrowserState)
       return true;
     }
     if (tab.kind === "terminal") return !terminalReady || hostIds.has(tab.refId);
+    if (tab.kind === "host" || tab.kind === "project") return true;
     if (tab.kind === "pi") return tab.id === "pi:plugins";
     if (tab.kind === "browser") return browserIds.has(tab.refId);
     return false;
@@ -550,6 +552,10 @@ function surfaceForTab(tab: WorkspaceTab) {
   if (tab.kind === "terminal") {
     patchWorkspaceNav({ surface: "terminal", settingsOpen: false });
     window.dispatchEvent(new CustomEvent("terminal:select", { detail: tab.refId }));
+    return;
+  }
+  if (tab.kind === "host" || tab.kind === "project") {
+    patchWorkspaceNav({ surface: tab.kind, resourceId: tab.refId, settingsOpen: false });
     return;
   }
   if (tab.kind === "pi") {
@@ -729,6 +735,7 @@ export function showChatDraft() {
 }
 
 type TerminalCloseHandler = {
+  keepAlive?: boolean;
   canClose: (id: string) => Promise<boolean>;
   close: (id: string) => void;
 };
@@ -749,6 +756,7 @@ function releaseClosedTab(tab: WorkspaceTab) {
     void window.electronAPI?.invoke("browser:ui", { action: "close", tabId: tab.refId });
   }
   if (tab.kind === "terminal") {
+    if (terminalCloseHandler?.keepAlive) return;
     if (terminalCloseHandler) terminalCloseHandler.close(tab.refId);
     else window.dispatchEvent(new CustomEvent("terminal:close-tab", { detail: tab.refId }));
   }
@@ -768,7 +776,7 @@ function rememberClosed(tabs: WorkspaceTab[]) {
 async function closeTabs(closing: WorkspaceTab[], keepActive?: string) {
   if (!closing.length) return;
   const terminals = closing.filter(tab => tab.kind === "terminal");
-  if (terminals.length && terminalCloseHandler) {
+  if (terminals.length && terminalCloseHandler && !terminalCloseHandler.keepAlive) {
     if (checkingTerminals) return;
     checkingTerminals = true;
     try {

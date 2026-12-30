@@ -98,7 +98,7 @@ export function tabRecent(tab: WorkspaceTab, nav: WorkspaceNavState, browser: Br
   const group = nav.terminal.groups.find(g => g.items.some(i => i.tabId === refId));
   if (!group || group.kind === "quick") return;
   const local = group.kind === "local";
-  const title = group.items.find(i => i.tabId === refId)?.title;
+  const title = nav.terminal.sessions?.find(t => t.id === refId)?.title ?? group.items.find(i => i.tabId === refId)?.title;
   return {
     key: local ? "terminal:local" : "host:" + group.hostId, tabId: refId, hostId: group.hostId, at,
     kind: local ? "term" : "ssh", title: tab.title || title || group.label, detail: group.meta || "本机 · 终端",

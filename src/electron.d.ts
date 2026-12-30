@@ -18,6 +18,8 @@ declare global {
         (channel: "terminal:diagnosis:case", payload: Record<string, unknown>): Promise<import("./shared/terminalDiagnosis").CaseData | null>;
         (channel: "terminal:diagnosis:plan", payload: Record<string, unknown>): Promise<import("./shared/terminalDiagnosis").Plan>;
         (channel: "terminal:diagnosis:report", payload: Record<string, unknown>): Promise<import("./shared/terminalDiagnosis").Report>;
+        (channel: "terminal:command:service", payload: { tabId: string; sessionId: string; commandId: string; action: "inspect" | "verify" | "stop"; port?: number }): Promise<import("./shared/terminalDiagnosis").DevService | undefined>;
+        (channel: "terminal:command:edit", payload: { tabId: string; sessionId: string; epoch: number; before: string; after: string }): Promise<void>;
         (channel: "terminal:command:incident" | "terminal:command:insert" | "terminal:command:suggest_cancel", payload: Record<string, unknown>): Promise<void>;
         (channel: "terminal:diagnosis:stage" | "terminal:diagnosis:prepare", payload: Record<string, unknown>): Promise<import("./shared/terminalDiagnosis").DiagnosisPreviewData>;
         (channel: "terminal:diagnosis:verification", payload: Record<string, unknown>): Promise<import("./shared/terminalDiagnosis").Verification>;

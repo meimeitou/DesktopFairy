@@ -3,10 +3,25 @@ function resolveAgentEnvironment({
   topicId,
   terminalSessionId,
   selectedHosts,
+  resourceTarget,
   sender,
   hostConversationService,
   getSessionService = (id) => id.startsWith('ssh_') ? require('./sshService.cjs') : require('./ptyService.cjs'),
 }) {
+  if (resourceTarget && resourceTarget.kind !== 'terminal') {
+    const validate = () => {
+      const current = hostConversationService.getTopic(topicId);
+      if (!current || current.terminalTabId || current.host) throw new Error('对话或操作对象已变化');
+      require('./resourceTarget.cjs').resolveResourceTarget(resourceTarget,require('./settingsSnapshot.cjs').getSnapshot(),terminalSessionId);
+    };
+    validate();
+    const project = resourceTarget.kind === 'project';
+    if (!resourceTarget.host) return { context:'local', localCwd:project ? resourceTarget.path : undefined,
+      memoryHost:require('./ai/plugins/memoryStore.cjs').LOCAL_HOST, assertValid:validate };
+    const hostRuntime = hostConversationService.resolveSelectedHostsRuntime(topicId,[resourceTarget.host]);
+    if (project && !hostRuntime.setCwd(topicId,resourceTarget.hostId,resourceTarget.path)) throw new Error('无法设置项目目录');
+    return { context:'host',hostRuntime,assertValid:() => { validate(); hostRuntime.assertValid(); } };
+  }
   if (selectedHosts?.length) {
     if (terminalSessionId || hostConversationService.getTopic?.(topicId)?.terminalTabId)
       throw new Error('不能在已绑定终端的请求中切换为选机任务');
@@ -18,14 +33,20 @@ function resolveAgentEnvironment({
     : null;
   if (terminalSessionId) {
     const drawerTopic = topicId?.startsWith('terminal:') || topicId?.startsWith('legacy:');
-    if (!drawerTopic && !topic?.terminalTabId) {
+    const temporary = resourceTarget?.kind === 'terminal' && topic && !topic.terminalTabId && resourceTarget.sessionId === terminalSessionId;
+    if (!drawerTopic && !topic?.terminalTabId && !temporary) {
       throw new Error('终端请求缺少终端对话标识');
     }
     const service = getSessionService(terminalSessionId);
     const session = service.getOwnedSession(terminalSessionId, sender);
     const assertValid = () => {
       const current = service.getOwnedSession(terminalSessionId, sender);
-      if (current.tabId && !drawerTopic) {
+      if (temporary) {
+        const currentTopic = hostConversationService.getTopic(topicId);
+        if (!currentTopic || currentTopic.terminalTabId) throw new Error('当前对话已变化');
+        require('./terminalSessionState.cjs').assertTab(current,resourceTarget.id);
+        if ((current.savedHostId || 'local') !== resourceTarget.hostId) throw new Error('终端所属主机已变化');
+      } else if (current.tabId && !drawerTopic) {
         const bound = hostConversationService.getTopic(topicId);
         require('./terminalSessionState.cjs').assertTab(current, bound?.terminalTabId);
         const binding = bound?.terminalBinding;

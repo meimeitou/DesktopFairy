@@ -17,7 +17,9 @@ import { createPortal, flushSync } from "react-dom";
 import { usePointerDrag } from "../hooks/usePointerDrag";
 import { browserTabLabel, type BrowserTab } from "../shared/browser";
 import { getChatAgents } from "../shared/settings";
-import { useSettings } from "../shared/settingsStore";
+import { show, useResources, talk, failure } from "./resources/actions";
+import { FolderGit2, Server } from "lucide-react";
+import { getSettingsSnapshot, useSettings } from "../shared/settingsStore";
 import {
   createAgentTopic,
   getWorkspaceNav,
@@ -77,6 +79,8 @@ function tabTitle(
   browserTabs: BrowserTab[],
   knowledgeName?: string,
 ) {
+  if (tab.kind === "project" && !tab.title) return getSettingsSnapshot().workspaceResources?.projects.find(p => p.id === tab.refId)?.name || "项目";
+  if (tab.kind === "host" && !tab.title) return tab.refId === "local" ? "本机" : getSettingsSnapshot().sshHosts.find(h => h.id === tab.refId)?.name || "主机";
   if (tab.title) return tab.title;
   if (tab.kind === "pi") return "Pi 插件";
   if (tab.kind === "chat") {
@@ -84,6 +88,8 @@ function tabTitle(
     return workspaceTabTitle({ surface: "chat", topicName: topic?.name, agentName: topic ? undefined : "对话" });
   }
   if (tab.kind === "terminal") {
+    const session = nav.terminal.sessions?.find(t => t.id === tab.refId);
+    if (session) return session.title;
     const item = nav.terminal.groups.flatMap((group) => group.items).find((entry) => entry.tabId === tab.refId);
     const host = activeHostGroup(nav.terminal.groups, tab.refId);
     return workspaceTabTitle({ surface: "terminal", hostItemTitle: item?.title, hostLabel: host?.label });
@@ -96,6 +102,8 @@ function tabTitle(
 }
 
 function TabIcon({ kind }: { kind: WorkspaceTab["kind"] }) {
+  if (kind === "host") return <Server size={16} />;
+  if (kind === "project") return <FolderGit2 size={16} />;
   if (kind === "pi") return <Puzzle size={16} />;
   if (kind === "browser") return <Globe size={16} />;
   if (kind === "terminal") return <SquareTerminal size={16} />;
@@ -238,6 +246,8 @@ export default function WorkspaceCreateMenu({
   const nav = useWorkspaceNav();
   const workspaceTabs = useWorkspaceTabs();
   const settings = useSettings();
+  const resources = useResources();
+  const resource = resources.all.find(r => r.kind === resources.nav.surface && r.id === resources.nav.resourceId);
   const agents = getChatAgents(settings);
   const hosts = useMemo(
     () => mergeHostRailGroups(nav.terminal.groups, settings.sshHosts),
@@ -635,6 +645,12 @@ export default function WorkspaceCreateMenu({
               <DropdownMenuItem onSelect={() => workbench.setModal("hosts")}><Plug size={14}/> 连接主机</DropdownMenuItem>
               <DropdownMenuItem onSelect={onNewBrowserTab}><Globe size={14}/> 浏览器</DropdownMenuItem>
             </>
+          ) : resource && (nav.surface === "host" || nav.surface === "project") ? (
+            <>
+              <DropdownMenuLabel>{resource.name}</DropdownMenuLabel>
+              <DropdownMenuItem onSelect={() => void talk(resource).catch(failure)}><MessageSquare size={14} />新对话</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => show("terminal",resource)}><SquareTerminal size={14} />新建终端</DropdownMenuItem>
+            </>
           ) : nav.surface === "browser" ? (
             <>
               <DropdownMenuLabel>浏览器</DropdownMenuLabel>
@@ -667,6 +683,7 @@ export default function WorkspaceCreateMenu({
             </>
           ) : null}
 
+          <DropdownMenuItem onSelect={() => show("project")}><FolderGit2 size={14} />新建项目</DropdownMenuItem>
           <DropdownMenuSeparator />
 
           <DropdownMenuSub>
@@ -692,7 +709,7 @@ export default function WorkspaceCreateMenu({
             </DropdownMenuItem>
           )}
 
-          {currentGroup && !(nav.surface === "terminal" && host) && (
+          {currentGroup && !resource && !(nav.surface === "terminal" && host) && (
             <DropdownMenuSub>
               <DropdownMenuSubTrigger>
                 <SquareTerminal size={14} />

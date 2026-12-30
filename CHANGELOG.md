@@ -1,5 +1,17 @@
 # DesktopFairy 更新日志
 
+## [v0.10.0](https://github.com/meimeitou/DesktopFairy/releases/tag/v0.10.0)
+
+### 主机与项目
+
+- 在主机页查看本机或 SSH 主机的 CPU、内存和磁盘用量。将目录添加为项目后，可以在项目页浏览文件、绑定智能体、打开关联终端和继续最近的对话。
+- 主机和项目支持独立标签页与分屏。关闭保留会话的终端标签页后，Shell 仍在后台运行。
+
+### 终端助手
+
+- 输入命令时可查看当前主机的历史建议，也可确认后仅发送当前命令前缀进行一次 AI 补全。
+- 开发服务启动后可验证 HTTP 响应。遇到端口冲突时，可以查看占用进程或尝试换端口启动。
+
 ## [v0.9.0](https://github.com/meimeitou/DesktopFairy/releases/tag/v0.9.0)
 
 ### 工作台与标签页

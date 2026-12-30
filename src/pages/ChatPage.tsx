@@ -1,3 +1,7 @@
+import fairy from "../components/workbench/fairy.svg";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@cherrystudio/ui";
+import { getChatAgents } from "../shared/settings";
+import { Settings2, MessageSquare, AtSign, ChevronDown, Check, Ellipsis } from "lucide-react";
 import type { WorkbenchMessage } from "../shared/workbench";
 import MemoryProject, { HostMemoryHeader } from "../components/pi/MemoryProject";
 import ConversationReference from "../components/chat/ConversationReference";
@@ -15,7 +19,7 @@ import AgentInteractionPanel from "../components/chat/AgentInteractionPanel";
 import { getPendingInteractions } from "../components/chat/agentTools/interactionState";
 import { hasReferenceTask, retainedReferences } from "../shared/composerReferences";
 import { Button, error, warning } from "@cherrystudio/ui";
-import { PanelLeftClose, PanelLeftOpen, Ellipsis, SquarePen } from "lucide-react";
+import { PanelLeftClose, PanelLeftOpen, SquarePen } from "lucide-react";
 
 import "../pages/ChatPage.css";
 import { useConfirm } from "../hooks/useConfirm";
@@ -94,7 +98,7 @@ import { notifyLive2DScene } from "../shared/live2dReactions";
 import { publishWorkspaceStatus } from "../shared/workspaceStatus";
 import { getWorkspaceNav, openCreatedChatTopic, publishChatRail, requestEditAgent, subscribeWorkspaceNav } from "../shared/workspaceNav";
 import DiagnosisActions from "../components/chat/DiagnosisActions";
-import { type Verification, listenForDiagnosis, assertDiagnosisTarget, type DiagnosisInput } from "../shared/terminalDiagnosis";
+import { type Verification, terminalFollowUps, listenForDiagnosis, assertDiagnosisTarget, type DiagnosisInput } from "../shared/terminalDiagnosis";
 import { subscribeTerminalSessions, getTerminalSessionId, waitForTerminalSession } from "../shared/terminalSessionRegistry";
 import { boundTerminalHostInfo, formatBoundTerminalHost } from "../shared/hostWorkspace";
 import { saveChatMode } from "../services/saveChatMode";
@@ -116,6 +120,9 @@ import { coldTopicEntries, mergeRefTopicStates } from "../shared/topicStateSync"
 
 import { prepareSkillInvocation, type SkillResendOptions } from "../shared/skillInvocation";
 
+import { failure, pinResource, talk } from "../components/resources/actions";
+import { resourceData, kindName, type ResourceTarget } from "../shared/resources";
+
 type SendResendOptions = SkillResendOptions & {
   resendAttachments?: ChatAttachment[];
 };
@@ -124,6 +131,8 @@ const api = window.electronAPI;
 const SESSION_SAVE_DEBOUNCE_MS = 400;
 
 type TopicPageState = AgentSessionState & {
+  temporaryTarget?: ResourceTarget;
+  pinDraft?: boolean;
   attachments: ChatAttachment[];
   invalidAttachmentPaths: Set<string>;
 };
@@ -216,10 +225,13 @@ export default function ChatPage({
   const [browserResume, setBrowserResume] = useState<{ topicId: string; tabId: string } | null>(null);
 
   const activeState = topicStates[activeTopicId ?? ""] ?? emptyTopicState();
+  const activePin = resourceData(chatSettings).pins[activeTopicId];
+  const selectedResource = activeState.temporaryTarget ?? activePin;
   const activeSessionReady = activeState.sessionReady;
   const { messages, input, attachments, streaming, invalidAttachmentPaths } =
     activeState;
 
+  const composerTarget = streaming ? messages.findLast(m => m.role === "user")?.resourceTarget : selectedResource;
   const messageListRef = useRef<MessageListHandle>(null);
   const scrollToBottom = useCallback(() => {
     messageListRef.current?.scrollToBottom();
@@ -631,6 +643,8 @@ export default function ChatPage({
         && currentTopic.agentId === agent.id
         && !currentTopic.host
         && !currentTopic.terminalTabId
+        && !resourceData(settings).pins[currentTopic.id]
+        && !currentState?.temporaryTarget
         && !(currentTopic.name || "").trim()
         && currentState?.sessionReady
         && currentState.messages.length === 0
@@ -664,7 +678,9 @@ export default function ChatPage({
           input: draft?.input ?? "",
           attachments: draft?.attachments ?? [],
           selectedSkillIds: draft?.selectedSkillIds,
+          temporaryTarget: draft?.pinDraft ? undefined : draft?.temporaryTarget,
         };
+        if (draft?.pinDraft && draft.temporaryTarget) pinResource(topic.id,draft.temporaryTarget);
         const nextRef = { ...topicStatesRef.current, [topic.id]: nextState };
         if (!currentActive) delete nextRef[""];
         topicStatesRef.current = nextRef;
@@ -756,6 +772,7 @@ export default function ChatPage({
         autoCreated?: ChatTopic | null;
       };
       if (!result.ok) return;
+      if (resourceData(getSettingsSnapshot()).pins[topicId]) pinResource(topicId);
       void api.invoke("browser:ui", { action: "discard", topicId });
 
       setTopicStates((prev) => {
@@ -1182,6 +1199,22 @@ export default function ChatPage({
 
   useEffect(() => {
     if (!owner || !activeTopicId || !activeSessionReady) return;
+    return terminalFollowUps.listen(activeTopicId, async (task) => {
+      if (task.topicId !== activeTopicIdRef.current || diagnosisDrafts[task.topicId] || getReference(task.topicId)) {
+        throw Error("请先处理绑定对话中的草稿或引用");
+      }
+      patchTopicState(task.topicId, state => ({
+        ...state,
+        input: [state.input, task.question].filter(Boolean).join("\n"),
+        selectedSkillIds: task.skillId ? [...new Set([...(state.selectedSkillIds ?? []), task.skillId])] : state.selectedSkillIds,
+      }));
+      scheduleTopicSave(task.topicId);
+      setInputFocusSignal(n => n + 1);
+    });
+  }, [owner, activeTopicId, activeSessionReady, diagnosisDrafts, patchTopicState, scheduleTopicSave]);
+
+  useEffect(() => {
+    if (!owner || !activeTopicId || !activeSessionReady) return;
     return listenForDiagnosis(activeTopicId, async (task) => {
       assertDiagnosisTarget(task);
       if (getReference(task.topicId)) throw Error("请先处理对话中的引用");
@@ -1237,8 +1270,9 @@ export default function ChatPage({
         if (!agent) return warning("对话或智能体已删除，请重新选择");
         const apiConfig = getChatApiConfig(settings, agent);
         if (!apiConfig?.apiHost || !apiConfig.modelName) return;
-        const terminalSessionId = pinned.session;
-        const last = state.messages.findLast(m => m.role === "user");
+        const last = state.messages.findLast(m => m.role === "user" || m.type === "clear");
+        const resourceTarget = last?.resourceTarget;
+        const terminalSessionId = resourceTarget?.sessionId ?? pinned.session;
         if (last?.referenceTurn?.limited) {
           try {
             await checkReferenceResume({ topicId, agentId: agent.id, tabId: topic?.terminalTabId, sessionId: terminalSessionId },
@@ -1254,6 +1288,7 @@ export default function ChatPage({
           request: {
             topicId,
             apiConfig,
+            resourceTarget,
             agentConfig: { ...agent, chatMode: topic?.chatMode ?? agent.chatMode },
             knowledgeBaseIds: resolveKnowledgeBaseIds(topic?.knowledgeBaseIds, agent.knowledgeBaseIds),
             ...(terminalSessionId ? { terminalSessionId, terminalContextEnabled: true } : {}),
@@ -1297,6 +1332,10 @@ export default function ChatPage({
         return;
       }
       if (state.streaming) {
+        if (state.messages.findLast(m => m.role === "user")?.resourceTarget) {
+          warning("请等待当前指定对象的任务完成后再发送");
+          return;
+        }
         if (state.messages.findLast((message) => message.role === "user")?.diagnosisTarget) {
           warning("排障期间请等待当前回复结束");
           return;
@@ -1346,6 +1385,13 @@ export default function ChatPage({
       }
       const previous = options?.resendMessageId
         ? state.messages.find(m => m.id === options.resendMessageId) : undefined;
+      const resourceTarget = isCompactRequest ? undefined : previous ? previous.resourceTarget :
+        state.temporaryTarget ? { ...state.temporaryTarget, once: true as const } :
+        resourceData(getSettingsSnapshot()).pins[topicId];
+      if (resourceTarget?.kind === "terminal" && (!resourceTarget.sessionId || getTerminalSessionId(resourceTarget.id) !== resourceTarget.sessionId)) {
+        warning("终端已断开或会话已切换，请重新选择");
+        return;
+      }
       if (!isCompactRequest && !overrideText) {
         const parsed = parseSlashCommand(text);
         if (parsed?.command === "clear") {
@@ -1428,7 +1474,7 @@ export default function ChatPage({
               topicStatesRef.current[topicId]?.input !== state.input) throw Error("对话或草稿已变化，请重新确认");
           } catch (e) { warning((e as Error).message); return; }
         }
-        const terminalSessionId = pinned.session;
+        const terminalSessionId = resourceTarget?.sessionId ?? pinned.session;
         if (!pinned.valid()) {
           warning("终端尚未就绪或已断开，请稍后再发送");
           return;
@@ -1438,6 +1484,7 @@ export default function ChatPage({
           request: {
             topicId,
             apiConfig,
+            resourceTarget,
             agentConfig: { ...agent, chatMode: topic?.chatMode ?? agent.chatMode },
             selectedSkillIds: invocation.selectedSkillIds,
             knowledgeBaseIds: resolveKnowledgeBaseIds(topic?.knowledgeBaseIds, agent.knowledgeBaseIds),
@@ -1467,8 +1514,12 @@ export default function ChatPage({
           warning(result.error);
           return;
         }
+        if (resourceTarget && !previous && state.temporaryTarget) {
+          patchTopicState(topicId, live => live.temporaryTarget === state.temporaryTarget
+            ? { ...live, temporaryTarget: undefined, pinDraft:false } : live, { forceReact:true });
+        }
         if (ref) removeReference(ref);
-        if (state.messages.length === 0) {
+        if (state.messages.length === 0 && !resourceData(settings).pins[topicId]) {
           const autoTitle = generateTopicTitle(text);
           void api.invoke("chat:topics:rename", { topicId, name: autoTitle }).then(() => {
             if (topic?.terminalTabId) window.dispatchEvent(new CustomEvent("chat:topics-changed"));
@@ -1849,26 +1900,33 @@ export default function ChatPage({
     };
   }, [clearRef, handleClearMessages]);
 
+  const changeChatAgent = (id: string) => {
+    if (topicAgent?.id === id) return;
+    if (activePin) {
+      void talk({ ...activePin, meta:"" },id).catch(failure);
+    } else void handleCreateTopic(id);
+  };
   const loadingTopicIds = streamingTopicIds;
 
   const emptyContent = useMemo(
     () => (
-      <div className="chat-empty">
-        <AgentAvatar
-          avatar={topicAgent?.avatar || currentAgent?.avatar || ""}
-          seed={topicAgent?.id || currentAgent?.id}
-          tile
-          className="chat-empty-icon"
-        />
-        <p>和 {topicAgent?.name || currentAgent?.name || "智能体"} 开始对话</p>
+      <div className="chat-empty resource-welcome">
+        <img src={fairy} alt="" className="resource-crest" />
+        <p>和{topicAgent?.name || currentAgent?.name || "智能体"}开始对话</p>
         <small>
-          {boundHostLabel
+          {selectedResource ? <>{kindName[selectedResource.kind]} · {selectedResource.name}<br />{[selectedResource.host?.name || "本机", selectedResource.path || selectedResource.host?.host].filter(Boolean).join(" · ")}</> : boundHostLabel
             ? `已绑定 ${boundHostLabel}，输入消息，或用 / 唤起命令、⌘V 粘贴图片、拖入文件`
-            : "输入消息，或用 / 唤起命令、⌘V 粘贴图片、拖入文件"}
+            : "输入 @ 选择主机、项目或现有终端。"}
         </small>
+        {!boundHostLabel && <div className="df-res">
+          <button className="weak" onClick={e => {
+            if (!selectedResource) e.currentTarget.closest(".chat-main-area")?.querySelector<HTMLButtonElement>(".resource-trigger")?.click();
+            else handleSendRef.current(selectedResource.kind === "project" ? "确认项目目录" : selectedResource.kind === "terminal" ? "查看当前目录" : "查看主机资源");
+          }}>{selectedResource ? <MessageSquare size={15} /> : <AtSign size={15} />}{selectedResource ? selectedResource.kind === "project" ? "确认项目目录" : selectedResource.kind === "terminal" ? "查看当前目录" : "查看主机资源" : "选择主机、项目或终端"}</button>
+        </div>}
       </div>
     ),
-    [boundHostLabel, currentAgent, topicAgent],
+    [boundHostLabel, currentAgent, topicAgent, selectedResource],
   );
 
   const handleSendClick = useCallback(() => {
@@ -1921,23 +1979,23 @@ export default function ChatPage({
                 create={() => void handleCreateTopic(topicAgent.id)} settings={() => requestEditAgent(topicAgent.id)}/>
             ) : topicAgent && (
               <>
-                <AgentAvatar
-                  avatar={topicAgent.avatar}
-                  seed={topicAgent.id}
-                  tile
-                  className="chat-agent-header-avatar"
-                />
                 <div className="chat-agent-header-main">
-                  <strong title={topicAgent.description}>{topicAgent.name}</strong>
-                  <small>
-                    {pendingInteractions.length > 0
-                      ? "在听"
-                      : streaming
-                        ? "在想"
-                        : messages.length > 0
-                          ? "刚做完"
-                          : "在旁边"}
-                  </small>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <button type="button" className="chat-agent-picker" title="切换智能体">
+                        <AgentAvatar avatar={topicAgent.avatar} seed={topicAgent.id} tile className="chat-agent-header-avatar" />
+                        <strong title={topicAgent.description}>{topicAgent.name}</strong><ChevronDown size={13} />
+                      </button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent className="workspace-create-menu" align="start" collisionPadding={8}>
+                      <DropdownMenuLabel>切换智能体</DropdownMenuLabel>
+                      {getChatAgents(chatSettings).map(a => <DropdownMenuItem key={a.id} onSelect={() => changeChatAgent(a.id)}>
+                        <AgentAvatar avatar={a.avatar} seed={a.id} tile className="app-rail-avatar" />
+                        {a.name}{a.id === topicAgent.id && <Check size={14} />}
+                      </DropdownMenuItem>)}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                  {(pendingInteractions.length > 0 || streaming) && <small>{pendingInteractions.length ? "在听" : "在想"}</small>}
                 </div>
                 {activeTopicId && <MemoryProject topicId={activeTopicId}/>}
                 {boundHostLabel && (
@@ -1948,8 +2006,16 @@ export default function ChatPage({
                 {!hideSidebar && !splitActive && (
                   <Button variant="ghost" size="sm" title="在旁边打开终端" onClick={() => window.dispatchEvent(new CustomEvent("workspace:split-terminal"))}>终端</Button>
                 )}
-                <Button variant="ghost" size="sm" className="chat-agent-header-settings" title="新建对话" aria-label="新建对话" onClick={() => void handleCreateTopic(topicAgent.id)}><SquarePen size={17} /></Button>
-                <Button variant="ghost" size="sm" className="chat-agent-header-settings" title="智能体设置" onClick={() => requestEditAgent(topicAgent.id)}><Ellipsis size={18} /></Button>
+                <Button variant="ghost" size="sm" className="chat-agent-header-settings" title="智能体设置" aria-label="智能体设置" onClick={() => requestEditAgent(topicAgent.id)}><Settings2 size={17} /></Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="ghost" size="sm" className="chat-agent-header-settings" title="智能体菜单" aria-label="智能体菜单"><Ellipsis size={17} /></Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent className="workspace-create-menu" align="end">
+                    <DropdownMenuItem onSelect={() => void handleCreateTopic(topicAgent.id)}><SquarePen size={15} />新建对话</DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => requestEditAgent(topicAgent.id)}><Settings2 size={15} />智能体设置</DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </>
             )}
           </header>
@@ -2055,6 +2121,22 @@ export default function ChatPage({
             void submitTerminalDiagnosis({ ...draft, label: draft.label + "\n" + draft.question.trim() })
               .catch((e) => warning(e.message));
           }} /> : <ChatInputBar key={activeTopicId}
+          selection={activeTopic?.terminalTabId || activeTopic?.host || activeTopic?.origin === "terminal" ? undefined : {
+            target: composerTarget,
+            once: streaming ? !!composerTarget?.once : !!activeState.temporaryTarget && !activeState.pinDraft,
+            change: (target,scope) => {
+              if (!activeTopicId) ensureDraftTopicState();
+              // Reconfirming a one-off override must leave the underlying pin intact.
+              if (activeTopicId && scope === "pin") pinResource(activeTopicId, target);
+              if (activeTopicId && (scope === "clear" || (scope === "once" && !activeState.temporaryTarget))) {
+                pinResource(activeTopicId);
+              }
+              patchTopicState(activeTopicId || "", prev => ({ ...prev,
+                temporaryTarget: scope === "pin" && activeTopicId ? undefined : target,
+                pinDraft: scope === "pin" && !activeTopicId,
+              }), { forceReact:true });
+            },
+          }}
           terminalOffline={Boolean(activeTopic?.terminalTabId && !activeSession)}
           mcp={activeTopicId && topicAgent ? { topicId: activeTopicId, defaultServerIds: topicAgent.mcpServerIds, streaming } : undefined}
           awaitingInteraction={pendingInteractions.length > 0}

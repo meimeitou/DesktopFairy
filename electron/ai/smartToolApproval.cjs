@@ -123,7 +123,7 @@ async function mayAutoApproveSmartWrite(name, args, deps) {
   if (!/^[\p{L}\p{N}\p{M} _./-]+$/u.test(args.path)) return false;
   const size = changeSize(name, args);
   if (!size || size.removedBytes + size.insertedBytes > MAX_CHANGE_BYTES) return false;
-  const root = getLocalToolCwd();
+  const root = deps.localCwd || getLocalToolCwd();
   const target = path.resolve(root, args.path);
   const relative = path.relative(root, target);
   const parts = relative.split(path.sep);

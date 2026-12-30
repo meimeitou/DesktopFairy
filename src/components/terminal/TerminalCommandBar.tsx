@@ -1,3 +1,5 @@
+import { ChevronDown, ChevronRight, FolderGit2, Link2, Monitor, Server } from "lucide-react";
+import { useResources, show, more, openResource } from "../resources/actions";
 import { registerTerminalTools, type ToolsPage } from "../../shared/terminalToolsSidebar";
 import TerminalToolsSidebar from "./TerminalToolsSidebar";
 import LocalFilesPanel from "./LocalFilesPanel";
@@ -9,21 +11,22 @@ import { useConfirm } from "../../hooks/useConfirm";
 import { commandStatus as status, type TerminalBlocks } from "./terminalBlocks";
 import { locateBlock } from "../../shared/terminalBlockNavigation";
 import { useCallback, useLayoutEffect, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
-import { Search, CircleCheck, FolderOpen, History, KeyRound, Hand, ScanText, Stethoscope, Sparkles, Ellipsis, X } from "lucide-react";
+import { ChartNoAxesCombined, Search, CircleCheck, FolderOpen, History, KeyRound, Hand, ScanText, Stethoscope, Sparkles, Ellipsis, X } from "lucide-react";
 import { warning } from "@cherrystudio/ui";
 import { ensureBoundTopic } from "../../shared/hostWorkspace";
 import { boundedSnapshot, type TerminalSnapshot } from "../../shared/terminalContext";
 import { stageDiagnosis, type DiagnosisPreviewData } from "../../shared/terminalDiagnosis";
 import DiagnosisPreview from "./DiagnosisPreview";
 import TerminalBlockMenu from "./TerminalBlockMenu";
-import TerminalCommandComposer from "./TerminalCommandComposer";
 import "./TerminalCommandBar.css";
 
 const api = window.electronAPI;
 type Preview = DiagnosisPreviewData & { topicId: string; explain: boolean; resources: boolean };
 type Source = { kind: "resources"; sampledAt: number } | { kind: "commands"; commandIds: string[] } | { kind: "command"; commandId: string } | { kind: "screen" | "selection"; text: string; truncated: boolean };
 
-export default function TerminalCommandBar({ blocks, visible, screen, focusTerminal, previous, sessionLabel, onSearch }: {
+export default function TerminalCommandBar({ blocks, assistantName, analysis, visible, screen, focusTerminal, previous, sessionLabel, onSearch }: {
+  assistantName?: string;
+  analysis: boolean;
   sessionLabel: string;
   onSearch: () => void;
   previous?: () => void;
@@ -34,7 +37,7 @@ export default function TerminalCommandBar({ blocks, visible, screen, focusTermi
   const selected = blocks.normal && blocks.selected;
   const [now, setNow] = useState(Date.now);
   const [initialFavorite, setInitialFavorite] = useState<string>();
-  const [panel, setPanel] = useState<"resources" | "compose" | "transfers">();
+  const [panel, setPanel] = useState<"resources" | "transfers">();
   const [tools, setTools] = useState<ToolsPage>();
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   const [query, setQuery] = useState("");
@@ -43,8 +46,11 @@ export default function TerminalCommandBar({ blocks, visible, screen, focusTermi
   const lastPage = useRef<ToolsPage>("files");
   const sftp = useRef<{leave: () => Promise<boolean>}>(null);
   const ssh = sessionId.startsWith("ssh_");
+  const { terminals, members, projects, hosts } = useResources();
+  const terminal = terminals.find(t => t.id === tabId);
+  const originHost = terminal && hosts.find(h => h.id === terminal.hostId);
+  const originProject = terminal && projects.find(p => p.id === terminal.projectId);
   const open = tools === "history";
-  const composing = panel === "compose";
   const [preview, setPreview] = useState<Preview>();
   const [chosen, setChosen] = useState(new Set<string>());
   const [multiple, setMultiple] = useState(false);
@@ -135,13 +141,16 @@ export default function TerminalCommandBar({ blocks, visible, screen, focusTermi
     if (!next && visible) focusTerminal();
   }
   // Keep the title bar controller stable while command output and timers update.
+  const openTools = useRef<(page: ToolsPage) => void>(() => {});
   const toggleTools = useRef<() => void>(() => {});
   useLayoutEffect(() => {
+    openTools.current = page => void changeTools(page);
     toggleTools.current = () => void changeTools(tools ? undefined :
       lastPage.current === "history" && state?.activity === "password" ? "files" : lastPage.current);
   });
   useLayoutEffect(() => registerTerminalTools(tabId, {
     open: !!tools, toggle: () => toggleTools.current(),
+    show: page => openTools.current(page),
   }), [tabId, tools]);
   const [host, setHost] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
@@ -210,6 +219,17 @@ export default function TerminalCommandBar({ blocks, visible, screen, focusTermi
     if (!snapshot) { warning("请选择包含报错的终端内容"); return; }
     prepare({ kind: selection == null ? "screen" : "selection", text: snapshot.text, truncated: snapshot.truncated }, review);
   }
+  useEffect(() => {
+    if (!visible) return;
+    const ask = (event: Event) => {
+      const detail = (event as CustomEvent).detail;
+      if (detail.tabId === tabId && detail.sessionId === sessionId) {
+        blocks.assist?.open({ mode: "ask", selection: detail.text });
+      }
+    };
+    window.addEventListener("terminal:ask", ask);
+    return () => window.removeEventListener("terminal:ask", ask);
+  }, [blocks, tabId, sessionId, visible]);
   const diagnose = useEffectEvent((event: Event) => {
     const detail = (event as CustomEvent).detail;
     if (detail.tabId === tabId) capture(detail.selection);
@@ -261,22 +281,24 @@ export default function TerminalCommandBar({ blocks, visible, screen, focusTermi
   }[activity];
   const incident = state?.incident;
   const related = incident?.commandIds ?? [];
-  const suggest = visible && !panel && !preview && !blocks.menu && !browsing &&
+  const suggest = analysis && visible && !panel && !preview && !blocks.menu && !browsing &&
     activity === "ready" && !state?.current && !!incident?.id && !incident.muted && incident.anchorId === row?.commandId;
   const act = (action: string) => void run(async () => {
     await api.invoke("terminal:command:incident", { tabId, sessionId, id: incident?.id, action });
   });
-  const legacyFailure = failed && !row.trustedEnd && row.source === "user" && !hint && !browsing && !suggest;
+  const legacyFailure = analysis && failed && !row.trustedEnd && row.source === "user" && !hint && !browsing && !suggest;
   const title = "将本条命令和输出加入排障草稿";
   return <>
   <div className="terminal-command-bar terminal-session-bar" ref={sessionBar}>
-    <span className="tc-session" title={sessionLabel}>{sessionLabel}</span>
+    <span className="tc-session" title={sessionLabel}>{terminal?.name || sessionLabel}</span>
     <small>{ssh ? "SSH" : state?.detectedShell || "Shell"}</small>
     <i className="tc-space"/>
     {ssh && <HostResources sessionId={sessionId} tabId={tabId}
       visible={visible} disabled={!!agent || password} compact={!!agent || password || !!selected || suggest || canReconnect}
       open={panel === "resources"} toggle={() => togglePanel("resources")}
       analyze={sampledAt => prepare({ kind: "resources", sampledAt })}/>}
+    {terminal && <button className="termBind" title="绑定智能体" onClick={() => show("link",terminal)}>
+      <Link2 size={15} /><span>{members(terminal).length ? "管理绑定" : "绑定智能体"}</span></button>}
     <button title="搜索终端 ⌘F" aria-label="搜索终端" onClick={onSearch}><Search size={16}/></button>
     {ssh ? <SftpPanel ref={sftp} slot={slot} open={tools === "files"} show={value => void changeTools(value ? "files" : undefined)}
       tabId={tabId} sessionId={sessionId} visible={visible} directoryRevision={state?.directoryRevision ?? 0}
@@ -286,9 +308,17 @@ export default function TerminalCommandBar({ blocks, visible, screen, focusTermi
           onClick={() => void changeTools(tools === "files" ? undefined : "files")}><FolderOpen size={15}/></button>}
     <button className="tc-history-toggle" disabled={password} aria-label="最近命令与排障选项" title="命令历史与收藏 ⌘⇧H" aria-expanded={open}
       onClick={() => void changeTools(open ? undefined : "history")}><History size={14}/></button>
+    {terminal && <button title="终端菜单" onClick={e => more(e,terminal)}><Ellipsis size={16} /></button>}
     {ssh && <SshForwardPanel tabId={tabId} sessionId={sessionId} visible={visible} slot={slot}
       open={tools === "forward"} show={value => void changeTools(value ? "forward" : undefined)} />}
   </div>
+  {originHost && <div className="term-origin">
+    <button title={originHost.meta} onClick={() => openResource(originHost)}>
+      {ssh ? <Server size={13} /> : <Monitor size={13} />}<span>{originHost.name}</span>
+    </button>
+    {originProject && <><ChevronRight size={12} /><button title={originProject.path} onClick={() => openResource(originProject)}>
+      <FolderGit2 size={14} /><span>{originProject.name}</span></button></>}
+  </div>}
   <div className="terminal-command-bar" ref={bar}>
     {dialog}
     {password && <KeyRound className="tc-failure" size={14} aria-hidden/>}
@@ -324,7 +354,15 @@ export default function TerminalCommandBar({ blocks, visible, screen, focusTermi
     {!password && !agent && !state?.integrated && <button title="将当前屏幕加入排障草稿" aria-label="排查当前屏幕" onClick={() => capture()}>
       <ScanText size={14}/>{!selected && !suggest && !agent && "排查屏幕"}
     </button>}
-    {!password && !agent && <button className="tc-compose-toggle" aria-expanded={composing} aria-label="生成命令" title="生成命令 ⌘I" onClick={() => togglePanel("compose")}><Sparkles size={15}/><b>生成命令</b><kbd>⌘ I</kbd></button>}
+    {!password && !agent && row && !running && blocks.hasEvidence(row.commandId) &&
+      <button title="分析执行结果" onClick={() => { close(); blocks.assist?.open({ mode: "analyze", commandId: row.commandId }); }}>
+        <ChartNoAxesCombined size={14}/>分析结果</button>}
+    {!password && !agent && <button className="tc-compose-toggle" aria-label="生成命令" title="询问智能体或生成命令 ⌘I"
+      onClick={() => { close(); blocks.assist?.open({ mode: "ask" }); }}><Sparkles size={15}/><b>{assistantName || "智能体"}</b><kbd>⌘ I</kbd></button>}
+    {terminal && !password && !agent && <button className="term-agent-toggle" title="终端智能体" onClick={e => {
+      const rect = e.currentTarget.getBoundingClientRect();
+      show("termAgents",terminal,{ x:rect.right-310,y:rect.top });
+    }}><ChevronDown size={14}/></button>}
     {tools && host && <TerminalToolsSidebar host={host} page={tools} ssh={ssh} change={changeTools} slot={setSlot}>
       {tools === "files" && !ssh && <LocalFilesPanel tabId={tabId} sessionId={sessionId} visible={visible}
         directoryRevision={state?.directoryRevision ?? 0} dir={localDir} browse={setLocalDir} hidden={hidden} hide={setHidden}/>}
@@ -380,7 +418,6 @@ export default function TerminalCommandBar({ blocks, visible, screen, focusTermi
       key={blocks.menu.commandId} chosen={chosen.has(blocks.menu.commandId)} focusTerminal={focusTerminal}
       toggle={id => { toggle(id); void changeTools("history"); }}
       prepare={(commandId, explain) => prepare({ kind: "command", commandId }, false, explain)} />}
-    {visible && composing && !password && <TerminalCommandComposer close={close} blocks={blocks} focusTerminal={focusTerminal}/>}
     {visible && preview && !panel && !password && <DiagnosisPreview data={preview} tabId={tabId} topicId={preview.topicId} close={close} confirm={(selections, reference) => void run(async () => {
       const { topicId, evidenceId } = preview;
       const data = await api.invoke("terminal:diagnosis:stage", { sessionId, tabId, topicId, evidenceId, selections, reference });

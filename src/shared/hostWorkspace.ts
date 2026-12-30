@@ -51,7 +51,7 @@ function waitFor(check: () => boolean, timeoutMs = 4000) {
   });
 }
 
-export function requestOpenTerminalSession(target: HostConnectTarget): Promise<OpenedTerminalSession> {
+export function requestOpenTerminalSession(target: HostConnectTarget, options?: { title?: string; cwd?: string }): Promise<OpenedTerminalSession> {
   return new Promise((resolve, reject) => {
     const requestId =
       typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -73,11 +73,11 @@ export function requestOpenTerminalSession(target: HostConnectTarget): Promise<O
       window.removeEventListener("terminal:session-opened", onOpened);
     };
     window.addEventListener("terminal:session-opened", onOpened);
-    window.dispatchEvent(new CustomEvent("terminal:open-session", { detail: { requestId, target } }));
+    window.dispatchEvent(new CustomEvent("terminal:open-session", { detail: { requestId, target, ...options } }));
   });
 }
 
-async function waitForTerminalTab(tabId: string) {
+export async function waitForTerminalTab(tabId: string) {
   await waitFor(() => {
     const listed = getWorkspaceNav().terminal.groups.some((group) => group.items.some((item) => item.tabId === tabId));
     const live = ((window as Window & { __dfTerminals?: Array<{ id: string }> }).__dfTerminals || []).some((item) => item.id === tabId);
@@ -146,7 +146,8 @@ export async function ensureBoundTopic(tabId: string) {
     const target: HostConnectTarget | undefined = group?.hostId ? { kind: "host", hostId: group.hostId }
       : group?.quickHost ? { kind: "quick", host: group.quickHost }
       : group?.kind === "local" ? { kind: "local" } : undefined;
-    return createBoundTopic({ tabId, title: "终端排障" }, { forDiagnosis: true, target });
+    const ids = getSettingsSnapshot().workspaceResources?.bindings[`terminal:${tabId}`];
+    return createBoundTopic({ tabId, title: "终端排障" }, { forDiagnosis: true, target, agentId: ids?.length === 1 ? ids[0] : undefined });
   }
   openWorkspaceTab("terminal", tabId, false);
   openWorkspaceTab("chat", topic.id, false);

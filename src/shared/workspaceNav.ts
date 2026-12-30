@@ -1,7 +1,7 @@
 import type { TerminalBinding } from "./chatSession";
 import type { SidebarGroup, SidebarItem } from "../components/terminal/terminalSidebarGroups";
 
-export type WorkspaceContentSurface = "chat" | "terminal" | "knowledge" | "pi";
+export type WorkspaceContentSurface = "chat" | "terminal" | "knowledge" | "pi" | "host" | "project";
 export type WorkspaceSurface = WorkspaceContentSurface | "browser";
 
 export interface ChatRailTopic {
@@ -24,6 +24,7 @@ export interface ChatRailSnapshot {
 }
 
 export interface TerminalRailSnapshot {
+  sessions?: { id: string; title: string; hostId: string; cwd?: string; offline?: boolean; phase?: string }[];
   groups: SidebarGroup[];
   activeTabId: string;
   topicStatus: Record<string, { streaming: boolean; awaiting: boolean }>;
@@ -39,6 +40,7 @@ export interface WorkspaceNavState {
   chat: ChatRailSnapshot;
   terminal: TerminalRailSnapshot;
   knowledgeId: string | null;
+  resourceId?: string;
   showPiMemory?: boolean;
 }
 

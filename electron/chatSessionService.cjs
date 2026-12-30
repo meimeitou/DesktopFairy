@@ -163,6 +163,7 @@ function normalizeChatMessage(raw) {
     role: m.role,
     content: m.content,
     partId: typeof m.partId === 'string' ? m.partId : undefined,
+    resourceTarget: require('./resourceTarget.cjs').snapshot(m.resourceTarget),
     selectedHosts: normalizeSelectedHosts(m.selectedHosts),
     attachments: Array.isArray(m.attachments) ? m.attachments : undefined,
     agentInputContent: m.agentInputContent,

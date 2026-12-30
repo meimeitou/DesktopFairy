@@ -18,11 +18,12 @@ type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "value" | "onChan
   selectedHosts?: SelectedHost[];
   onSelectedHostsChange?: (hosts: SelectedHost[]) => void;
   hostErrors?: Record<string, string>;
+  onMention?: (query: { start:number; end:number; query:string }) => void;
   onCommand?: (cmd: SlashCommand) => void;
 };
 
 export default function SkillComposerEditor({
-  input, onInputChange, textareaRef, commands = [], selectedSkillIds = [],
+  input, onInputChange, textareaRef, onMention, commands = [], selectedSkillIds = [],
   onSelectedSkillIdsChange, skillErrors, selectedHosts = [], onSelectedHostsChange, hostErrors, onCommand, onKeyDown, disabled, ...props
 }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -39,7 +40,8 @@ export default function SkillComposerEditor({
   const query = insideReference ? null : skillQueryAt(input, caretPosition);
   const queryKey = query ? `${query.trigger}:${query.start}:${query.end}:${query.query}` : "";
   const filtered = query ? rankSkillCommands(commands, query) : [];
-  const open = !disabled && focused && !!query && dismissed !== queryKey;
+  const mentioning = onMention && query?.trigger === "@";
+  const open = !mentioning && !disabled && focused && !!query && dismissed !== queryKey;
   const activeIndex = active.key === queryKey ? Math.min(active.index, Math.max(0, filtered.length - 1)) : 0;
 
   useLayoutEffect(() => {
@@ -131,7 +133,16 @@ export default function SkillComposerEditor({
         onFocus={(e) => { setFocused(true); setCaret(e.currentTarget.selectionStart); props.onFocus?.(e); }}
         onBlur={(e) => { setFocused(false); props.onBlur?.(e); }}
         onSelect={(e) => { setCaret(e.currentTarget.selectionStart); props.onSelect?.(e); }}
-        onChange={(e) => { setCaret(e.currentTarget.selectionStart); setDismissed(null); changeInput(e.target.value); }}
+        onChange={(e) => {
+          const { value, selectionStart } = e.currentTarget;
+          setCaret(selectionStart);
+          setDismissed(null);
+          changeInput(value);
+          if (onMention && !(e.nativeEvent as InputEvent).isComposing) {
+            const token = skillQueryAt(value, selectionStart);
+            if (token?.trigger === "@" && !selectedSkillIds.includes(token.query)) onMention(token);
+          }
+        }}
         onScroll={(e) => {
           if (highlightsRef.current) {
             highlightsRef.current.scrollTop = e.currentTarget.scrollTop;

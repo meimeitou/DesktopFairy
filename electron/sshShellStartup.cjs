@@ -120,15 +120,18 @@ function startupCommand(shell, promptToken) {
   ].join('\n');
 }
 
-async function openInteractiveShell(conn, pty, callback, promptToken) {
+async function openInteractiveShell(conn, pty, callback, promptToken, cwd) {
+  if (cwd && (typeof cwd !== 'string' || !cwd.startsWith('/') || /[\x00-\x1f]/.test(cwd))) return callback(new Error('无效的终端目录'));
   const {shell, timedOut} = await detectShell(conn);
+  const prefix = cwd ? `cd ${quote(cwd)} || exit 1\n` : '';
   const plain = () => {
+    if (cwd) return conn.exec(prefix + 'exec "$SHELL" -il', { pty }, (err, stream) => callback(err, stream, 'plain'));
     try { conn.shell(pty, (err, stream) => callback(err, stream, timedOut ? 'timeout' : 'plain')); }
     catch (error) { callback(error); }
   };
   if (!shell) return plain();
   try {
-    conn.exec(startupCommand(shell, promptToken), { pty }, (error, stream) => {
+    conn.exec(prefix + startupCommand(shell, promptToken), { pty }, (error, stream) => {
       if (error) plain();
       else callback(null, stream, 'integrated');
     });

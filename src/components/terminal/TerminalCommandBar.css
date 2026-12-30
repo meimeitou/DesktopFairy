@@ -305,3 +305,18 @@
 .terminal-session-bar .fw-toggle[aria-expanded=true] { background: #9381ff33; color: #d0c8ff; }
 .tc-popover .tc-failure, .tt-content .tc-failure { color: var(--rust); }
 .tc-reference summary { cursor: pointer; margin-bottom: 8px; }
+.terminal-instance > .terminal-session-bar > .termBind {color:#b6adff;gap:5px;font-size:12px;white-space:nowrap}
+@container (max-width: 465px) { .terminal-session-bar .termBind span {display:none} }
+.terminal-instance > .term-origin {
+  order:-1;display:flex;align-items:center;gap:5px;min-width:0;flex:none;
+  height:43px;color:#9ba5c3;margin:0 19px;border-bottom:1px solid #373c54;font-size:12px;
+}
+.term-origin button {
+  cursor:pointer;border:0;background:none;border-radius:6px;color:inherit;display:flex;
+  min-width:0;align-items:center;gap:6px;padding:4px;font-size:inherit;
+}
+.term-origin button:hover{color:#d7dcf1;background:#34384d}
+.term-origin svg{flex:none}
+.term-origin span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.terminal-instance:has(.remote-editor:not([hidden])) .term-origin{display:none}
+.terminal-instance > .terminal-command-bar .term-agent-toggle{margin-left:-6px;padding-inline:3px;color:#bcafff}

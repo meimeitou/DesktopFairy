@@ -44,7 +44,12 @@ export class TerminalBlocks {
   private readonly blocks = new Map<string, Block>();
   private readonly listeners = new Set<() => void>();
   private readonly disposables: IDisposable[];
-  private readonly term: Terminal;
+  readonly term: Terminal;
+  assist?: import("./TerminalAssist").AssistController;
+  registerAssist(controller: NonNullable<TerminalBlocks["assist"]>) {
+    this.assist = controller;
+    return () => { if (this.assist === controller) this.assist = undefined; };
+  }
   private readonly gutter: HTMLElement;
   readonly sessionId: string;
   readonly tabId: string;

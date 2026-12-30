@@ -104,6 +104,7 @@ export interface AppSettings {
   /** Terminal appearance and behavior settings */
   terminal: TerminalSettings;
   /** Saved SSH host configurations */
+  workspaceResources?: import("./resources").ResourceData;
   sshHosts: SshHost[];
   /** Empty SSH groups (persisted independently; groups with hosts are derived from sshHosts) */
   sshGroups: string[];
@@ -426,6 +427,7 @@ export function finalizeSettings(
       settings.live2dSpeechBubbleMaxChars,
     ),
     customModels: normalizeCustomModels(settings.customModels),
+    workspaceResources: settings.workspaceResources,
     agents: normalized,
     terminalAssistantVersion: 2,
     activeChatAgentId: activeChatAgentIdFinal,

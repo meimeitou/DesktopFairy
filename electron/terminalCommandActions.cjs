@@ -13,6 +13,21 @@ function contextFor(session, input) {
     });
   }
   if (input.selection) context.selection = redact(input.selection);
+  if (input.commandIds?.length) {
+    if (!Array.isArray(input.commandIds) || input.commandIds.length > 5) throw Error('最多分析 5 条命令');
+    const limit = Math.floor(3000 / input.commandIds.length);
+    context.evidence = input.commandIds.map(commandId => {
+      const row = historyRow(session, commandId);
+      if (row.status === 'running' || row.interactive) throw Error('无法分析交互程序或未完成的命令');
+      const { text, warnings } = readCommand(session, { commandId, field: input.mode === 'explain' ? 'command' : 'both' });
+      const bytes = Buffer.from(text);
+      if (bytes.length > limit) warnings.push('内容过长，已截取首尾');
+      return {
+        text: bytes.length > limit ? bytes.subarray(0, 128).toString() + '\n…\n' + bytes.subarray(160 - limit).toString() : text,
+        exitCode: row.trustedEnd ? row.exitCode : null, warnings,
+      };
+    });
+  }
   if (Buffer.byteLength(JSON.stringify(context)) > 4096) throw new Error('上下文超过 4 KiB，请缩小选区或减少附加项');
   return context;
 }
@@ -28,10 +43,14 @@ async function insert(session, input, checkTarget, foreground) {
   ready();
   if (!session.stream && (await foreground(session.sessionId))?.kind !== 'shell') throw new Error('无法确认本机 Shell 空闲');
   ready();
-  const { commandId, suggestionId, verificationId, index, storedId } = input;
-  if ([commandId, suggestionId, verificationId, storedId].filter(Boolean).length !== 1) throw new Error('请选择一条命令');
+  const { commandId, suggestionId, verificationId, index, storedId, serviceCommand } = input;
+  if ([commandId, suggestionId, verificationId, storedId, serviceCommand].filter(Boolean).length !== 1) throw new Error('请选择一条命令');
   let command;
-  if (storedId) {
+  if (serviceCommand) {
+    const info = require('./terminalDevServer.cjs').serviceInfo(session);
+    if (!info || info.commandId !== input.serviceId || !['check', 'alternative'].includes(serviceCommand)) throw Error('端口检查已失效');
+    command = info[serviceCommand];
+  } else if (storedId) {
     command = require('./terminalCommandStore.cjs').resolveStored(session, input);
   } else if (suggestionId) {
     if (session.suggestion?.id !== suggestionId || session.suggestion.expires <= Date.now()) throw new Error('建议已过期，请重新生成');
@@ -53,6 +72,23 @@ async function insert(session, input, checkTarget, foreground) {
   (session.stream || session.ptyProcess).write(command);
 }
 
+// Only edit the confirmed, echoed single-line draft. Do not send a kill-line
+// shortcut (its binding is user-defined), an escape sequence or a newline.
+function editDraft(session, { epoch, before, after }) {
+  if (session.control.state() !== 'editing' || session.capture || session.inputEpoch !== epoch) {
+    throw Error('终端输入已变化，请重新确认');
+  }
+  assertSingleLine(before);
+  if (after !== '') assertSingleLine(after);
+  let keep = 0;
+  while (keep < before.length && before[keep] === after[keep]) keep++;
+  if (!/^[\x20-\x7e\u3400-\u9fff，。？！、]{0,256}$/u.test(before.slice(keep))) throw Error('请手动编辑此命令');
+  const edit = '\x7f'.repeat(before.length - keep) + after.slice(keep);
+  if (!edit) return;
+  session.control.input(edit);
+  (session.stream || session.ptyProcess).write(edit);
+}
+
 function registerCommandActions(ipc, service, owned) {
   const handle = (action, fn) => ipc.handle('terminal:command:' + action, ({ sender }, input) => {
     const check = () => {
@@ -66,6 +102,8 @@ function registerCommandActions(ipc, service, owned) {
     session.commandHistory.changed();
   });
   handle('read', readCommand);
+  handle('edit', editDraft);
+  handle('service', require('./terminalDevServer.cjs').serviceAction);
   handle('library', require('./terminalCommandStore.cjs').library);
   handle('insert', (session, input, check) => insert(session, input, check,
     id => require('./ptyService.cjs').getTerminalForeground(id)));
@@ -79,6 +117,11 @@ function registerCommandActions(ipc, service, owned) {
     if (input.preview) return context;
     if (JSON.stringify(context) !== input.confirmedContext) throw new Error('附加内容已变化，请重新预览');
     if (!generationId || typeof question !== 'string' || !question.trim() || question.length > 2000) throw new Error('请输入简短的命令需求');
+    if (input.mode === 'complete') {
+      if (session.control.state() !== 'editing' || input.epoch !== session.inputEpoch || session.capture ||
+        question.length > 200 || /[\x00-\x1f\x7f;&|\x60$<>]/.test(question)) throw Error('无法补全当前命令');
+      assertSingleLine(question);
+    }
     const settings = require('./settingsSnapshot.cjs');
     const id = (topicId && service.getTopic(topicId)?.agentId) || settings.getSnapshot()?.activeChatAgentId;
     const { apiConfig, error } = settings.resolveForSend({ agentConfig: { id } });
@@ -91,11 +134,14 @@ function registerCommandActions(ipc, service, owned) {
     const timer = setTimeout(() => controller.abort(), 30000);
     try {
       const result = await require('./ai/terminalSuggestion.cjs').generate(apiConfig, {
-        question, context, platform: session.stream ? 'SSH (unknown OS)' : process.platform,
+        mode: input.mode, question: redact(question), context, platform: session.stream ? 'SSH (unknown OS)' : process.platform,
         shell: session.commandHistory.snapshot().detectedShell || session.shellName || 'unknown',
       }, controller.signal);
       if (controller.signal.aborted || check() !== session || session.generation?.controller !== controller) throw new Error('生成已取消');
-      if (result.kind === 'clarify') return result;
+      if (input.mode && (epoch !== (session.inputEpoch ?? 0) || session.control.state() === 'password')) throw Error('终端已变化，请重试');
+      if (input.mode === 'complete' && (result.kind !== 'command' || !result.command.startsWith(question) ||
+        !result.command.slice(question.length).trim() || result.cautions.length || /[;&|\x60$<>]/.test(result.command))) throw Error('没有合适的补全建议');
+      if (result.kind !== 'command') return result;
       const suggestionId = randomUUID();
       session.suggestion = { id: suggestionId, generationId, command: result.command, expires: Date.now() + 300000 };
       clearTimeout(session.suggestionTimer);
@@ -111,4 +157,4 @@ function registerCommandActions(ipc, service, owned) {
   });
 }
 
-module.exports = { registerCommandActions, insert, contextFor };
+module.exports = { registerCommandActions, insert, editDraft, contextFor };

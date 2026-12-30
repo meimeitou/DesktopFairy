@@ -3,6 +3,9 @@ import { PanelRight, X } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent } from "react";
 
 import AgentOpsHost from "../components/agents/AgentOpsHost";
+import { getSettingsSnapshot, useSettings } from "../shared/settingsStore";
+import { ResourcePage } from "../components/resources/ResourcePage";
+import { ResourceDialogs } from "../components/resources/ResourceDialogs";
 import AppRail, { SidebarToggle } from "../components/AppRail";
 import ChatBrowserPane from "../components/chat/ChatBrowserPane";
 import ReferenceTargetPicker from "../components/chat/ReferenceTargetPicker";
@@ -107,12 +110,14 @@ function ChatWindow() {
   const splitBodyRef = useRef<HTMLElement | null>(null);
   const splitLeftKind = (leftTab?.kind ?? "chat") as WorkspaceSplitPaneKind;
   const splitRightKind = (rightTab?.kind ?? "terminal") as WorkspaceSplitPaneKind;
+  const resourcePins = useSettings().workspaceResources?.pins;
   const boundHostSplit = leftTab?.kind === "chat" && rightTab?.kind === "terminal" &&
-    nav.chat.topics.some(topic => topic.id === leftTab.refId && topic.terminalTabId === rightTab.refId);
+    ((resourcePins?.[leftTab.refId]?.kind === "terminal" && resourcePins[leftTab.refId].id === rightTab.refId) ||
+      nav.chat.topics.some(topic => topic.id === leftTab.refId && topic.terminalTabId === rightTab.refId));
   const splitRatio = useWorkspaceSplitRatio(
     splitResizeActive,
     boundHostSplit ? "bound-chat|terminal" : splitLayoutKey(splitLeftKind, splitRightKind),
-    boundHostSplit ? 0.44 : defaultSplitLeftFraction(splitLeftKind, splitRightKind),
+    boundHostSplit ? 0.485 : defaultSplitLeftFraction(splitLeftKind, splitRightKind),
   );
   if (nav.settingsOpen && !mounted.settings) {
     setMounted({
@@ -269,7 +274,16 @@ function ChatWindow() {
   const tabsEmpty = workspaceTabs.closed || workspaceTabs.tabs.length === 0;
   const { setModal, modal } = workbench;
   const openPalette = useCallback(async () => {
-    const items: CommandItem[] = [];
+    const settings = getSettingsSnapshot();
+    const items: CommandItem[] = [
+      ...(settings.workspaceResources?.projects || []).map(p => ({
+        id:"view:project:"+p.id,kind:"view" as const,title:p.name,detail:"项目 · "+p.path,
+      })),
+      {id:"view:host:local",kind:"view",title:"本机",detail:"主机"},
+      ...settings.sshHosts.map(h => ({
+        id:"view:host:"+h.id,kind:"view" as const,title:h.name,detail:"主机 · "+h.user+"@"+h.host,
+      })),
+    ];
     try {
       const topics = await api.invoke("chat:topics:list") as { topics?: Array<{ id: string; name?: string; origin?: string; host?: unknown; hasHistory?: boolean; terminalTabId?: string }> };
       const liveTerminalIds = new Set([
@@ -349,7 +363,9 @@ function ChatWindow() {
     setPaletteOpen(false);
     if (item.kind === "view") {
       const next = item.id.slice("view:".length);
-      if (next === "settings") openWorkspaceSettings();
+      if (next.startsWith("project:")) openWorkspaceTab("project",next.slice(8));
+      else if (next.startsWith("host:")) openWorkspaceTab("host",next.slice(5));
+      else if (next === "settings") openWorkspaceSettings();
       else if (next === "pi") openPiPlugins();
       else if (next === "terminal" || next === "chat") showSurface(next);
       return;
@@ -405,7 +421,7 @@ function ChatWindow() {
   const paneFocusedClass = (kind: WorkspaceTab["kind"], secondary = false) => {
     if (!splitActive || !focusedTab) return "";
     if (sameKindSplit) {
-      if (kind !== "chat") return "";
+      if (kind === "terminal" || kind === "browser") return "";
       if (secondary) return split?.focus === "right" ? " pane-focused" : "";
       return split?.focus === "left" ? " pane-focused" : "";
     }
@@ -433,6 +449,7 @@ function ChatWindow() {
   return (
     <div className={`chat-app${isMac ? " chat-app-mac" : " chat-app-frameless"}${isFullscreen ? " chat-app-fullscreen" : ""}`}>
       <div className={`chat-app-frame${nav.settingsOpen ? " settings-open" : ""}${nav.railCollapsed ? " rail-collapsed" : ""}`}>
+        <ResourceDialogs />
         <AppRail
           home={tabsEmpty}
           onSearch={() => {
@@ -486,6 +503,12 @@ function ChatWindow() {
                   onReset={splitRatio.resetRatio}
                 />
               )}
+              {paneTabs.map((tab, i) => (tab.kind === "host" || tab.kind === "project") && (
+                <div key={tab.id} className={`chat-app-panel${paneClass(tab.kind, i === 1)}${paneFocusedClass(tab.kind, i === 1)}`}
+                  onMouseDown={() => { if (splitActive && focusedTab?.id !== tab.id) focusWorkspaceSplitPane(i ? "right" : "left"); }}>
+                  <ResourcePage kind={tab.kind} id={tab.refId} />
+                </div>
+              ))}
               {workspaceTabs.tabs.some((tab) => tab.kind === "pi") && (
                 <div
                   className={`chat-app-panel${piVisible ? paneClass("pi") + paneFocusedClass("pi") : " chat-app-panel-hidden"}`}

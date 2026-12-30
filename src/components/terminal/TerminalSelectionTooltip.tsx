@@ -1,11 +1,12 @@
 import { Button } from "@cherrystudio/ui";
-import { Copy, MessageSquare } from "lucide-react";
+import { Copy, MessageSquare, Sparkles } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 interface Props {
   text: string;
   x: number;
   y: number;
+  onAsk: () => void;
   onDiagnose: () => void;
   onAddToChat: () => void;
   onReference: () => void;
@@ -18,6 +19,7 @@ export default function TerminalSelectionTooltip({
   text,
   x,
   y,
+  onAsk,
   onDiagnose,
   onAddToChat,
   onReference,
@@ -76,6 +78,7 @@ export default function TerminalSelectionTooltip({
       className="terminal-selection-tooltip"
       style={{ left: pos.left, top: pos.top }}
     >
+      <Button variant="ghost" className="terminal-selection-tooltip-btn primary" onClick={onAsk}><Sparkles size={14}/>询问智能体</Button>
       <Button variant="ghost" className="terminal-selection-tooltip-btn primary" onClick={onDiagnose} title="将选区加入排障草稿">排查选中内容</Button>
       <Button variant="ghost" className="terminal-selection-tooltip-btn primary" onClick={onAddToChat} title="发送到 AI 助手输入框">
         <MessageSquare size={13} />

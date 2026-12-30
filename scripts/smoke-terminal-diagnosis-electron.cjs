@@ -9,6 +9,10 @@ const { Server, utils } = require('ssh2');
 const assert = require('node:assert/strict');
 const { setTimeout: delay } = require('node:timers/promises');
 
+// Capture the path before redirecting appData to the disposable test profile.
+const liveResources = process.env.DF_WORKSPACE_RESOURCES === 'real';
+const realSettingsFile = (process.env.DF_SMOKE_ASSIST === 'real' || liveResources) &&
+  path.join(app.getPath('appData'), 'desktop-fairy', 'da_settings.json');
 const dir = mkdtempSync(path.join(tmpdir(), 'df-diagnosis-'));
 const profile = path.join(dir, 'desktop-fairy');
 mkdirSync(profile);
@@ -20,6 +24,7 @@ process.env.SHELL = '/bin/zsh';
 process.env.ZDOTDIR = dir;
 
 const requests = [];
+const resources = process.env.DF_WORKSPACE_RESOURCES;
 const handoff = process.env.DF_AGENT_HANDOFF;
 if (handoff && process.env.DF_RESTORE_REFERENCES) {
   require('node:fs').cpSync(path.join(process.env.DF_BLOCK_SHOTS, 'saved-chat'), path.join(profile, 'pi-chat'), {recursive:true});
@@ -38,7 +43,7 @@ const vaultId = randomUUID();
 const planCommands = [];
 let health = 503;
 let workflowCall = false;
-let toolCommand = 'printf DF_CHECK';
+let toolCommand = resources ? 'pwd' : 'printf DF_CHECK';
 const http = createServer(async (req, res) => {
   if (req.url === '/health') { res.writeHead(health); res.end(); return; }
   let data = '';
@@ -51,6 +56,10 @@ const http = createServer(async (req, res) => {
     return;
   }
   requests.push(body);
+  if (realSettingsFile) {
+    res.writeHead(500);
+    return res.end('A real-model run cannot use the local model fixture.');
+  }
   if (longSession && requests.length === 3) {
     // Fill the real virtual list without executing hundreds of commands.
     const { latest } = await evaluate(`window.electronAPI.invoke('terminal:command:state',${JSON.stringify(longSession)})`);
@@ -69,7 +78,22 @@ const http = createServer(async (req, res) => {
     choices: [{ index: 0, delta, finish_reason }],
   }) + '\n\n');
   const prompt = JSON.stringify(body.messages);
-  if (process.env.DF_SFTP_EDITOR && prompt.includes('DF_FILE_EDIT')) {
+  if (resources && requests.length === 1 && body.tools?.some(t=>t.function.name === 'bash')) {
+    send({ role:'assistant', tool_calls:[{ index:0,id:'project_pwd',type:'function',function:{name:'bash',arguments:JSON.stringify({command:'pwd'})} }] });
+    send({},'tool_calls');
+  } else if (resources && body.tools?.some(t=>t.function.name === 'ssh_read') &&
+      JSON.stringify(body.messages.at(-1)).includes('DF_REMOTE_READ')) {
+    send({role:'assistant', tool_calls:[{index:0,id:'fixture_read',type:'function',function:{name:'ssh_read',arguments:JSON.stringify({path:'README.md',hostId:'alias'})}}]});
+    send({},'tool_calls');
+  } else if (process.env.DF_SMOKE_ASSIST && !body.tools?.length) {
+    const content = body.messages.at(-1).content;
+    const data = JSON.parse(typeof content === 'string' ? content : content[0].text);
+    const reply = data.mode === 'complete' ? {kind:'command',command:data.question + ' DF_PREFIX',explanation:'追加参数', cautions:[]} :
+      data.mode === 'cmd' ? {kind:'command',command:'printf DF_GENERATED',explanation:'打印标记',cautions:[]} :
+        {kind:'answer',text:'分析完成 ' + data.mode};
+    send({role:'assistant',content:JSON.stringify(reply)});
+    send({},'stop');
+  } else if (process.env.DF_SFTP_EDITOR && prompt.includes('DF_FILE_EDIT')) {
     assert(!body.tools?.length);
     send({role:'assistant',content:JSON.stringify({kind:'edit',replacement:'port=9090',explanation:'修改端口'})});
     send({},'stop');
@@ -94,10 +118,10 @@ const http = createServer(async (req, res) => {
     send({role:'assistant',tool_calls:[{index:0,id:'fixture_1',type:'function',
       function:{name:'Terminal',arguments:JSON.stringify({command:planCommands.shift(),timeout:5})}}]});
     send({},'tool_calls');
-  } else if (process.env.DF_SMOKE_WORKFLOW && JSON.stringify(body.messages).includes('命令建议助手')) {
+  } else if (process.env.DF_SMOKE_WORKFLOW && /命令建议助手|你是终端助手。/.test(prompt)) {
     send({ role: 'assistant', content: JSON.stringify({kind:'command', command:'printf DF_GENERATED', explanation:'打印测试标记', cautions:[]}) });
     send({}, 'stop');
-  } else if (!scenario86 && body.tools?.some(tool => tool.function.name === 'Terminal') && (process.env.DF_SMOKE_WORKFLOW ? workflowCall : !body.messages.some(message => message.role === 'tool'))) {
+  } else if (!scenario86 && body.tools?.some(tool => tool.function.name === 'Terminal') && (resources ? body.messages.at(-1).role === "user" : process.env.DF_SMOKE_WORKFLOW ? workflowCall : !body.messages.some(message => message.role === 'tool'))) {
     workflowCall = false;
     send({ role: 'assistant', tool_calls: [{ index: 0, id: 'fixture_1', type: 'function',
       function: { name: 'Terminal', arguments: JSON.stringify({command:toolCommand, timeout:5}) } }] });
@@ -131,11 +155,11 @@ const ssh = new Server({ hostKeys: [key] }, (client) => {
     require('./smoke-ssh-forward-electron.cjs').attach(client));
   client.on('ready', () => client.on('session', (accept) => {
     const session = accept();
-    if (process.env.DF_SMOKE_SFTP && process.env.DF_SFTP_OPENSSH) {
+    if (resources || (process.env.DF_SMOKE_SFTP && process.env.DF_SFTP_OPENSSH)) {
       session.on('subsystem', (ok, reject, { name }) => {
         if (name !== 'sftp') return reject();
         const stream = ok();
-        const server = require('node:child_process').spawn('/usr/libexec/sftp-server', process.env.DF_SFTP_ACCESS ? ['-R'] : [], { cwd:shellHome });
+        const server = require('node:child_process').spawn('/usr/libexec/sftp-server', process.env.DF_SFTP_ACCESS || resources ? ['-R'] : [], { cwd:shellHome });
         stream.pipe(server.stdin);
         server.stdout.pipe(stream);
         server.stdin.on('error', () => {});
@@ -156,6 +180,7 @@ const ssh = new Server({ hostKeys: [key] }, (client) => {
       }
       const bin = '/bin/' + shell;
       const env = { HOME: shellHome, SHELL: bin, PATH: '/bin:/usr/bin', TERM: 'xterm-256color', HISTFILE: '/dev/null' };
+      if (process.env.DF_SMOKE_ASSIST) env.LANG = 'en_US.UTF-8';
       if (command.startsWith('printf ') && command.includes('DF_SHELL:')) {
         const stream = ok();
         probes++;
@@ -183,7 +208,8 @@ const ssh = new Server({ hostKeys: [key] }, (client) => {
         stream.end();
         return;
       }
-      if (command !== startupCommand(shell, command.match(/633;D;([a-f0-9-]{36});/)?.[1])) { businessExecs++; return reject(); }
+      const prefix = resources && command.startsWith("cd '") ? "cd '"+path.join(dir,"project")+"' || exit 1\n" : "";
+      if (command !== prefix + startupCommand(shell, command.match(/633;D;([a-f0-9-]{36});/)?.[1])) { businessExecs++; return reject(); }
       const stream = ok();
       launches++;
       if (scenario86 === 'recovery' && launches === 1) {
@@ -489,18 +515,20 @@ async function smoke() {
       vaults:[{id:vaultId,path:require('node:fs').realpathSync(vaultDir),name:'临时验证库',excludes:[],createdAt:Date.now()}]
     }));
   }
+  const live = liveResources && require('./smoke-workspace-resources-real.cjs').prepare(realSettingsFile, profile);
   writeFileSync(path.join(profile,'da_settings.json'), JSON.stringify({
-    ...((scenario86 || handoff) && {sshHosts}),
+    ...((scenario86 || handoff || resources) && {sshHosts}),
     selectionEnabled: false, activeChatAgentId:'personal-assistant',
     ...(policy === 'smart' && {defaultModels:{decision:{providerId:'fixture',modelName:'decision'}}}),
     providers: [{id:'fixture',decisionModels:['decision'], name:'Fixture', type:'openai', enabled:true, apiHost:'http://127.0.0.1:'+http.address().port, models:handoff ? ['fixture','ops-model'] : ['fixture'], apiKey:'fixture'}],
     agents: [{id:'personal-assistant', name:'测试助手', knowledgeBaseIds:advanced || process.env.DF_SMOKE_RECONNECT?[vaultId]:[], providerId:'fixture', modelName:'fixture',
       chatMode: policy==='plan' || policy==='smart' ? policy : process.env.DF_SMOKE_APPROVAL || scenario86==='denied' ? 'normal' : 'full-auto'},
-      ...(handoff ? [
+      ...(handoff || resources ? [
         {id:'ops',name:'运维助手',providerId:'fixture',modelName:'ops-model',chatMode:'full-auto',soul:'DF_OPS_ONLY'},
         {id:'dev',name:'研发助手'},
         {id:'data',name:'数据分析助手 · 日志分析和资源使用情况'},
       ] : [])],
+    ...(live && live.settings),
   }));
   // Terminal is scene-gated, and migration deliberately strips per-agent overrides.
   // Restrict the isolated main process only, leaving the renderer to read actual availability.
@@ -510,6 +538,14 @@ async function smoke() {
   await main.webContents.executeJavaScript("window.electronAPI.invoke('open_chat_window')");
   chat = await wait(() => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('window=chat') && !w.webContents.isLoading()), 'chat');
   await wait(() => evaluate("!!document.querySelector('.terminal-page')"), 'terminal page');
+  if (live) {
+    await live.run({dir, chat, evaluate, input, wait, click, ...smokeControls()});
+    assert.equal(requests.length, 0, 'Unexpected use of fixture model');
+    return;
+  }
+  if (resources) return require('./smoke-workspace-resources-electron.cjs')({
+    dir, chat, evaluate, click, wait, has, requests, ...smokeControls(),
+  });
   if (handoff) return require('./smoke-agent-handoff-electron.cjs')({
     profile, chat, evaluate, click, wait, has, requests, connect, input, connections:()=>connections, writes:()=>sshWrites, ...smokeControls(),
   });
@@ -587,6 +623,9 @@ async function smoke() {
   }
   if (process.env.DF_SMOKE_RECONNECT) return reconnectSmoke(port);
   const local = await connect({ kind: 'local' });
+  if (process.env.DF_SMOKE_ASSIST) return require('./smoke-terminal-assist-electron.cjs')({
+    realSettingsFile, dir, chat, local, input, wait, evaluate, click, requests, connect, port, password, ...smokeControls()
+  });
   if (process.env.DF_SMOKE_SIDEBAR) return require('./smoke-terminal-sidebar-electron.cjs')({
     dir, chat, local, input, wait, evaluate, click, requests, connect, port, password, ...smokeControls()
   });
@@ -711,7 +750,7 @@ async function smoke() {
 }
 smoke().then(() => finish(0)).catch(async err => {
   console.error(err);
-  if (chat) {
+  if (chat && !liveResources) {
     console.error(await evaluate('document.body.innerText.slice(-900)').catch(()=> ''));
     if (process.env.DF_BLOCK_SHOTS) writeFileSync(path.join(process.env.DF_BLOCK_SHOTS, 'df81-error.png'), (await chat.capturePage()).toPNG());
   }
@@ -736,7 +775,7 @@ async function finish(code) {
 function smokeControls() {
   const until = async (selector, name) => wait(() => evaluate("!!document.querySelector("+JSON.stringify(selector)+")"), name || selector);
   const btn = async (text, root = 'body') => {
-    const find = "Array.from(document.querySelector("+JSON.stringify(root)+")?.querySelectorAll('button')??[]).find(b=>!b.disabled && !!b.offsetWidth && b.textContent.trim()==="+JSON.stringify(text)+")";
+    const find = "Array.from(document.querySelectorAll("+JSON.stringify(root)+")).flatMap(r=>Array.from(r.querySelectorAll('button'))).find(b=>!b.disabled && !!b.offsetWidth && b.textContent.trim()==="+JSON.stringify(text)+")";
     await wait(() => evaluate("!!"+find), 'button '+text);
     await evaluate(find+'.click()');
   };

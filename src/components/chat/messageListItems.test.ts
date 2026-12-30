@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   assistantAvatarMessageIds,
+  resourceRepliesWithoutTools,
   buildMessageListItems,
   messageListStickKey,
   reuseStableMessageListItems,
@@ -8,6 +9,18 @@ import {
 import type { ChatMsg } from "../../shared/chatMessages";
 
 describe("buildMessageListItems", () => {
+  it("marks only completed resource replies without tool activity, ignoring automatic memory recall", () => {
+    const user: ChatMsg = { id: "u", role: "user", content: "pwd", timestamp: 1,
+      resourceTarget: { kind: "host", id: "local", hostId: "local", name: "本机" } };
+    const answer: ChatMsg = { id: "a", role: "assistant", content: "answer", timestamp: 2 };
+    const memory: ChatMsg = { ...answer, id:"m", type:"tool", toolCallId:"df-memory-recall-1" };
+    const tool: ChatMsg = { ...memory, id:"tool", toolName:"bash", toolCallId:"run" };
+    expect(resourceRepliesWithoutTools([user, answer], true).size).toBe(0);
+    expect(resourceRepliesWithoutTools([user, memory, answer], false)).toEqual(new Set(["a"]));
+    expect(resourceRepliesWithoutTools([user, answer, tool, {...answer, id:"end"}], false).size).toBe(0);
+    expect(resourceRepliesWithoutTools([user, answer, {...user, id:"plain", resourceTarget:undefined},
+      {...answer,id:"next"}], false)).toEqual(new Set(["a"]));
+  });
   it("groups a memory reference only with the immediately following reply", () => {
     const recall: ChatMsg = { id: "r", role: "assistant", type: "tool", toolCallId: "df-memory-recall-1", content: "", timestamp: 1 };
     const reply: ChatMsg = { id: "a", role: "assistant", content: "ok", timestamp: 2 };

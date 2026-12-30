@@ -26,6 +26,12 @@ export type CommandSummary = {
   exitCode: number | null;
 };
 
+export type DevService = { commandId: string } & (
+  | { kind: "conflict" | "listener"; port: number; check: string; alternative: string; process?: string; pid?: string }
+  | { kind: "starting" }
+  | { kind: "running"; port: number; status?: number }
+);
+
 export type CommandState = {
   sessionId: string;
   tabId: string;
@@ -62,6 +68,8 @@ export function assertDiagnosisTarget({ topicId, tabId, sessionId }: DiagnosisIn
   if (getTerminalSessionId(tabId) !== sessionId ||
     (current !== `chat:${topicId}` && current !== `terminal:${tabId}`)) throw new Error("终端或对话已切换，请重新选择");
 }
+
+export const terminalFollowUps = createDraftChannel<DiagnosisInput & { skillId?: string }>(assertDiagnosisTarget);
 
 const diagnosisDrafts = createDraftChannel(assertDiagnosisTarget);
 export const listenForDiagnosis = diagnosisDrafts.listen;
@@ -100,12 +108,14 @@ export type DiagnosisTurn = {
   outcome?: "aborted" | "limited" | "error" | "done";
 };
 export type SuggestionContext = {
+  evidence?: { text: string; exitCode: number | null; warnings: string[] }[];
   directory?: string;
   commands?: { text: string; completeness: string }[];
   selection?: string;
 };
-export type Suggestion = { kind: "clarify"; question: string } | {
-  kind: "command"; suggestionId: string; command: string; explanation: string; cautions: string[]; epoch: number;
+export type AssistMode = "ask" | "cmd" | "explain" | "fix" | "analyze" | "summary" | "complete";
+export type Suggestion = { kind: "answer"; text: string } | { kind: "clarify"; question: string } | {
+  kind: "command"; suggestionId: string; command: string; summary?: string; explanation: string; cautions: string[]; epoch: number;
 };
 
 export type Target = Pick<DiagnosisInput, "topicId" | "tabId" | "sessionId"> & { rootRequestId: string };

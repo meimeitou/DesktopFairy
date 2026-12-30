@@ -100,3 +100,12 @@ describe("buildSshConnectionParams", () => {
     expect(buildSshConnectionParams(quick, [])).toMatchObject({ password: "inline" });
   });
 });
+
+it("keeps automatic model completion opt-in during settings migration", () => {
+  expect(normalizeTerminalSettings({}).assist).toEqual({
+    slash: true, history: true, correction: true, natural: true, analysis: true, ai: false,
+  });
+  expect(normalizeTerminalSettings({ assist: { ai: "true", history: false } }).assist)
+    .toMatchObject({ ai: false, history: false, slash: true });
+  expect(normalizeTerminalSettings({ assist: { ai: true } }).assist?.ai).toBe(true);
+});

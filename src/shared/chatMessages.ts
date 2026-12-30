@@ -22,6 +22,7 @@ export interface ChatMsg {
   role: ChatRole;
   content: string;
   selectedSkillIds?: string[];
+  resourceTarget?: import("./resources").ResourceTarget;
   selectedHosts?: SelectedHost[];
   rawText?: string;
   /** Model reasoning / chain-of-thought text (from `reasoning_content`). Display-only, never replayed to the model. */

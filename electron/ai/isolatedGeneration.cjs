@@ -13,6 +13,11 @@ async function isolatedGeneration(apiConfig, input, signal, prompt, parse) {
     const settingsManager = sdk.SettingsManager.inMemory({ retry: { enabled: false }, compaction: { enabled: false } });
     const resourceLoader = new sdk.DefaultResourceLoader({
       cwd: scratch, agentDir: scratch, settingsManager, systemPrompt: prompt,
+      // Pi adds <cwd> even to custom prompts. The sandbox is not the user's
+      // terminal (especially over SSH). Project only the supplied system text.
+      extensionFactories: [pi => {
+        pi.on('before_agent_start', () => ({ systemPrompt: prompt }));
+      }],
       noContextFiles: true, noSkills: true, noPromptTemplates: true, noThemes: true, noExtensions: true,
     });
     await resourceLoader.reload();

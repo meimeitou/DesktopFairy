@@ -1,3 +1,5 @@
+import { ResourceComposer, type ResourceSelection } from "../resources/ResourceComposer";
+import { AtSign, Slash } from "lucide-react";
 import type { SelectedHost } from "../../shared/hostSelection";
 import { Button, NormalTooltip, error, warning } from "@cherrystudio/ui";
 import { Camera, CircleStop, Eraser, MessageSquare, ArrowUp, Upload } from "lucide-react";
@@ -41,6 +43,7 @@ const UNSUPPORTED_FILES_HINT =
   "部分文件格式不支持，仅支持文本文件与常见图片格式。";
 
 interface Props {
+  selection?: ResourceSelection;
   mcp?: ComposerMcpSelection;
   input: string;
   onInputChange: (value: string) => void;
@@ -87,6 +90,7 @@ interface Props {
 }
 
 function ChatInputBar({
+  selection,
   input,
   onInputChange,
   attachments,
@@ -334,6 +338,19 @@ function ChatInputBar({
     }
   };
 
+  const [mention, setMention] = useState<{ start:number; end:number; query:string }>();
+  const closeMention = (skillId?: string) => {
+    if (!mention) return;
+    const label = skillId ? `@${skillId} ` : "";
+    if (skillId && !selectedSkillIds?.includes(skillId)) onSelectedSkillIdsChange?.([...(selectedSkillIds || []), skillId]);
+    onInputChange(input.slice(0,mention.start)+label+input.slice(mention.end));
+    const pos = mention.start+label.length;
+    setMention(undefined);
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+      textareaRef.current?.setSelectionRange(pos,pos);
+    });
+  };
   const canSend =
     !terminalOffline && !draftDisabled && (input.trim().length > 0 || (attachments.length > 0 && !selectedSkillIds?.length && !selectedHosts?.length));
 
@@ -343,7 +360,7 @@ function ChatInputBar({
       ? "输入补充，下一步生效…"
       : awaitingInteraction
         ? "请先处理上方请求…"
-        : "输入消息，@ 选择技能，可拖拽文件…";
+        : selection ? "输入消息，@ 选择主机、项目或终端" : "输入消息，@ 选择技能，可拖拽文件…";
 
   return (
     <div
@@ -355,6 +372,7 @@ function ChatInputBar({
       onDragEnter={handleDragEnter}
       onDragLeave={handleDragLeave}
     >
+      {selection && <ResourceComposer selection={selection} query={mention?.query} skills={slashCommands || []} dismiss={closeMention} locked={composerDisabled || streaming} />}
       <ComposerBusyHalo />
       {interactionPanel}
       {dragOver && (
@@ -371,6 +389,7 @@ function ChatInputBar({
 
       <div className="chat-input-editor">
         <SkillComposerEditor
+          onMention={selection && !streaming && !composerDisabled ? setMention : undefined}
           textareaRef={textareaRef} rows={1} placeholder={placeholder}
           input={input} onInputChange={onInputChange}
           commands={streaming ? [] : awaitingInteraction ? slashCommands?.filter((cmd) => cmd.group === "skill" || cmd.group === "host") : slashCommands} onCommand={onSlashCommand}
@@ -383,6 +402,13 @@ function ChatInputBar({
 
       <div className="chat-input-toolbar">
         <div className="chat-input-tools-left">
+          {selection && <Button variant="ghost" size="sm" className="chat-tool-btn resource-trigger" aria-label="选择主机、项目或终端"
+            disabled={composerDisabled || streaming} onClick={() => {
+              const start = textareaRef.current?.selectionStart ?? input.length;
+              setMention({start,end:start,query:""});
+            }}><AtSign size={16} /></Button>}
+          {selection && <Button variant="ghost" size="sm" className="chat-tool-btn" aria-label="斜杠指令" disabled={composerDisabled || streaming || !!input}
+            onClick={() => { onInputChange("/"); requestAnimationFrame(() => textareaRef.current?.focus()); }}><Slash size={16} /></Button>}
           {onNewConversation && (
             <NormalTooltip content="新建对话">
               <Button variant="ghost" size="sm" className="chat-tool-btn" onClick={onNewConversation} disabled={composerDisabled} aria-label="新建对话"><MessageSquare size={16} /></Button>

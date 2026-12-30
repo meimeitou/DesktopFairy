@@ -429,7 +429,7 @@ function startInteractive(sender, params, onDisconnected) {
       attachUtf8(stream);
       if (stream.stderr) attachUtf8(stream.stderr);
       settle({sessionId,attemptId});
-    }, promptToken);
+    }, promptToken, params.cwd);
   }).catch(error => fail(kind || failureKind(error),error.message));
   return ready;
 }

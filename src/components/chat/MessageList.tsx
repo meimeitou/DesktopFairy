@@ -26,6 +26,7 @@ import MessageBubble from "./MessageBubble";
 import ToolCallBubble from "./ToolCallBubble";
 import {
   assistantAvatarMessageIds,
+  resourceRepliesWithoutTools,
   buildMessageListItems,
   messageListStickKey,
   reuseStableMessageListItems,
@@ -200,6 +201,7 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(
       }
       return targets;
     }, [messages, topics, streaming]);
+    const unverifiedReplies = useMemo(() => resourceRepliesWithoutTools(messages, streaming), [messages, streaming]);
     const avatarMessageIds = useMemo(() => assistantAvatarMessageIds(messages), [messages]);
 
     // Include streaming so plain→markdown height change after stream end re-pins bottom.
@@ -505,6 +507,7 @@ const MessageList = forwardRef<MessageListHandle, MessageListProps>(
                     <MessageBubble
                       msg={item.msg}
                       recall={item.recall}
+                      noToolCall={unverifiedReplies.has(item.msg.id)}
                       returnTo={returnTargets.get(item.msg.id)}
                       isStreamingTarget={item.msg.id === streamingAssistantId}
                       streaming={streaming}

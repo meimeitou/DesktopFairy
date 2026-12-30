@@ -132,6 +132,21 @@ function registerAiStreamHandlers(ipcMain, deps) {
       throw new Error(resolved.error || 'ai:stream_open invalid apiConfig');
     }
     const apiConfig = resolved.apiConfig;
+    let resourceTarget;
+    if (payload.resourceTarget != null) {
+      const topic = deps.hostConversationService?.getTopic(topicId);
+      if (!topic || topic.terminalTabId || topic.host || topic.origin === 'terminal' || diagnostic || followUp ||
+          payload.selectedHosts?.length || payload.compact || payload.terminalContext)
+        throw new Error('当前请求无法切换操作对象');
+      resourceTarget = require('./resourceTarget.cjs').resolveResourceTarget(payload.resourceTarget, settingsSnapshot.getSnapshot(), terminalSessionId);
+      if (resourceTarget.kind === 'terminal') {
+        const service = terminalSessionId.startsWith('ssh_') ? require('./sshService.cjs') : require('./ptyService.cjs');
+        const session = service.getOwnedSession(terminalSessionId, event.sender);
+        require('./terminalSessionState.cjs').assertTab(session, resourceTarget.id);
+        if ((session.savedHostId || 'local') !== resourceTarget.hostId || (!!resourceTarget.host !== terminalSessionId.startsWith('ssh_')))
+          throw new Error('终端与所属主机不匹配');
+      }
+    }
     const selected = require('./hostSelection.cjs').validateSelectedHosts(payload?.selectedHosts, settingsSnapshot.getSnapshot()?.sshHosts || []);
     if (selected.hosts.length) {
       if (terminalSessionId || deps.hostConversationService?.getTopic(topicId)?.terminalTabId) {
@@ -236,7 +251,7 @@ function registerAiStreamHandlers(ipcMain, deps) {
     if (boundTopic?.terminalTabId && boundTopic.agentId && boundTopic.agentId !== agentConfig.id)
       throw new Error('绑定智能体已变化，请重新选择');
     const boundTerminalId = terminalSessionId && !selected.hosts.length && !payload.compact
-      && (topicId.startsWith('terminal:') || topicId.startsWith('legacy:') || boundTopic?.terminalTabId)
+      && (topicId.startsWith('terminal:') || topicId.startsWith('legacy:') || boundTopic?.terminalTabId || resourceTarget?.kind === 'terminal')
       ? terminalSessionId : undefined;
     if (boundTopic?.terminalTabId && !selected.hosts.length && !payload.compact && !boundTerminalId)
       throw new Error('终端已断开，请重新连接后再发送');
@@ -262,6 +277,7 @@ function registerAiStreamHandlers(ipcMain, deps) {
       apiMessages[apiMessages.length - 1] = withTerminalContext(lastApiMsg, terminalContext, boundTerminalId);
     }
     const streamCtx = {
+      resourceTarget,
       diagnostic,
       diagnosisGuard: scoped ? checkTarget : undefined,
       planPreflight: plan?.preflight,

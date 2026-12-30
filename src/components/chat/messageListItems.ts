@@ -23,6 +23,28 @@ export function buildMessageListItems(messages: ChatMsg[]): MessageListItem[] {
   return rows;
 }
 
+/** A target chip shows intent. Only tool events establish that a tool ran. */
+export function resourceRepliesWithoutTools(messages: ChatMsg[], streaming: boolean): Set<string> {
+  const ids = new Set<string>();
+  let scoped = false;
+  let reply: string | undefined;
+  for (const msg of messages) {
+    if (msg.type === "clear" || msg.role === "user") {
+      if (reply) ids.add(reply);
+      scoped = msg.type !== "clear" && !!msg.resourceTarget;
+      reply = undefined;
+    } else if (scoped && msg.type === "tool") {
+      if (msg.toolCallId?.startsWith("df-memory-recall-")) continue;
+      scoped = false;
+      reply = undefined;
+    } else if (scoped && msg.role === "assistant" && !msg.error && msg.content) {
+      reply = msg.id;
+    }
+  }
+  if (reply && !streaming) ids.add(reply);
+  return ids;
+}
+
 /** First assistant reply after a user message or context clear keeps the avatar. */
 export function assistantAvatarMessageIds(messages: ChatMsg[]): Set<string> {
   const ids = new Set<string>();

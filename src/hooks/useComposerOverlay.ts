@@ -13,7 +13,7 @@ export function useComposerOverlay(ref: RefObject<HTMLElement | null>) {
       const bottom = Number.parseFloat(getComputedStyle(el).bottom) || 0;
       host.style.setProperty(
         "--chat-composer-height",
-        `${el.offsetHeight + bottom}px`,
+        `${el.offsetHeight + bottom + (el.querySelector<HTMLElement>(".resource-context")?.offsetHeight ?? 0)}px`,
       );
     };
     apply();
