@@ -131,6 +131,24 @@ module.exports = async function smokeResources({ dir, chat, evaluate, click, wai
   await wait(async () => (await tabs()).split?.leftTabId === originalChat,"reuse original chat");
   assert.equal(await session(t),sid);
   console.log('PASS separate chats, same terminal session');
+  // The native textarea positions the caret over a separate, visible reference layer.
+  const sentence = '请分析问题原因，并给出排查建议。并处理';
+  await evaluate("document.querySelector('.chat-input-editor textarea').focus()");
+  for (const value of [sentence, (sentence+' DesktopFairy 123 ').repeat(24)]) {
+    await field('消息',value);
+    const [native, mirror] = await evaluate(`(() => {
+      const input = document.querySelector('.chat-input-editor textarea');
+      return [input,input.parentElement.querySelector('.skill-composer-highlights')].map(el => {
+        const style = getComputedStyle(el);
+        const ctx = document.createElement('canvas').getContext('2d');
+        ctx.font = style.fontWeight+' '+style.fontSize+' '+style.fontFamily;
+        return [ctx.measureText(input.value).width,style.lineHeight,style.letterSpacing,style.padding,el.scrollHeight];
+      });
+    })()`);
+    assert.deepEqual(mirror,native,'composer text and caret must share layout');
+  }
+  await field('消息','');
+  console.log('PASS Chinese composer text width and multiline wrapping');
   await shot('split');
   await click('.pRow .rmain');
   await until('.resource .file');

@@ -68,16 +68,12 @@
   width: 100%;
   min-height: 58px;
   max-height: 160px;
-  padding: 4px 2px 8px;
   background: transparent;
   border: none;
   border-radius: 0;
-  font-size: 15px;
-  line-height: 1.45;
   color: var(--bone-100);
   outline: none;
   resize: none;
-  font-family: inherit;
   overflow-y: auto;
 }
 
