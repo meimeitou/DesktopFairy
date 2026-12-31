@@ -4,7 +4,8 @@ import { ArrowLeft, Check, ChevronRight, CircleStop, Copy, FolderGit2, FolderOpe
   Link2, MessageSquarePlus, Pencil, Plug, Plus, Settings2, ShieldCheck, SquareTerminal, Trash2, X, type LucideIcon } from "lucide-react";
 import { keyOf, kindName, removeProject } from "../../shared/resources";
 import { flushSettingsSave, setSettings } from "../../shared/settingsStore";
-import { openWorkspaceSettings } from "../../shared/workspaceNav";
+import { rememberTerminalAssistant, terminalAgentBusy } from "../../shared/hostWorkspace";
+import { openWorkspaceSettings, requestCreateAgent } from "../../shared/workspaceNav";
 import { closeWorkspaceTab, openWorkspaceTab } from "../../shared/workspaceTabs";
 import { type Action, type DialogState, failure, newTerminal, openResource, resourceRequest, show,
   talk, terminalAction, updateResources, useFiles, useResources } from "./actions";
@@ -14,13 +15,14 @@ import { Description, Face, FileRows, Tile } from "./ResourcePage";
 
 function ContextMenu({ state, close }: { state: DialogState; close: () => void }) {
   const { resource: r, x, y } = state;
-  const { agents, members } = useResources();
+  const { agents, nav } = useResources();
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = ref.current;
     const position = () => {
       el.style.left = Math.max(8,Math.min(x,innerWidth-el.offsetWidth-8))+"px";
-      el.style.top = Math.max(8,Math.min(y,innerHeight-el.offsetHeight-8))+"px";
+      const top = state.action === "termAgents" ? y - el.offsetHeight - 6 : y;
+      el.style.top = Math.max(8,Math.min(top,innerHeight-el.offsetHeight-8))+"px";
     };
     const outside = (e: Event) => { if (!el.contains(e.target as Node)) close(); };
     position();
@@ -42,7 +44,7 @@ function ContextMenu({ state, close }: { state: DialogState; close: () => void }
       window.removeEventListener("resize",position);
       document.removeEventListener("pointerdown",outside,true);
     };
-  }, [close,x,y]);
+  }, [close,x,y,state.action]);
   function entry(Icon: LucideIcon, text: string, action: Action | (() => void), danger = false) {
     return <button className={"option"+(danger ? " red" : "")} role="menuitem" onClick={() => {
       close();
@@ -59,19 +61,24 @@ function ContextMenu({ state, close }: { state: DialogState; close: () => void }
   };
   const terminal = r.kind === "terminal";
   const divider = <div className="divider" />;
-  if (state.action === "termAgents") return <div className="float pop-termAgent" role="menu" tabIndex={-1} ref={ref}>
-    <div className="cap">终端智能体</div>
-    {agents.map(agent => <button className="option" key={agent.id} onClick={() => { close(); void talk(r,agent.id).catch(failure); }}>
-      <Face agent={agent} /><Description name={agent.name} meta={agent.description} />
-      {members(r).some(a => a.id === agent.id) && <span className="badge iris">已绑定</span>}
-    </button>)}
-    {divider}{entry(Link2,"管理智能体绑定","link")}
-  </div>;
+  if (state.action === "termAgents") {
+    const busy = terminalAgentBusy(nav.chat, r.id);
+    return <div className="float pop-termAgent" role="menu" tabIndex={-1} ref={ref}>
+      <div className="cap">切换智能体</div>
+      {agents.map(agent => <button className="option" role="menuitemradio" aria-checked={state.agentId === agent.id}
+        disabled={busy} key={agent.id} onClick={() => { close(); rememberTerminalAssistant(r.id,agent.id); }}>
+        <Face agent={agent} /><Description name={agent.name} meta={agent.description} />
+        {state.agentId === agent.id && <Check size={16} />}
+      </button>)}
+      {divider}{entry(MessageSquarePlus,"使用当前智能体打开对话",() => void talk(r).catch(failure))}
+      {entry(Plus,"新建智能体",requestCreateAgent)}
+    </div>;
+  }
   return <div className="float" tabIndex={-1} role="menu" ref={ref} onContextMenu={e => e.preventDefault()}>
     <div className="cap">{r.name}</div>
     {entry(MessageSquarePlus,terminal ? "使用智能体打开对话" : "新对话",() => void talk(r).catch(failure))}
     {!terminal && entry(SquareTerminal,"新建终端","terminal")}
-    {entry(Link2,"绑定智能体","link")}
+    {!terminal && entry(Link2,"绑定智能体","link")}
     {terminal && entry(FolderGit2,"关联项目","relate")}
     {r.kind === "host" && entry(FolderPlus,"添加项目","project")}
     {terminal && <>{entry(FolderPlus,"将当前目录添加为项目",currentDirectory)}{divider}</>}
@@ -91,9 +98,8 @@ function ContextMenu({ state, close }: { state: DialogState; close: () => void }
 const parentOf = (path: string) => path?.slice(0,path.lastIndexOf("/")) || "/";
 const basename = (path?: string) => path?.split("/").filter(Boolean).at(-1) || "";
 const hints = {
-  host:"仅在这台主机上生效，项目和终端可单独绑定。",
-  project:"仅在这个项目中生效，不影响所属主机和终端。",
-  terminal:"仅绑定当前终端会话，执行命令仍需确认。",
+  host:"新终端默认使用主机智能体，关联项目时优先使用项目智能体。",
+  project:"关联此项目的终端优先使用项目智能体，可在终端底栏切换。",
 };
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return <div className="formrow"><span>{label}</span>{children}</div>;
@@ -191,7 +197,7 @@ function Editor({ state, close }: { state: DialogState; close: () => void }) {
         await flushSettingsSave();
         await resourceRequest(hostId,target,"verify");
       }
-      if (terminal) await newTerminal(label,hostId,target,bound,projectId);
+      if (terminal) await newTerminal(label,hostId,target,projectId);
       else {
         const id = editing ? r.id : crypto.randomUUID();
         if (projects.some(p => p.id !== id && p.hostId === hostId && p.path === target)) throw new Error("该目录已添加为项目");
@@ -296,7 +302,7 @@ function Editor({ state, close }: { state: DialogState; close: () => void }) {
             <input className="control grow" aria-label="目录路径" placeholder={project ? "/srv/atlas" : "默认主目录"} value={path} onChange={e => setPath(e.target.value)} />
             <button className="weak" onClick={() => { setFolder(path || ""); setError(""); }}><FolderOpen size={15} />{local ? "选择目录" : "浏览 SFTP"}</button>
           </div></Field>
-          {chips}
+          {project && chips}
           {project && <Field label="项目说明（选填）"><input className="control" aria-label="项目说明" value={description} onChange={e => setDescription(e.target.value)} /></Field>}
           <div className="mut small">{project ? <><Info size={13} /> 仅保存目录引用，文件留在原主机。</> : "创建独立的 Shell，会话可在关闭标签后保留。"}</div>
         </> : action === "host" ? <>

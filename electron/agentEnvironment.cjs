@@ -73,6 +73,14 @@ function resolveAgentEnvironment({
         [session.remoteUser, session.remoteHost].filter(Boolean).join('@')) : undefined;
     return {
       context, memoryHost,
+      // The terminal picker grants access to this live shell only, including after reconnect.
+      terminalTarget: topic?.terminalOnly && topic.terminalTabId ? {
+        kind: 'terminal', id: topic.terminalTabId, name: topic.name, sessionId: terminalSessionId,
+        hostId: session.savedHostId || (terminalSessionId.startsWith('ssh_') ? 'quick' : 'local'),
+        ...(terminalSessionId.startsWith('ssh_') && { host: {
+          user: session.remoteUser, host: session.remoteHost, port: session.remotePort || 22,
+        } }),
+      } : undefined,
       hostRuntime,
       getTerminalState: () => terminalSessionId.startsWith('ssh_')
         ? Promise.resolve({ kind: 'remote', reconnected: session.reconnected, remoteHost: `${session.remoteUser}@${session.remoteHost}` })

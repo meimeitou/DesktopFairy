@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyAgentSessionState } from "./agentSession";
-import { changeResourceScope, resourceForRequest, resourceSelection } from "./agentResourceScope";
+import { changeResourceScope, expiredTerminalTarget, resourceForRequest, resourceSelection } from "./agentResourceScope";
 import type { ChatMsg } from "./chatMessages";
 import type { ResourceTarget } from "./resources";
 
@@ -55,4 +55,13 @@ describe("agent resource scope", () => {
     state.messages.push({ ...old, id: "clear", type: "clear" });
     expect(resourceForRequest(state, { kind: "continue" }).resourceTarget).toBeUndefined();
   });
+});
+
+it("expires only terminal selections whose original shell is gone", () => {
+  expect(expiredTerminalTarget(terminal, id => id === terminal.id ? terminal.sessionId : undefined)).toBe(false);
+  expect(expiredTerminalTarget(terminal, () => undefined)).toBe(true);
+  expect(expiredTerminalTarget({ ...terminal, once: true }, () => "replacement")).toBe(true);
+  expect(expiredTerminalTarget({ ...terminal, sessionId: undefined }, () => undefined)).toBe(true);
+  expect(expiredTerminalTarget(project, () => undefined)).toBe(false);
+  expect(expiredTerminalTarget(host, () => undefined)).toBe(false);
 });

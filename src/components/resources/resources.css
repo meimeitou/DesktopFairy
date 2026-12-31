@@ -244,3 +244,6 @@ body:has(.df-res .pop-pick) .resource-welcome{opacity:.1}
   .df-res .rhead h2{font-size:17px}
   .df-res .racts button{padding-inline:9px}
 }
+
+.df-res .pop-termAgent .option[aria-checked=true] { color: var(--iris); background: color-mix(in srgb, currentColor 10%, transparent); }
+.df-res .pop-termAgent .option .description { flex: 1; }

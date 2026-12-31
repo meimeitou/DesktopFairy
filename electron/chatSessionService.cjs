@@ -630,7 +630,7 @@ function registerChatSessionHandlers({
     return binding;
   });
 
-  ipcMain.handle('chat:topics:create', async (_event, { name, agentId, chatMode, knowledgeBaseIds, hostId, origin, terminalTabId, terminalTarget }) => {
+  ipcMain.handle('chat:topics:create', async (_event, { name, agentId, chatMode, knowledgeBaseIds, hostId, origin, terminalTabId, terminalTarget, terminalOnly }) => {
     migrateLegacySessionIfNeeded();
     const store = readTopics();
     const now = Date.now();
@@ -669,6 +669,7 @@ function registerChatSessionHandlers({
     if (!newTopic.host && typeof terminalTabId === 'string' && terminalTabId.trim()) {
       newTopic.origin = 'terminal';
       newTopic.terminalTabId = terminalTabId.trim();
+      if (terminalOnly === true) newTopic.terminalOnly = true;
       newTopic.terminalBinding = bindingFor(terminalTarget, newTopic.terminalTabId);
     }
     store.topics.push(newTopic);
@@ -734,6 +735,7 @@ function registerChatSessionHandlers({
     if (!newTopic.host && typeof sourceTopic.terminalTabId === 'string' && sourceTopic.terminalTabId.trim()) {
       newTopic.origin = 'terminal';
       newTopic.terminalTabId = sourceTopic.terminalTabId.trim();
+      if (sourceTopic.terminalOnly) newTopic.terminalOnly = true;
       newTopic.terminalBinding = sourceTopic.terminalBinding || bindingFor(null, newTopic.terminalTabId);
     }
 

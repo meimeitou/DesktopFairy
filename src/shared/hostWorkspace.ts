@@ -1,10 +1,11 @@
+import { resourceData } from "./resources";
 import { requireTopicCatalog, type ChatTopic } from "./chatSession";
-import { getDefaultAssistant } from "./settings";
+import { getDefaultAssistant, type AppSettings } from "./settings";
 import { findAgentById } from "./agent";
-import { getSettingsSnapshot } from "./settingsStore";
+import { getSettingsSnapshot, setSettings } from "./settingsStore";
 import type { SshHost } from "./terminalSettings";
 import { getTerminalSessionId, waitForTerminalSession } from "./terminalSessionRegistry";
-import { getWorkspaceNav, subscribeWorkspaceNav, type ChatRailTopic } from "./workspaceNav";
+import { getWorkspaceNav, subscribeWorkspaceNav, type ChatRailTopic, type ChatRailSnapshot } from "./workspaceNav";
 import { matchTerminalTopic, type TerminalTopicIntent } from "./terminalPairing";
 import {
   activateWorkspaceTab,
@@ -99,8 +100,38 @@ function connectionAgent(agentId?: string) {
   return agent;
 }
 
+export function terminalAgentBusy(chat: ChatRailSnapshot, tabId: string) {
+  return chat.topics.some(topic => topic.terminalTabId === tabId &&
+    (chat.loadingTopicIds.includes(topic.id) || chat.awaitingTopicIds.includes(topic.id)));
+}
+
+export function terminalAssistant(settings: AppSettings, tabId: string, hostId?: string, topicAgentId?: string) {
+  const data = settings.workspaceResources;
+  const project = data?.projects.find(p => p.id === data.associations[tabId] && p.hostId === hostId);
+  const candidates = [
+    data?.terminalAgents?.[tabId], topicAgentId,
+    ...(project ? data.bindings[`project:${project.id}`] ?? [] : []),
+    ...(hostId ? data?.bindings[`host:${hostId}`] ?? [] : []),
+  ];
+  for (const id of candidates) {
+    const agent = id && settings.agents.find(a => a.id === id);
+    if (agent) return agent;
+  }
+  return getDefaultAssistant(settings);
+}
+
+export function rememberTerminalAssistant(tabId: string, agentId: string) {
+  if (getSettingsSnapshot().workspaceResources?.terminalAgents?.[tabId] === agentId) return;
+  setSettings(prev => {
+    const data = resourceData(prev);
+    return { ...prev, workspaceResources: { ...data, terminalAgents: { ...data.terminalAgents, [tabId]: agentId } } };
+  });
+}
+
 export async function connectHostWorkspace(target: HostConnectTarget, options: { agentId?: string } = {}) {
-  const agentId = connectionAgent(options.agentId).id;
+  const hostId = target.kind === "local" ? "local" : target.kind === "host" ? target.hostId : undefined;
+  const agentId = options.agentId ?? terminalAssistant(getSettingsSnapshot(), "", hostId)?.id;
+  connectionAgent(agentId);
   // Validate the route before opening a live terminal.
   publicTerminalTarget(target);
   const opened = await requestOpenTerminalSession(target);
@@ -119,13 +150,19 @@ export function openTerminalPair(tabId: string, topicId: string, focus: Workspac
 export function workspaceTerminalTopic<T extends ChatRailTopic>(
   tabId: string, topics: readonly T[], intent: TerminalTopicIntent, topicId?: string,
 ) {
-  return matchTerminalTopic(tabId, topics, {
+  const settings = getSettingsSnapshot();
+  const chosen = settings.workspaceResources?.terminalAgents?.[tabId];
+  const hostId = getWorkspaceNav().terminal.sessions?.find(t => t.id === tabId)?.hostId;
+  const selected = !topicId && intent !== "history" && chosen
+    ? terminalAssistant(settings,tabId,hostId)?.id : undefined;
+  return matchTerminalTopic(tabId, selected ? topics.filter(t => t.agentId === selected) : topics, {
     intent, topicId, activeTopicId: getWorkspaceNav().chat.activeTopicId, splits: getWorkspaceTabs().splits,
   });
 }
 
-async function createBoundTopic(opened: OpenedTerminalSession, options: { agentId?: string; target?: HostConnectTarget; forDiagnosis?: boolean }) {
+async function createBoundTopic(opened: OpenedTerminalSession, options: { agentId?: string; target?: HostConnectTarget; fromTerminal?: boolean; terminalOnly?: boolean }) {
   const agent = connectionAgent(options.agentId);
+  const initialChoice = getSettingsSnapshot().workspaceResources?.terminalAgents?.[opened.tabId];
   const result = (await window.electronAPI.invoke("chat:topics:create", {
     name: opened.title,
     agentId: agent.id,
@@ -134,6 +171,7 @@ async function createBoundTopic(opened: OpenedTerminalSession, options: { agentI
     origin: "terminal",
     terminalTabId: opened.tabId,
     terminalTarget: publicTerminalTarget(options.target),
+    terminalOnly: options.terminalOnly,
   })) as { ok?: boolean; topic?: ChatTopic; error?: string };
   if (!result?.ok || !result.topic) {
     throw new Error(result?.error || "创建对话失败");
@@ -141,25 +179,45 @@ async function createBoundTopic(opened: OpenedTerminalSession, options: { agentI
   window.dispatchEvent(new CustomEvent("chat:topics-changed"));
   await waitForTerminalTab(opened.tabId);
   await waitForChatTopic(result.topic.id);
-  if (options.forDiagnosis && getWorkspaceTabs().activeTabId !== `terminal:${opened.tabId}`) throw new Error("终端已切换");
+  if (options.fromTerminal && getWorkspaceTabs().activeTabId !== `terminal:${opened.tabId}`) throw new Error("终端已切换");
+  if (initialChoice !== getSettingsSnapshot().workspaceResources?.terminalAgents?.[opened.tabId]) throw new Error("终端智能体已切换");
+  rememberTerminalAssistant(opened.tabId, agent.id);
   return openTerminalPair(opened.tabId, result.topic.id);
 }
 
-export async function ensureBoundTopic(tabId: string) {
+const opening = new Map<string, Promise<{tabId: string; topicId: string}>>();
+
+export function ensureBoundTopic(tabId: string, { terminalOnly = false } = {}) {
+  const pending = opening.get(tabId);
+  if (pending) return pending;
+  const request = resolveTerminalChat(tabId, terminalOnly).finally(() => opening.delete(tabId));
+  opening.set(tabId, request);
+  return request;
+}
+
+async function resolveTerminalChat(tabId: string, terminalOnly: boolean) {
   const origin = getWorkspaceTabs().activeTabId;
+  const choice = getSettingsSnapshot().workspaceResources?.terminalAgents?.[tabId];
   const store = requireTopicCatalog(await window.electronAPI.invoke("chat:topics:list"));
   const { topic, ambiguous } = workspaceTerminalTopic(tabId, store.topics, "task");
   const current = getWorkspaceTabs().activeTabId;
+  if (choice !== getSettingsSnapshot().workspaceResources?.terminalAgents?.[tabId]) throw new Error("终端智能体已切换");
   if (origin && !current) throw new Error("终端已切换");
-  if (current && current !== `terminal:${tabId}` && current !== `chat:${topic?.id}`) throw new Error("终端已切换");
+  if (current && current !== `terminal:${tabId}` && current !== `chat:${topic?.id}`) {
+    const split = getWorkspaceTabs().split;
+    if (split?.leftTabId !== current || split.rightTabId !== `terminal:${tabId}`) throw new Error("终端已切换");
+    activateWorkspaceTab(`terminal:${tabId}`, { restoreHostSplit: false });
+  }
   if (!topic) {
     if (ambiguous) throw new Error("请先打开要使用的绑定对话");
     const group = getWorkspaceNav().terminal.groups.find(g => g.items.some(item => item.tabId === tabId));
     const target: HostConnectTarget | undefined = group?.hostId ? { kind: "host", hostId: group.hostId }
       : group?.quickHost ? { kind: "quick", host: group.quickHost }
       : group?.kind === "local" ? { kind: "local" } : undefined;
-    const ids = getSettingsSnapshot().workspaceResources?.bindings[`terminal:${tabId}`];
-    return createBoundTopic({ tabId, title: "终端排障" }, { forDiagnosis: true, target, agentId: ids?.length === 1 ? ids[0] : undefined });
+    const hostId = group?.kind === "local" ? "local" : group?.hostId;
+    const agent = terminalAssistant(getSettingsSnapshot(), tabId, hostId);
+    const title = group?.items.find(i => i.tabId === tabId)?.title || "终端对话";
+    return createBoundTopic({ tabId, title }, { fromTerminal: true, terminalOnly, target, agentId: agent?.id });
   }
   return openTerminalPair(tabId, topic.id);
 }

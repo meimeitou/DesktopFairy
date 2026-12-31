@@ -269,7 +269,9 @@
   color: #d0c8ff;
 }
 .terminal-instance > .terminal-command-bar > .tc-failure { color: #ff939f; }
-.tc-compose-toggle b { font-weight: 500; margin-inline: 4px; }
+.tc-compose-toggle .tc-agent-avatar { display: inline-flex; width: 18px; height: 18px; border-radius: 6px; overflow: hidden; flex: none; }
+.tc-agent-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.tc-compose-toggle b { max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; margin-inline: 4px; }
 .tc-compose-toggle kbd { font: inherit; font-size: 11px; }
 @container terminal-bar (max-width: 470px) {
   .tc-compose-toggle :is(b, kbd), .terminal-session-bar > small { display: none; }
@@ -305,8 +307,6 @@
 .terminal-session-bar .fw-toggle[aria-expanded=true] { background: #9381ff33; color: #d0c8ff; }
 .tc-popover .tc-failure, .tt-content .tc-failure { color: var(--rust); }
 .tc-reference summary { cursor: pointer; margin-bottom: 8px; }
-.terminal-instance > .terminal-session-bar > .termBind {color:#b6adff;gap:5px;font-size:12px;white-space:nowrap}
-@container (max-width: 465px) { .terminal-session-bar .termBind span {display:none} }
 .terminal-instance > .term-origin {
   order:-1;display:flex;align-items:center;gap:5px;min-width:0;flex:none;
   height:43px;color:#9ba5c3;margin:0 19px;border-bottom:1px solid #373c54;font-size:12px;

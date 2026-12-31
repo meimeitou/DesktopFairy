@@ -1,5 +1,4 @@
-import { Button } from "@cherrystudio/ui";
-import { Copy, MessageSquare, Sparkles } from "lucide-react";
+import { Bot, Copy, MessageSquare, Search, Sparkles } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 interface Props {
@@ -55,7 +54,10 @@ export default function TerminalSelectionTooltip({
   }, [x, y]);
 
   useEffect(() => {
-    const handleScroll = () => onClose();
+    const handleScroll = (event: Event) => {
+      if (event.target instanceof Node && ref.current?.contains(event.target)) return;
+      onClose();
+    };
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
@@ -76,27 +78,34 @@ export default function TerminalSelectionTooltip({
     <div
       ref={ref}
       className="terminal-selection-tooltip"
+      role="group"
+      aria-label="终端选区操作"
       style={{ left: pos.left, top: pos.top }}
     >
-      <Button variant="ghost" className="terminal-selection-tooltip-btn primary" onClick={onAsk}><Sparkles size={14}/>询问智能体</Button>
-      <Button variant="ghost" className="terminal-selection-tooltip-btn primary" onClick={onDiagnose} title="将选区加入排障草稿">排查选中内容</Button>
-      <Button variant="ghost" className="terminal-selection-tooltip-btn primary" onClick={onAddToChat} title="发送到 AI 助手输入框">
-        <MessageSquare size={13} />
-        <span>引用到当前对话</span>
-      </Button>
-      <Button variant="ghost" className="terminal-selection-tooltip-btn" onClick={onReference}>引用到智能体…</Button>
-      <div className="terminal-selection-tooltip-divider" />
+      <button type="button" className="terminal-context-menu-item" onClick={onAsk}>
+        <Sparkles size={16} />询问智能体
+      </button>
+      <button type="button" className="terminal-context-menu-item" onClick={onDiagnose} title="将选区加入排障草稿">
+        <Search size={16} />排查选中内容
+      </button>
+      <button type="button" className="terminal-context-menu-item" onClick={onAddToChat} title="发送到 AI 助手输入框">
+        <MessageSquare size={16} />引用到当前对话
+      </button>
+      <button type="button" className="terminal-context-menu-item" onClick={onReference}>
+        <Bot size={16} />引用到智能体…
+      </button>
+      <div className="terminal-context-menu-divider" />
       {/* 保留 xterm 焦点，避免向开启焦点上报的 TUI 发送失焦事件并触发重绘。 */}
-      <Button
-        variant="ghost"
-        className="terminal-selection-tooltip-btn"
+      <button
+        type="button"
+        className="terminal-context-menu-item"
         onMouseDown={(event) => event.preventDefault()}
         onClick={handleCopy}
         title="复制到剪贴板"
       >
         <Copy size={16} />
         <span>复制</span>
-      </Button>
+      </button>
     </div>
   );
 }

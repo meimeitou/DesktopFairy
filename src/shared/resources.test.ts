@@ -21,7 +21,7 @@ describe("workspace resources", () => {
     const { projects } = settings.workspaceResources;
     const partial = { projects } as AppSettings["workspaceResources"];
     expect(finalizeSettings({ ...DEFAULT_SETTINGS, workspaceResources: partial }).workspaceResources)
-      .toEqual({ projects, bindings: {}, associations: {}, pins: {} });
+      .toEqual({ projects, terminalAgents: {}, bindings: {}, associations: {}, pins: {} });
   });
 
   it("shows hosts without requiring an open terminal, and keeps a single row per session", () => {
@@ -37,11 +37,12 @@ describe("workspace resources", () => {
   it("keeps independent agent selections and never reinterprets a removed project as a local target", () => {
     const data = resourceData(settings);
     const before = resourceCatalog(settings,terminal,()=>"ssh_one");
-    expect([before.projects[0], before.hosts[1], before.terminals[0]].map(r=>data.bindings[keyOf(r)])).toEqual([["a"],["b"],["c"]]);
+    expect([before.projects[0], before.hosts[1], before.terminals[0]].map(r=>data.bindings[keyOf(r)])).toEqual([["a"],["b"],undefined]);
     const after = removeProject(data,"p");
     expect(after.projects).toEqual([]);
     expect(after.associations).toEqual({});
-    expect(after.bindings).toEqual({"host:s":["b"],"terminal:t":["c"]});
+    expect(after.bindings).toEqual({"host:s":["b"]});
+    expect(after.terminalAgents).toEqual({t:"c"});
     expect(after.pins.topic).toEqual(data.pins.topic);
     expect(data.projects).toHaveLength(1);
     const orphan = resourceCatalog({...settings,sshHosts:[]},terminal,()=>undefined);

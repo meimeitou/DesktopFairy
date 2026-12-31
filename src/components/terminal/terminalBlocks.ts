@@ -46,6 +46,12 @@ export class TerminalBlocks {
   private readonly disposables: IDisposable[];
   readonly term: Terminal;
   assist?: import("./TerminalAssist").AssistController;
+  assistPending = false;
+  setAssistPending(value: boolean) {
+    if (this.assistPending === value) return;
+    this.assistPending = value;
+    this.notify();
+  }
   registerAssist(controller: NonNullable<TerminalBlocks["assist"]>) {
     this.assist = controller;
     return () => { if (this.assist === controller) this.assist = undefined; };

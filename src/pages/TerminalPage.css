@@ -861,23 +861,6 @@
   z-index: 49;
 }
 
-.terminal-selection-tooltip {
-  position: absolute;
-  display: inline-flex;
-  align-items: stretch;
-  flex-wrap: wrap;
-  max-width: calc(100% - 16px);
-  gap: 0;
-  padding: 4px;
-  background: var(--content-bg);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-base);
-  box-shadow: var(--shadow-lg);
-  user-select: none;
-  z-index: 30;
-  animation: terminal-tooltip-in 0.12s ease-out;
-}
-
 @keyframes terminal-tooltip-in {
   from {
     opacity: 0;
@@ -889,52 +872,30 @@
   }
 }
 
-.terminal-selection-tooltip-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 5px 10px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--bone-300);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background 0.12s, color 0.12s;
-  white-space: nowrap;
+.terminal-selection-tooltip {
+  position: absolute;
+  z-index: 30;
+  box-sizing: border-box;
+  width: min(196px, 100% - 16px);
+  max-height: calc(100% - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
-.terminal-selection-tooltip-btn:hover {
-  background: var(--persimmon-soft);
-  color: var(--bone-100);
-}
-
-.terminal-selection-tooltip-btn.primary {
-  color: var(--persimmon-bright);
-}
-
-.terminal-selection-tooltip-btn.primary:hover {
-  background: color-mix(in srgb, var(--persimmon) 28%, transparent);
-}
-
-.terminal-selection-tooltip-divider {
-  width: 1px;
-  background: var(--hairline-strong);
-  margin: 2px 0;
-}
-
-/* 右键上下文菜单 — 与 .terminal-selection-tooltip 同一视觉语汇。 */
 .terminal-context-menu {
   position: fixed;
   min-width: 218px;
+  z-index: 50;
+}
+
+.terminal-selection-tooltip,
+.terminal-context-menu {
   padding: 6px;
   background: var(--content-bg);
   border: 1px solid var(--hairline);
   border-radius: 13px;
   box-shadow: var(--shadow-lg);
   user-select: none;
-  z-index: 50;
   animation: terminal-tooltip-in 0.12s ease-out;
 }
 

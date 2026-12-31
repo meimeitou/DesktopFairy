@@ -28,6 +28,7 @@ export interface ResourceTarget {
 export interface ResourceData {
   projects: Project[];
   bindings: Record<string, string[]>;
+  terminalAgents?: Record<string, string>;
   associations: Record<string, string>;
   pins: Record<string, ResourceTarget>;
 }
@@ -41,9 +42,17 @@ export interface Resource extends ResourceTarget {
 
 export function resourceData(settings: Pick<AppSettings, "workspaceResources">): ResourceData {
   const data = settings.workspaceResources;
+  const bindings = { ...data?.bindings };
+  const terminalAgents = { ...data?.terminalAgents };
+  // Migrate old terminal bindings once. Host and project bindings remain independent.
+  for (const key of Object.keys(bindings)) {
+    if (!key.startsWith("terminal:")) continue;
+    if (bindings[key]?.[0]) terminalAgents[key.slice(9)] ??= bindings[key][0];
+    delete bindings[key];
+  }
   return {
+    terminalAgents, bindings,
     projects: Array.isArray(data?.projects) ? data.projects : [],
-    bindings: data?.bindings ?? {},
     associations: data?.associations ?? {},
     pins: data?.pins ?? {},
   };

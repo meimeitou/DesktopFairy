@@ -77,7 +77,7 @@ function useCursor(blocks: TerminalBlocks, active: boolean, pinned: boolean, dra
   return { anchor, echoed: !!draft && echo === draft };
 }
 
-function useSuggestions(blocks: TerminalBlocks, topicId: string | undefined, draft: Draft | undefined,
+function useSuggestions(blocks: TerminalBlocks, agentId: string | undefined, topicId: string | undefined, draft: Draft | undefined,
   prefs: TerminalAssistOptions, once: boolean) {
   const { sessionId, tabId } = blocks;
   const [found, setFound] = useState<{ draft: Draft; choices: Choice[]; waiting?: boolean; message?: string }>();
@@ -108,7 +108,7 @@ function useSuggestions(blocks: TerminalBlocks, topicId: string | undefined, dra
       sent = true;
       publish();
       try {
-        const response = await api.invoke("terminal:command:suggest", { ...target, topicId, mode: "complete", generationId,
+        const response = await api.invoke("terminal:command:suggest", { ...target, agentId, topicId, mode: "complete", generationId,
           epoch, question: value, confirmedContext: "{}" });
         if (response.kind === "command" && response.epoch === epoch && response.command.startsWith(value)) {
           suggestion = { command: response.command, suggestionId: response.suggestionId };
@@ -125,7 +125,7 @@ function useSuggestions(blocks: TerminalBlocks, topicId: string | undefined, dra
       clearTimeout(aiTimer);
       if (sent) void api.invoke("terminal:command:suggest_cancel", { ...target, generationId }).catch(() => {});
     };
-  }, [draft, prefs.ai, prefs.history, once, sessionId, tabId, topicId]);
+  }, [draft, prefs.ai, prefs.history, once, sessionId, tabId, topicId, agentId]);
   return found?.draft === draft ? found : undefined;
 }
 
@@ -157,7 +157,7 @@ export default function TerminalAssist({ blocks, active, prefs, agent, topicId }
   const editing = active && available && !request && !hidden && echoed && activity === "editing";
   const fix = editing && prefs.correction && draft?.undo == null ? correction(value) : undefined;
   const natural = editing && prefs.natural && /^[\p{Script=Han}].{2,}/u.test(value);
-  const candidates = useSuggestions(blocks, topicId, editing && !fix && !natural ? draft : undefined, prefs, once);
+  const candidates = useSuggestions(blocks, agent?.id, topicId, editing && !fix && !natural ? draft : undefined, prefs, once);
   const options = candidates?.choices ?? [];
   const list = query ? matchSlash(query) : [];
   const count = list.length || options.length;
@@ -262,6 +262,7 @@ export default function TerminalAssist({ blocks, active, prefs, agent, topicId }
   useEffect(() => {
     if (!active || (!query && !request && !confirmAI && !editing)) return;
     const outside = (e: PointerEvent) => {
+      if (blocks.assistPending && e.target instanceof Element && e.target.closest(".term-agent-toggle:disabled")) return;
       if (!anchor.current?.contains(e.target as Node)) close(false);
     };
     window.addEventListener("pointerdown", outside, true);

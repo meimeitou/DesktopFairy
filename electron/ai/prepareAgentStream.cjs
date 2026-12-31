@@ -59,7 +59,7 @@ function createAgentTextStream(ctx) {
 
     const terminalState = environment.getTerminalState ? await environment.getTerminalState() : null;
     abortIfNeeded(signal);
-    const resource = ctx.resourceTarget;
+    const resource = environment.terminalTarget ?? ctx.resourceTarget;
     const { toolDefinitions, promptToolNames, ...toolDeps } = buildAgentToolDeps({
       topicId,
       requestId,

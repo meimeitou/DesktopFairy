@@ -11,7 +11,6 @@ import {
   Plus,
   Search,
   Settings,
-  Settings2,
   SquareTerminal,
   Plug,
   Puzzle,
@@ -284,10 +283,7 @@ export default function AppRail({
                     </span>
                   </button>
                   )}
-                  <button type="button" className="app-rail-caret-btn" title="智能体设置" onClick={() => requestEditAgent(agent.id)}>
-                    <Settings2 size={14} />
-                  </button>
-                  {open && <button type="button" className="app-rail-caret-btn app-rail-agent-more"
+                  <button type="button" className="app-rail-caret-btn app-rail-agent-more"
                     aria-haspopup="menu" title="智能体操作" aria-label={agent.name + " 智能体操作"}
                     onClick={event => {
                       event.stopPropagation();
@@ -295,7 +291,7 @@ export default function AppRail({
                       setAgentMenu(prev => prev?.id === agent.id ? null : { id: agent.id, x: right, y: bottom });
                     }}>
                     <Ellipsis size={16} />
-                  </button>}
+                  </button>
                   <button
                     type="button"
                     className="app-rail-caret-btn"

@@ -19,7 +19,7 @@ import { getWorkspaceNav, subscribeWorkspaceNav, openWorkspaceSettings, publishT
 import { activateWorkspaceTab, getWorkspaceTabs, registerTerminalCloseHandler } from "../shared/workspaceTabs";
 import {
   connectHostWorkspace, insertTerminalSelection, openBoundHostSession, publicTerminalTarget,
-  workspaceTerminalTopic, type HostConnectTarget,
+  workspaceTerminalTopic, terminalAssistant, type HostConnectTarget,
 } from "../shared/hostWorkspace";
 import { chooseReferenceTarget } from "../shared/conversationReference";
 import { setTerminalSession } from "../shared/terminalSessionRegistry";
@@ -669,7 +669,7 @@ function TerminalInstance({
       <div className="terminal-viewport">
         <div ref={gutterRef} className="tc-gutter" role="group" aria-label="命令标记" />
         <div ref={terminalRef} className="terminal-xterm-host" />
-        {blocks && <TerminalAssist key={blocks.sessionId} blocks={blocks} active={visible && !reading}
+        {blocks && <TerminalAssist key={blocks.sessionId + ":" + agent?.id} blocks={blocks} active={visible && !reading}
           prefs={terminalSettings.assist ?? DEFAULT_TERMINAL_ASSIST} agent={agent} topicId={topicId}/>}
 
         {children}
@@ -684,7 +684,7 @@ function TerminalInstance({
         showHistory(false);
         xtermRef.current?.focus();
       }}/>}
-      {blocks && <TerminalCommandBar assistantName={agent?.name} analysis={terminalSettings.assist?.analysis ?? true} sessionLabel={sessionLabel} onSearch={onSearch}
+      {blocks && <TerminalCommandBar assistant={agent} analysis={terminalSettings.assist?.analysis ?? true} sessionLabel={sessionLabel} onSearch={onSearch}
         previous={archive ? () => { xtermRef.current?.blur(); showHistory(true); } : undefined} key={blocks.sessionId} blocks={blocks} visible={visible}
         focusTerminal={() => {
           if (sessionIdRef.current === blocks.sessionId && shellRef.current?.getClientRects().length) xtermRef.current?.focus();
@@ -915,14 +915,14 @@ export default function TerminalPage({
     pendingCommandMapRef.current.delete(id);
     discardDiagnosisText(id);
     forgetTerminalAgent(id);
-    if (getSettingsSnapshot().workspaceResources?.bindings[`terminal:${id}`] ||
+    if (getSettingsSnapshot().workspaceResources?.terminalAgents?.[id] ||
         getSettingsSnapshot().workspaceResources?.associations[id]) {
       updateResources(data => {
-        const bindings = { ...data.bindings };
+        const terminalAgents = { ...data.terminalAgents };
         const associations = { ...data.associations };
-        delete bindings[`terminal:${id}`];
+        delete terminalAgents[id];
         delete associations[id];
-        return { ...data,bindings,associations };
+        return { ...data,terminalAgents,associations };
       });
     }
     recoveredTabIds.current.delete(id);
@@ -1909,7 +1909,7 @@ export default function TerminalPage({
                 sshHost={tab.sshHost}
                 terminalSettings={settings.terminal}
                 topicId={topic?.id}
-                agent={settings.agents.find(a => a.id === (topic?.agentId ?? settings.workspaceResources?.bindings[`terminal:${tab.id}`]?.[0])) ?? getDefaultAssistant(settings)}
+                agent={terminalAssistant(settings, tab.id, tab.kind === "terminal" ? "local" : tab.sshHostId, topic?.agentId)}
                 onConnectionPhase={handleConnectionPhase}
                 onSessionReady={handleSessionReady}
                 onSessionEnd={handleSessionEnd}

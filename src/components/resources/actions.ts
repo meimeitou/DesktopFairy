@@ -2,8 +2,8 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { getChatAgents } from "../../shared/settings";
 import { setSettings, getSettingsSnapshot, useSettings, flushSettingsSave } from "../../shared/settingsStore";
 import { getWorkspaceNav, selectChatTopic, subscribeWorkspaceNav } from "../../shared/workspaceNav";
-import { openTerminalPair, requestOpenTerminalSession, waitForChatTopic, waitForTerminalTab } from "../../shared/hostWorkspace";
-import { openWorkspaceTab } from "../../shared/workspaceTabs";
+import { ensureBoundTopic, requestOpenTerminalSession, waitForChatTopic, waitForTerminalTab } from "../../shared/hostWorkspace";
+import { activateWorkspaceTab, openWorkspaceTab } from "../../shared/workspaceTabs";
 import { getTerminalSessionId, subscribeTerminalSessions } from "../../shared/terminalSessionRegistry";
 import { resourceCatalog, resourceData, keyOf, targetOf, type Resource, type ResourceData, type ResourceTarget } from "../../shared/resources";
 
@@ -39,6 +39,7 @@ export interface DialogState {
   action: Action;
   resource?: Resource;
   path?: string;
+  agentId?: string;
   x?: number;
   y?: number;
   error?: string;
@@ -68,10 +69,10 @@ function connectTarget(hostId: string) {
   return hostId === "local" ? { kind: "local" as const } : { kind: "host" as const, hostId };
 }
 
-export async function newTerminal(title: string, hostId: string, cwd: string, agents: string[], projectId?: string) {
+export async function newTerminal(title: string, hostId: string, cwd: string, projectId?: string) {
   const opened = await requestOpenTerminalSession(connectTarget(hostId), { title, cwd: cwd || undefined });
   updateResources(data => ({
-    ...data, bindings: { ...data.bindings, [`terminal:${opened.tabId}`]: agents },
+    ...data,
     associations: projectId ? { ...data.associations, [opened.tabId]: projectId } : data.associations,
   }));
   await waitForTerminalTab(opened.tabId);
@@ -79,17 +80,21 @@ export async function newTerminal(title: string, hostId: string, cwd: string, ag
 }
 
 export async function talk(r: Resource, agentId?: string) {
+  if (r.kind === "terminal") {
+    if (r.offline) return show("reconnect",r);
+    if (!r.sessionId || getTerminalSessionId(r.id) !== r.sessionId) throw new Error("终端会话已切换，请重新选择");
+    openWorkspaceTab("terminal", r.id, false);
+    activateWorkspaceTab(`terminal:${r.id}`, { restoreHostSplit: false });
+    await ensureBoundTopic(r.id, { terminalOnly: true });
+    return;
+  }
+  if (r.offline) throw new Error("操作对象不可用，请先重新连接");
   const settings = getSettingsSnapshot();
   const agents = getChatAgents(settings);
   const selected = agents.filter(a => resourceData(settings).bindings[keyOf(r)]?.includes(a.id));
   if (!agentId && selected.length !== 1) return show("choose", r);
   const agent = agentId ? agents.find(a => a.id === agentId) : selected[0];
   if (!agent) throw new Error("智能体已移除");
-  if (r.kind === "terminal" && r.offline) return show("reconnect",r);
-  if (r.offline) throw new Error("操作对象不可用，请先重新连接");
-  if (r.kind === "terminal") {
-    if (!r.sessionId || getTerminalSessionId(r.id) !== r.sessionId) throw new Error("终端会话已切换，请重新选择");
-  }
   const result = await window.electronAPI.invoke("chat:topics:create", {
     name: r.name+" · 对话", agentId: agent.id, chatMode: agent.chatMode, knowledgeBaseIds: agent.knowledgeBaseIds,
   }) as { ok: boolean; topic?: { id: string }; error?: string };
@@ -98,9 +103,7 @@ export async function talk(r: Resource, agentId?: string) {
   pinResource(id, targetOf(r));
   window.dispatchEvent(new CustomEvent("chat:topics-changed"));
   await Promise.all([waitForChatTopic(id), flushSettingsSave()]);
-  if (r.kind === "terminal" && getTerminalSessionId(r.id) === r.sessionId) {
-    openTerminalPair(r.id, id);
-  } else selectChatTopic(id);
+  selectChatTopic(id);
 }
 
 export interface Entry { name: string; directory: boolean; size?: number }

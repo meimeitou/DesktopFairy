@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, FolderGit2, Link2, Monitor, Server } from "lucide-react";
+import { ChevronDown, ChevronRight, FolderGit2, Monitor, Server } from "lucide-react";
 import { useResources, show, more, openResource } from "../resources/actions";
 import { registerTerminalTools, type ToolsPage } from "../../shared/terminalToolsSidebar";
 import TerminalToolsSidebar from "./TerminalToolsSidebar";
@@ -11,9 +11,11 @@ import { useConfirm } from "../../hooks/useConfirm";
 import { commandStatus as status, type TerminalBlocks } from "./terminalBlocks";
 import { locateBlock } from "../../shared/terminalBlockNavigation";
 import { useCallback, useLayoutEffect, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
-import { ChartNoAxesCombined, Search, CircleCheck, FolderOpen, History, KeyRound, Hand, ScanText, Stethoscope, Sparkles, Ellipsis, X } from "lucide-react";
+import { ChartNoAxesCombined, Search, CircleCheck, FolderOpen, History, KeyRound, Hand, ScanText, Stethoscope, Ellipsis, X } from "lucide-react";
 import { warning } from "@cherrystudio/ui";
-import { ensureBoundTopic } from "../../shared/hostWorkspace";
+import AgentAvatar from "../AgentAvatar";
+import type { AgentConfig } from "../../shared/agent";
+import { terminalAgentBusy, ensureBoundTopic } from "../../shared/hostWorkspace";
 import { boundedSnapshot, type TerminalSnapshot } from "../../shared/terminalContext";
 import { stageDiagnosis, type DiagnosisPreviewData } from "../../shared/terminalDiagnosis";
 import DiagnosisPreview from "./DiagnosisPreview";
@@ -24,8 +26,8 @@ const api = window.electronAPI;
 type Preview = DiagnosisPreviewData & { topicId: string; explain: boolean; resources: boolean };
 type Source = { kind: "resources"; sampledAt: number } | { kind: "commands"; commandIds: string[] } | { kind: "command"; commandId: string } | { kind: "screen" | "selection"; text: string; truncated: boolean };
 
-export default function TerminalCommandBar({ blocks, assistantName, analysis, visible, screen, focusTerminal, previous, sessionLabel, onSearch }: {
-  assistantName?: string;
+export default function TerminalCommandBar({ blocks, assistant, analysis, visible, screen, focusTerminal, previous, sessionLabel, onSearch }: {
+  assistant?: AgentConfig;
   analysis: boolean;
   sessionLabel: string;
   onSearch: () => void;
@@ -46,7 +48,7 @@ export default function TerminalCommandBar({ blocks, assistantName, analysis, vi
   const lastPage = useRef<ToolsPage>("files");
   const sftp = useRef<{leave: () => Promise<boolean>}>(null);
   const ssh = sessionId.startsWith("ssh_");
-  const { terminals, members, projects, hosts } = useResources();
+  const { terminals, nav, projects, hosts } = useResources();
   const terminal = terminals.find(t => t.id === tabId);
   const originHost = terminal && hosts.find(h => h.id === terminal.hostId);
   const originProject = terminal && projects.find(p => p.id === terminal.projectId);
@@ -297,8 +299,6 @@ export default function TerminalCommandBar({ blocks, assistantName, analysis, vi
       visible={visible} disabled={!!agent || password} compact={!!agent || password || !!selected || suggest || canReconnect}
       open={panel === "resources"} toggle={() => togglePanel("resources")}
       analyze={sampledAt => prepare({ kind: "resources", sampledAt })}/>}
-    {terminal && <button className="termBind" title="绑定智能体" onClick={() => show("link",terminal)}>
-      <Link2 size={15} /><span>{members(terminal).length ? "管理绑定" : "绑定智能体"}</span></button>}
     <button title="搜索终端 ⌘F" aria-label="搜索终端" onClick={onSearch}><Search size={16}/></button>
     {ssh ? <SftpPanel ref={sftp} slot={slot} open={tools === "files"} show={value => void changeTools(value ? "files" : undefined)}
       tabId={tabId} sessionId={sessionId} visible={visible} directoryRevision={state?.directoryRevision ?? 0}
@@ -358,10 +358,12 @@ export default function TerminalCommandBar({ blocks, assistantName, analysis, vi
       <button title="分析执行结果" onClick={() => { close(); blocks.assist?.open({ mode: "analyze", commandId: row.commandId }); }}>
         <ChartNoAxesCombined size={14}/>分析结果</button>}
     {!password && !agent && <button className="tc-compose-toggle" aria-label="生成命令" title="询问智能体或生成命令 ⌘I"
-      onClick={() => { close(); blocks.assist?.open({ mode: "ask" }); }}><Sparkles size={15}/><b>{assistantName || "智能体"}</b><kbd>⌘ I</kbd></button>}
-    {terminal && !password && !agent && <button className="term-agent-toggle" title="终端智能体" onClick={e => {
+      onClick={() => { close(); blocks.assist?.open({ mode: "ask" }); }}><AgentAvatar tile className="tc-agent-avatar" avatar={assistant?.avatar ?? ""} seed={assistant?.id}/><b>{assistant?.name || "智能体"}</b><kbd>⌘ I</kbd></button>}
+    {!password && !agent && <button className="term-agent-toggle" title="切换智能体" aria-label="切换智能体" aria-haspopup="menu"
+      disabled={blocks.assistPending || !!preview || terminalAgentBusy(nav.chat,tabId)} onClick={e => {
       const rect = e.currentTarget.getBoundingClientRect();
-      show("termAgents",terminal,{ x:rect.right-310,y:rect.top });
+      show("termAgents", terminal ?? { kind:"terminal", id:tabId, sessionId, hostId:"", name:sessionLabel, meta:"" },
+        { agentId:assistant?.id, x:rect.right-310, y:rect.top });
     }}><ChevronDown size={14}/></button>}
     {tools && host && <TerminalToolsSidebar host={host} page={tools} ssh={ssh} change={changeTools} slot={setSlot}>
       {tools === "files" && !ssh && <LocalFilesPanel tabId={tabId} sessionId={sessionId} visible={visible}

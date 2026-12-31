@@ -29,7 +29,7 @@ export default function TerminalCommandComposer({ blocks, close, request, agent,
   const [flags, setFlags] = useState({ selection: !!request.selection, recent: false, cwd: false });
   const [question, setQuestion] = useState(request.initial ?? prompts[mode] ?? "");
   const [payload] = useState(() => ({
-    tabId, sessionId, topicId, mode,
+    tabId, sessionId, topicId, agentId: agent?.id, mode,
     commandIds: request.commandId ? [request.commandId] :
       mode === "skill" ? [] : evidenceFor(mode, blocks.history).map(row => row.commandId),
   }));
@@ -47,6 +47,12 @@ export default function TerminalCommandComposer({ blocks, close, request, agent,
   const name = agent?.name || "智能体";
   const avatar = <AgentAvatar className="ta-face" avatar={agent?.avatar ?? ""} seed={agent?.id}/>;
   const missingEvidence = mode in prompts && !payload.commandIds.length;
+
+  useLayoutEffect(() => {
+    if (!pending) return;
+    blocks.setAssistPending(true);
+    return () => blocks.setAssistPending(false);
+  }, [blocks, pending]);
 
   useLayoutEffect(() => {
     if (!input.current || input.current.disabled) dialog.current?.focus({ preventScroll: true });

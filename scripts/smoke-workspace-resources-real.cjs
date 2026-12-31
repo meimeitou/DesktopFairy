@@ -8,6 +8,8 @@ const { readFileSync, writeFileSync, mkdirSync } = require('node:fs');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 
+// DF_SWITCH_ONLY=1 runs A → B → A in each shell without the project/host matrix.
+const switching = process.env.DF_SWITCH_ONLY === '1';
 const identities = [
   ['personal-assistant', '主机助手', 'HOST'],
   ['dev', '项目助手', 'PROJECT'],
@@ -50,11 +52,30 @@ function prepare(file, profile) {
   const tools = require('../electron/agentTools.cjs');
   const execute = tools.executeAgentTool;
   const turns = [];
+  const assists = [];
+  if (switching) {
+    const snapshot = require('../electron/settingsSnapshot.cjs');
+    const resolve = snapshot.resolveForSend;
+    const routes = new WeakMap();
+    snapshot.resolveForSend = payload => {
+      const result = resolve(payload);
+      if (result.apiConfig) routes.set(result.apiConfig,result.agentConfig.id);
+      return result;
+    };
+    const suggestions = require('../electron/ai/terminalSuggestion.cjs');
+    const generate = suggestions.generate;
+    suggestions.generate = async (config,input,signal) => {
+      assert.deepEqual(input.context,{});
+      assists.push(routes.get(config));
+      return generate(api,input,signal);
+    };
+  }
   pi.createPiAgentStream = async options => {
     const { toolDeps: deps } = options;
     assert.equal(options.apiConfig.modelName, 'fixture');
     const target = deps.resourceTarget;
     turns.push({
+      markers: JSON.stringify(options.messages).match(/DF_CHAT_[a-f0-9]{12}/g) || [],
       topic:deps.topicId, request:deps.requestId, agent:deps.agentConfig.id, target,
       signature: identities.find(([id,,sig]) => id === deps.agentConfig.id && options.systemPrompt.includes('识别码 '+sig))?.[2],
       session:deps.terminalSessionId, names:options.toolDefinitions.map(d=>d.function.name), calls:[],
@@ -86,18 +107,18 @@ function prepare(file, profile) {
       'bytes', event.output.length, 'denied', !!result.denied);
     return result;
   };
-  return {settings, run: ui => run(ui, turns)};
+  return {settings, run: ui => run(ui, turns, assists)};
 }
 
-async function run({dir, chat, evaluate, input, wait, click, until, press, field}, turns) {
+async function run({dir, chat, evaluate, input, wait, click, until, press, field}, turns, assists) {
   chat.setContentSize(1290,860);
   chat.show();
   const localDir = path.join(dir, 'probe-' + token());
   mkdirSync(localDir);
   writeFileSync(path.join(localDir, "README.md"), "Test resource");
-  const data = () => evaluate("import('/src/shared/settingsStore.ts').then(m=>m.getSettingsSnapshot().workspaceResources)");
+  const data = () => evaluate("JSON.parse(localStorage.getItem('da_settings')).workspaceResources");
   const tabs = () => evaluate("import('/src/shared/workspaceTabs.ts').then(m=>m.getWorkspaceTabs())");
-  const context = () => evaluate("document.querySelector('.resource-context .target')?.textContent.trim()");
+  const context = () => evaluate("document.querySelector('.resource-context .bound-terminal .cut, .resource-context .target:not(.bound-terminal)')?.textContent.trim()");
   const dock = '.chat-input-dock:has(.resource-context)';
   const byText = async (selector,text) => {
     const find = 'Array.from(document.querySelectorAll('+JSON.stringify(selector)+')).find(el=>el.offsetWidth && !el.disabled && (el.querySelector(".description > span") || el.querySelector("span.cut") || el).textContent.trim()==='+JSON.stringify(text)+')';
@@ -114,10 +135,14 @@ async function run({dir, chat, evaluate, input, wait, click, until, press, field
     const active = await tabs();
     const topic = (active.activeTabId.startsWith('chat:') ? active.activeTabId : active.split.leftTabId).slice(5);
     const pin = (await data()).pins[topic];
-    if (!label.startsWith('@')) assert.equal(pin?.id, target.id);
+    if (label === 'bound' && sessionId) {
+      const catalog = await evaluate("window.electronAPI.invoke('chat:topics:list')");
+      assert.equal(catalog.topics.find(t=>t.id===topic)?.terminalTabId,target.id);
+    } else if (!label.startsWith('@')) assert.equal(pin?.id, target.id);
     console.log('Test',label,name);
     assert.equal(await context(),name);
-    const prompt = (retry ? '上一轮没有调用工具，这次必须先调用 '+tool+'。' : '') +
+    const prompt = (target.marker ? '本轮对话测试编号 '+target.marker+'，不要将编号传入终端。' : '') +
+      (retry ? '上一轮没有调用工具，这次必须先调用 '+tool+'。' : '') +
       '请在选中的操作对象上使用工具执行下列命令（原样传入一条 command），我需要实时结果。'+
       '先调用工具，等工具返回后再输出你的识别码和全部标准输出。不要预测或引用旧值。\n'+command;
     await evaluate(`(()=>{const el=document.querySelector("${dock} textarea");el.focus();Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(el,${JSON.stringify(prompt)});el.dispatchEvent(new Event("input",{bubbles:true}))})()`);
@@ -174,7 +199,7 @@ async function run({dir, chat, evaluate, input, wait, click, until, press, field
     if (!response.includes(signature)) console.log('  agent ID and system prompt verified, model omitted text signature');
     assert.equal(turns.length,before+1);
     assert.deepEqual((await data()).pins[topic],pin);
-    assert.equal(await context(),pin?.name || '选择主机、项目或终端');
+    assert.equal(await context(),label === 'bound' && sessionId ? name : pin?.name || '选择主机、项目或终端');
     console.log('PASS',label,name,signature,tool);
   }
   async function mention(target) {
@@ -193,6 +218,106 @@ async function run({dir, chat, evaluate, input, wait, click, until, press, field
     const title = remote ? 'RemoteLinux' : '本机';
     const host = {kind:'host', name:title, id:hostId, hostId, command:'uname -s; date +%s', expected:remote?'Linux':'Darwin'};
     await byText('.hRow .rmain',title);
+    if (switching) {
+      await press('新建终端','.resource');
+      const name = remote ? 'RemoteSwitch' : 'LocalSwitch';
+      await field('终端名称',name);
+      await press('创建终端','.dialog');
+      const toggle = '.terminal-instance.active .term-agent-toggle';
+      await wait(async()=> (await tabs()).activeTabId.startsWith('terminal:'),'terminal opened');
+      await until(toggle);
+      const id = (await tabs()).activeTabId.slice(9);
+      const session = () => evaluate(`import('/src/shared/terminalSessionRegistry.ts').then(m=>m.getTerminalSessionId('${id}'))`);
+      const sessionId = await wait(session,'live shell');
+      const state = () => evaluate(`window.electronAPI.invoke('terminal:command:state',${JSON.stringify({tabId:id,sessionId})})`);
+      await wait(async()=> (await state()).activity==='ready','prompt');
+      const expected = token();
+      await input({sessionId},variable+'='+expected+'\r');
+      await wait(async()=> (await state()).latest && (await state()).activity==='ready','set shell marker');
+      const topics = new Map();
+      const markers = [];
+      const panel = '.terminal-instance.active .ta-panel';
+      const keys = async text => {
+        await evaluate("document.querySelector('.terminal-instance.active .xterm textarea').focus()");
+        const debug = chat.webContents.debugger;
+        if (!debug.isAttached()) debug.attach('1.3');
+        for (const key of text) {
+          const code = key==='/' ? 'Slash' : key===' ' ? 'Space' : key==='-' ? 'Minus' : 'Key'+key.toUpperCase();
+          const windowsVirtualKeyCode = key==='/' ? 191 : key==='-' ? 189 : key.toUpperCase().charCodeAt(0);
+          for (const type of ['keyDown','keyUp']) await debug.sendCommand('Input.dispatchKeyEvent',{
+            type, key, code, windowsVirtualKeyCode, text:type==='keyDown'?key:''
+          });
+        }
+      };
+      const catalog = () => evaluate("window.electronAPI.invoke('chat:topics:list').then(s=>s.topics)");
+      for (const agent of [2,1,2]) {
+        const [agentId,agentName] = identities[agent];
+        const before = await catalog();
+        await click(toggle);
+        await byText('.pop-termAgent [role=menuitemradio]',agentName);
+        assert.equal((await data()).terminalAgents[id],agentId);
+        assert.equal(await session(),sessionId);
+        assert.equal((await catalog()).length,before.length);
+        const count = assists.length;
+        if (agent===1) {
+          await keys('/');
+          await until(panel+' .ta-first');
+          for (const type of ['keyDown','keyUp']) chat.webContents.sendInputEvent({type,keyCode:'Space'});
+        } else await click('.terminal-instance.active .tc-compose-toggle');
+        await until(panel+' [aria-label="命令需求"]');
+        await field('命令需求','用一句中文解释 pwd 的用途，不要生成命令。');
+        await press('生成',panel);
+        await until(toggle+':disabled');
+        await until(panel+' .ta-card p');
+        assert.equal(assists[count],agentId,'selected assistant model route');
+        assert.match(await evaluate(`document.querySelector('${panel} .ta-card').innerText`),/目录|路径/);
+        await click(panel+' .ta-close');
+        await until(toggle+':enabled');
+        await click(toggle);
+        await until('.pop-termAgent [aria-checked=true]');
+        await press('使用当前智能体打开对话','.pop-termAgent');
+        const topic = await wait(async()=>{
+          const pair = (await tabs()).split;
+          if (pair?.rightTabId!=='terminal:'+id || await context()!==name) return;
+          return (await catalog()).find(t=>t.terminalTabId===id && 'chat:'+t.id===pair.leftTabId && t.agentId===agentId);
+        },'selected terminal chat');
+        if (topics.has(agent)) assert.equal(topic.id,topics.get(agent));
+        else assert(![...topics.values()].includes(topic.id));
+        topics.set(agent,topic.id);
+        const marker = 'DF_CHAT_'+token();
+        markers.push({marker,agent});
+        await send({kind:'terminal',id,name,hostId,sessionId,expected,command:echo,marker},agent,'bound');
+        const history = JSON.stringify((await read(topic.id)).messages);
+        const piHistory = readFileSync(require('../electron/ai/piChatPaths.cjs').piSessionPath(topic.id),'utf8');
+        for (const entry of markers) {
+          assert.equal(piHistory.includes(entry.marker),entry.agent===agent,'Pi JSONL isolation');
+          assert.equal(history.includes(entry.marker),entry.agent===agent,'saved message isolation');
+          assert.equal(turns.at(-1).markers.includes(entry.marker),entry.agent===agent,'Pi input isolation');
+        }
+      }
+      // No generated text is executed. Discard both drafts before leaving this terminal.
+      for (const draft of ['gti --version','git sta']) {
+        await keys(draft);
+        if (draft.startsWith('gti')) {
+          await until(panel+' .ta-diff');
+          await press('应用修正',panel);
+          await press('撤销',panel);
+          await until(panel+' .ta-diff');
+        } else {
+          await press('AI 补全一次',panel);
+          await press('生成补全建议',panel);
+          await until(panel+' .ta-completions .ta-item code');
+          assert.match(await evaluate(`document.querySelector('${panel} .ta-completions .ta-item code').textContent`),/^git status/);
+          assert.equal(assists.at(-1),'ops');
+        }
+        await input({sessionId},'\x03');
+        await wait(async()=> (await state()).activity==='ready','discard draft');
+      }
+      assert.equal((await catalog()).filter(t=>t.terminalTabId===id).length,2);
+      assert.equal(await session(),sessionId);
+      console.log('PASS',name,'A/B/A transcript isolation, original topic and live shell restored');
+      continue;
+    }
     await press('绑定智能体','.resource');
     await byText('.memberChoice',identities[0][1]);
     await press('保存绑定','.dialog');
@@ -220,9 +345,8 @@ async function run({dir, chat, evaluate, input, wait, click, until, press, field
     await press('新建终端','.resource');
     const shellName = remote ? 'LinuxShell' : 'MacShell';
     await field('终端名称',shellName);
-    await press(identities[2][1],'.selectPeople');
     await press('创建终端','.dialog');
-    await until('.terminal-instance.active .termBind');
+    await until('.terminal-instance.active .term-agent-toggle');
     const tabId = (await tabs()).activeTabId.slice(9);
     const sessionId = await wait(()=>evaluate(`import('/src/shared/terminalSessionRegistry.ts').then(m=>m.getTerminalSessionId('${tabId}'))`),'live terminal');
     const state = ()=>evaluate(`window.electronAPI.invoke('terminal:command:state',${JSON.stringify({tabId,sessionId})})`);
@@ -231,7 +355,9 @@ async function run({dir, chat, evaluate, input, wait, click, until, press, field
     const mark = token();
     await input({sessionId},variable+'='+mark+'\r');
     await wait(async()=> (await state()).latest && await ready(),'set shell-local variable');
-    assert.deepEqual((await data()).bindings['terminal:'+tabId],[identities[2][0]]);
+    await click('.terminal-instance.active .term-agent-toggle');
+    await byText('.pop-termAgent [role=menuitemradio]',identities[2][1]);
+    assert.equal((await data()).terminalAgents[tabId],identities[2][0]);
     const terminal = {kind:'terminal',name:shellName,id:tabId,hostId,command:echo,expected:mark,sessionId};
     await click('.terminal-instance.active [title="终端菜单"]');
     await press('使用智能体打开对话','.float');
@@ -239,6 +365,7 @@ async function run({dir, chat, evaluate, input, wait, click, until, press, field
     await send(terminal,2,'bound');
     resources.push({host,project,terminal});
   }
+  if (switching) return;
   const [mac,linux] = resources;
   await byText('.pRow .rmain',mac.project.name);
   await press('新对话','.resource');

@@ -140,7 +140,7 @@ function registerCommandActions(ipc, service, owned) {
       assertSingleLine(question);
     }
     const settings = require('./settingsSnapshot.cjs');
-    const id = (topicId && service.getTopic(topicId)?.agentId) || settings.getSnapshot()?.activeChatAgentId;
+    const id = (topicId && service.getTopic(topicId)?.agentId) || input.agentId || settings.getSnapshot()?.activeChatAgentId;
     const { apiConfig, error } = settings.resolveForSend({ agentConfig: { id } });
     if (!apiConfig) throw new Error(error || '请先设置智能体模型');
     const epoch = session.inputEpoch ?? 0;

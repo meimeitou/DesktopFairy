@@ -1,6 +1,11 @@
 import type { AgentSessionState } from "./agentSession";
 import type { ResourceTarget } from "./resources";
 
+/** A terminal selection belongs to one live shell, even when its tab reconnects. */
+export function expiredTerminalTarget(target: ResourceTarget | undefined, sessionFor: (id: string) => string | undefined) {
+  return target?.kind === "terminal" && (!target.sessionId || sessionFor(target.id) !== target.sessionId);
+}
+
 export type ResourceChoice =
   | { kind: "pick" | "once" | "pin"; target: ResourceTarget }
   | { kind: "clear" };

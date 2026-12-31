@@ -123,7 +123,7 @@ import { prepareSkillInvocation, type SkillResendOptions } from "../shared/skill
 
 import { failure, pinResource, talk } from "../components/resources/actions";
 import { resourceData, kindName } from "../shared/resources";
-import { changeResourceScope, resourceForRequest, resourceSelection } from "../shared/agentResourceScope";
+import { changeResourceScope, expiredTerminalTarget, resourceForRequest, resourceSelection } from "../shared/agentResourceScope";
 
 type SendResendOptions = SkillResendOptions & {
   resendAttachments?: ChatAttachment[];
@@ -330,6 +330,28 @@ export default function ChatPage({
     },
     [syncStreamingFlag],
   );
+
+  // Reconcile restored pins at startup and release expired selections in background chats too.
+  useEffect(() => {
+    const reconcile = () => {
+      setSettings(prev => {
+        const data = prev.workspaceResources;
+        if (!data?.pins) return prev;
+        const stale = Object.keys(data.pins).filter(id => expiredTerminalTarget(data.pins[id], getTerminalSessionId));
+        if (!stale.length) return prev;
+        const pins = { ...data.pins };
+        for (const id of stale) delete pins[id];
+        return { ...prev, workspaceResources: { ...data, pins } };
+      });
+      for (const [id, state] of Object.entries(topicStatesRef.current)) {
+        if (expiredTerminalTarget(state.resourceDraft, getTerminalSessionId)) {
+          patchTopicState(id, prev => ({ ...prev, resourceDraft: undefined }), { forceReact: true });
+        }
+      }
+    };
+    reconcile();
+    return subscribeTerminalSessions(reconcile);
+  }, [chatSettings.workspaceResources?.pins, patchTopicState]);
 
   /** Active chat agent (falls back to first non-terminal agent). */
   const activeAgent =

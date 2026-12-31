@@ -56,6 +56,18 @@ done
     assert.equal(selected.split("\n")[1], before[start + 1]);
     await evaluate("window.copied = null");
     await delay(200); // Wait for the tooltip's position and animation to settle.
+    const menu = await evaluate(`(() => {
+      const el = document.querySelector('.terminal-selection-tooltip');
+      const bounds = el.offsetParent.getBoundingClientRect();
+      const rect = el.getBoundingClientRect();
+      const items = Array.from(el.querySelectorAll('button'), b => b.getBoundingClientRect());
+      return {
+        count: items.length,
+        vertical: items.every((r, i) => r.left === items[0].left && (!i || r.top >= items[i - 1].bottom)),
+        inside: rect.left >= bounds.left && rect.right <= bounds.right && rect.top >= bounds.top && rect.bottom <= bounds.bottom,
+      };
+    })()`);
+    assert.deepEqual(menu, { count: 5, vertical: true, inside: true });
     const copy = await point('.terminal-selection-tooltip [title="复制到剪贴板"]', 0);
     await mouse("mouseMoved", copy, 0);
     await mouse("mousePressed", copy, 1);

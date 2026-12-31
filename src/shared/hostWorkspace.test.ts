@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { boundTerminalHostInfo, boundTerminalLabel, formatBoundTerminalHost } from "./hostWorkspace";
+import type { AppSettings } from "./settings";
+import { terminalAssistant, boundTerminalHostInfo, boundTerminalLabel, formatBoundTerminalHost } from "./hostWorkspace";
 
 describe("boundTerminalLabel", () => {
   it("returns 本机 for a local terminal group", () => {
@@ -40,5 +41,29 @@ describe("formatBoundTerminalHost", () => {
     expect(formatBoundTerminalHost(boundTerminalHostInfo("tab-3", [
       { kind: "quick", label: "yin@example:2222", meta: "", items: [{ tabId: "tab-3" }] },
     ]))).toBe("yin@example:2222");
+  });
+});
+
+describe("terminalAssistant", () => {
+  const settings = {
+    agents: ["default","host","project","chosen"].map(id => ({ id })),
+    activeChatAgentId: "default",
+    workspaceResources: {
+      projects: [{ id: "p", hostId: "local" }],
+      associations: { a: "p", b: "p", remote: "p" },
+      bindings: { "project:p": ["gone","project"], "host:local": ["host"] },
+      terminalAgents: { a: "chosen", b: "deleted" },
+    },
+  } as unknown as AppSettings;
+
+  it("keeps explicit choices per shell and skips removed agents", () => {
+    expect(terminalAssistant(settings,"a","local","host").id).toBe("chosen");
+    expect(terminalAssistant(settings,"b","local").id).toBe("project");
+    expect(terminalAssistant(settings,"other","local").id).toBe("host");
+    expect(terminalAssistant(settings,"remote","ssh").id).toBe("default");
+  });
+
+  it("keeps a restored conversation ahead of inherited defaults", () => {
+    expect(terminalAssistant(settings,"other","local","chosen").id).toBe("chosen");
   });
 });

@@ -161,7 +161,6 @@
 .ta-spin { animation: ta-spin 1s linear infinite; }
 .terminal-assist-settings > small { color: var(--bone-500); }
 .tc-compose-toggle b { max-width: 94px; text-overflow: ellipsis; overflow: hidden; }
-.terminal-viewport .terminal-selection-tooltip { flex-wrap: wrap; max-width: calc(100% - 16px); }
 @keyframes ta-spin { to { transform: rotate(360deg); } }
 @keyframes ta-in { from { opacity: .5; transform: translateY(-3px); } }
 @container assist (max-width: 420px) {
