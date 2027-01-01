@@ -66,14 +66,16 @@ function pickUpdateAsset(assets, version) {
 }
 
 function resolveAppBundle(execPath) {
-  const resolved = path.resolve(String(execPath || ''));
-  const macosDir = path.dirname(resolved);
-  const contentsDir = path.dirname(macosDir);
-  const bundle = path.dirname(contentsDir);
+  // A macOS app bundle always uses POSIX paths, even on a Windows build host.
+  const { resolve, dirname, basename } = path.posix;
+  const resolved = resolve(String(execPath || ''));
+  const macosDir = dirname(resolved);
+  const contentsDir = dirname(macosDir);
+  const bundle = dirname(contentsDir);
   if (
-    path.basename(macosDir) === 'MacOS'
-    && path.basename(contentsDir) === 'Contents'
-    && path.basename(bundle) === APP_BUNDLE_NAME
+    basename(macosDir) === 'MacOS'
+    && basename(contentsDir) === 'Contents'
+    && basename(bundle) === APP_BUNDLE_NAME
   ) {
     return bundle;
   }
