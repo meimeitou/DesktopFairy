@@ -1,5 +1,17 @@
 # DesktopFairy 更新日志
 
+## [v0.11.0](https://github.com/meimeitou/DesktopFairy/releases/tag/v0.11.0)
+
+### Windows 与 macOS
+
+- Windows x64 和 macOS Apple Silicon 现在共用一个下载页。Windows 提供当前用户安装包和 SHA-256 校验文件，macOS 继续提供 DMG、ZIP 和 Homebrew 安装方式。
+- Windows 支持桌宠、聊天、划词、截图与 OCR。默认按 `Ctrl+Alt+R` 显示或隐藏对话窗口。
+- Windows 可通过 SSH 连接远程主机，支持私钥、跳板机和 SFTP 文件传输。本机项目和文件管理可用，暂不提供本机终端。
+
+### 终端助手
+
+- 修复助手浮窗中的文字无法拖选的问题。现在可以只选取需要的回答或命令，按 `⌘C`（macOS）或 `Ctrl+C`（Windows）复制。
+
 ## [v0.10.2](https://github.com/meimeitou/DesktopFairy/releases/tag/v0.10.2)
 
 ### 终端与智能体

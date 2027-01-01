@@ -5,73 +5,133 @@ on:
     tags:
       - "v*"
 
+permissions:
+  contents: read
+
 jobs:
-  build:
+  macos:
+    name: macOS arm64
     runs-on: macos-latest
-    permissions:
-      contents: write
-
+    outputs:
+      version: ${{ steps.metadata.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
         with:
           node-version: 22.20.0
           cache: npm
-
+      - name: Validate release tag
+        id: metadata
+        run: |
+          version=$(node -p "require('./package.json').version")
+          test "$GITHUB_REF" = "refs/tags/v$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Install dependencies
         run: |
           npm ci --engine-strict
           npm exec --no -- install-electron
-
       - name: Run tests
         run: npm test
-
-      - name: Build ad-hoc DMG
+      - name: Build ad-hoc DMG and ZIP
         run: make build-adhoc
-
-      - name: Get version
-        id: version
-        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+      - uses: actions/upload-artifact@v6
         with:
-          name: "DesktopFairy v${{ steps.version.outputs.version }}"
-          body: |
-            ## Install via Homebrew
+          name: DesktopFairy-macos-arm64
+          path: |
+            release/DesktopFairy-${{ steps.metadata.outputs.version }}-arm64.dmg
+            release/DesktopFairy-${{ steps.metadata.outputs.version }}-arm64.zip
+          if-no-files-found: error
+          compression-level: 0
 
-            ```bash
-            brew tap meimeitou/tap
-            brew install --cask desktopfairy
-            ```
+  windows:
+    uses: ./.github/workflows/windows-build.yml
+    with:
+      mode: ${{ vars.WINDOWS_SIGNED == 'true' && 'signed' || 'preview' }}
+    secrets:
+      WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+      WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
 
-            ## Manual install
-
-            Download the DMG below, open it, and drag DesktopFairy.app to Applications.
-
-            > **Note**: This build is ad-hoc signed (no Apple Developer certificate).
-            > If macOS blocks the app, run:
-            > ```
-            > sudo xattr -dr com.apple.quarantine /Applications/DesktopFairy.app
-            > ```
-          files: |
-            release/DesktopFairy-${{ steps.version.outputs.version }}-arm64.dmg
-            release/DesktopFairy-${{ steps.version.outputs.version }}-arm64.zip
-          draft: false
-          prerelease: false
-
-      - name: Update homebrew tap
+  publish:
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      dmg_sha256: ${{ steps.verify.outputs.dmg_sha256 }}
+    env:
+      VERSION: ${{ needs.macos.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: CHANGELOG.md
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: DesktopFairy-macos-arm64
+          path: release
+      - uses: actions/download-artifact@v7
+        with:
+          name: ${{ needs.windows.outputs.artifact }}
+          path: release
+      - name: Verify versions and packages
+        id: verify
+        working-directory: release
         env:
-          TAP_TOKEN: ${{ secrets.TAP_TOKEN }}
+          WINDOWS_VERSION: ${{ needs.windows.outputs.version }}
         run: |
-          VERSION="${{ steps.version.outputs.version }}"
-          DMG="release/DesktopFairy-${VERSION}-arm64.dmg"
-          SHA256=$(shasum -a 256 "$DMG" | awk '{print $1}')
+          set -euo pipefail
+          test "$GITHUB_REF_NAME" = "v$VERSION"
+          test "$WINDOWS_VERSION" = "$VERSION"
+          mac="DesktopFairy-$VERSION-arm64"
+          exe="DesktopFairy-$VERSION-win-x64-setup.exe"
+          for file in "$mac.dmg" "$mac.zip" "$exe" "$exe.sha256"; do
+            test -s "$file"
+          done
+          test "$(sha256sum "$exe")" = "$(cat "$exe.sha256")"
+          echo "dmg_sha256=$(sha256sum "$mac.dmg" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Publish macOS and Windows together
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          WINDOWS_SIGNED: ${{ vars.WINDOWS_SIGNED == 'true' }}
+        run: |
+          set -euo pipefail
+          awk -v heading="## [$GITHUB_REF_NAME]" '
+            /^## / { if (found) exit; found = index($0, heading) == 1 }
+            found && !/^## / { print }
+          ' CHANGELOG.md > notes.md
+          cat >> notes.md <<EOF
+          ### 安装
 
-          git clone "https://x-access-token:${TAP_TOKEN}@github.com/meimeitou/homebrew-tap.git" tap
-          cd tap
-          sed -i '' \
+          - **macOS · Apple Silicon**　下载 DMG，将 DesktopFairy 拖入「应用程序」。也可运行 \`brew install --cask meimeitou/tap/desktopfairy\`。应用采用 ad-hoc 签名。
+          - **Windows · x64**　下载 \`DesktopFairy-$VERSION-win-x64-setup.exe\`，使用同名 \`.sha256\` 文件核对校验值。支持 SSH 和 SFTP，暂不提供本机终端。
+          EOF
+          if [ "$WINDOWS_SIGNED" != true ]; then
+            echo '  本次 EXE 未签名，Windows 可能提示发布者未知。更新前请从托盘退出，再手动覆盖安装。' >> notes.md
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "DesktopFairy $GITHUB_REF_NAME" --notes-file notes.md \
+            "release/DesktopFairy-$VERSION-arm64.dmg" "release/DesktopFairy-$VERSION-arm64.zip" \
+            "release/DesktopFairy-$VERSION-win-x64-setup.exe" "release/DesktopFairy-$VERSION-win-x64-setup.exe.sha256"
+
+  homebrew:
+    needs: [macos, publish]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: meimeitou/homebrew-tap
+          token: ${{ secrets.TAP_TOKEN }}
+      - name: Update Homebrew cask
+        env:
+          VERSION: ${{ needs.macos.outputs.version }}
+          SHA256: ${{ needs.publish.outputs.dmg_sha256 }}
+        run: |
+          set -euo pipefail
+          test "${#SHA256}" = 64
+          sed -i \
             -e "s/^  version \".*\"/  version \"${VERSION}\"/" \
             -e "s/^  sha256 .*/  sha256 \"${SHA256}\"/" \
             Casks/desktopfairy.rb

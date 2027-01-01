@@ -326,7 +326,10 @@ export default function TerminalAssist({ blocks, active, prefs, agent, topicId }
   const ghost = complete?.command.slice(value.length);
   const action = fix ? "修正" : ghost ? "接受" : "";
   return <div ref={anchor} className="ta-anchor" style={{ fontFamily: term.options.fontFamily, fontSize: term.options.fontSize }}
-    onMouseDown={e => { if (!(e.target instanceof HTMLInputElement)) e.preventDefault(); }}>
+    onMouseDown={e => {
+      // Keep focus for terminal suggestions and buttons, but allow native text selection in the dialog.
+      if (!request || (e.target instanceof Element && e.target.closest("button"))) e.preventDefault();
+    }}>
     {query && <div className="ta-prefix">{query}<i/></div>}
     {ghost && <div className="ta-ghost">{ghost}</div>}
     {fix && <div className="ta-mark" style={{ width: "calc(var(--ta-cell) * " + fix.word.length + ")",

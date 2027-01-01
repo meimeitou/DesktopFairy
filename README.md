@@ -1,6 +1,6 @@
 # DesktopFairy
 
-DesktopFairy 是一款基于 Pi Coding Agent 的 macOS 应用。你可以让智能体查阅网页、整理本地笔记，也可以把对话绑定到本机或 SSH 终端，**在左侧描述任务，在右侧查看命令和输出**，随时接手操作。
+DesktopFairy 是一款基于 Pi Coding Agent 的桌面智能体应用，支持 **macOS（Apple Silicon）和 Windows（x64）**。你可以让智能体查阅网页、整理本地笔记，或通过 SSH 连接远程主机，**在左侧描述任务，在右侧查看命令和输出**，随时接手操作。macOS 还支持本机终端。
 
 [下载安装包](https://github.com/meimeitou/DesktopFairy/releases/latest) · [快速上手](#快速上手) · [桌面智能体](#桌面智能体) · [选择操作对象](#选择操作对象) · [智能体终端](#智能体终端) · [Pi 插件与共享记忆](#pi-插件与共享记忆) · [执行模式](#执行模式) · [更新日志](CHANGELOG.md) · [开发](#开发)
 
@@ -11,7 +11,28 @@ DesktopFairy 是一款基于 Pi Coding Agent 的 macOS 应用。你可以让智�
 
 ## 安装
 
-支持 Apple Silicon Mac。可从 [GitHub Releases](https://github.com/meimeitou/DesktopFairy/releases/latest) 下载 `DesktopFairy-*-arm64.dmg`，打开后将应用拖入「应用程序」，也可以通过 Homebrew 安装。
+从 [GitHub Releases 最新版](https://github.com/meimeitou/DesktopFairy/releases/latest) 的 Assets 中选择对应安装包。
+
+| 系统 | 安装包 | 终端支持 |
+| --- | --- | --- |
+| macOS · Apple Silicon | `DesktopFairy-版本号-arm64.dmg` | 本机终端、SSH、SFTP |
+| Windows · x64 | `DesktopFairy-版本号-win-x64-setup.exe` | SSH、SFTP，暂不支持本机终端 |
+
+### Windows 安装与更新
+
+下载 EXE 和同名的 `.sha256` 校验文件。在下载目录打开 PowerShell，运行以下命令，核对输出中对应安装包的哈希值是否与校验文件一致。
+
+```powershell
+Get-FileHash .\DesktopFairy-*-win-x64-setup.exe -Algorithm SHA256
+```
+
+运行安装包即可安装到当前用户账户。**目前的 Windows 安装包未签名**，系统可能提示发布者未知。更新时请先保存工作，从系统托盘退出 DesktopFairy，再运行新版安装包。覆盖安装会保留设置和会话。
+
+默认按 `Ctrl+Alt+R` 显示或隐藏窗口。使用 SSH 和 SFTP 无需安装 Git Bash。[Windows 快捷键](#工作区与-ssh-快捷键) · [SSH 与 SFTP 设置](#ssh-与-sftp)
+
+### macOS 安装与更新
+
+打开 DMG 后将 DesktopFairy 拖入「应用程序」。也可以通过 Homebrew 安装。
 
 ```bash
 brew tap meimeitou/tap
@@ -31,19 +52,19 @@ brew install --cask desktopfairy
 | 想做什么 | 从工作台开始 |
 | --- | --- |
 | 向智能体提问 | 直接输入问题并按 `Enter`。输入 `@` 选择智能体或主机，点击回形针添加附件。 |
-| 自己运行命令 | 点击「本地终端」，单独打开一个 Shell。 |
-| 让智能体在终端里协作 | 点击「连接主机」，选择「本机」或已保存的 SSH 主机，打开[对话与终端分屏](#智能体终端)。 |
+| 自己运行命令 | 连接 SSH 主机，或在 macOS 上点击「本地终端」。 |
+| 让智能体在终端里协作 | 点击「连接主机」，选择已保存的 SSH 主机，打开[对话与终端分屏](#智能体终端)。macOS 也可以选择「本机」。 |
 | 查阅网页 | 输入完整网址并按 `Enter`，或点击「浏览器」打开新标签页。 |
 
 右键点击「最近使用」中的条目可以置顶或移除。**从列表移除不会删除原对话**，仍可通过搜索找回。右上角「··· → 工作台偏好」可以设置是否显示最近使用和快捷键提示，也可以切换深浅色模式。Live2D 桌宠使用独立窗口，可在设置页预览模型。
 
-| 工作台快捷键 | 操作 |
-| --- | --- |
-| `/` | 在输入框中查看快捷操作 |
-| `⌘ K` | 搜索对话、智能体、主机和网页 |
-| `⌘ T` | 打开新建标签页菜单 |
-| `⇧ ⌘ T` | 重新打开最近关闭的标签页 |
-| `⌘ B` | 展开或收起侧边栏 |
+| 工作台操作 | macOS | Windows |
+| --- | --- | --- |
+| 在输入框中查看快捷操作 | `/` | `/` |
+| 搜索对话、智能体、主机和网页 | `⌘ K` | `Ctrl+K` |
+| 打开新建标签页菜单 | `⌘ T` | `Ctrl+T` |
+| 重新打开最近关闭的标签页 | `⇧ ⌘ T` | `Ctrl+Shift+T` |
+| 展开或收起侧边栏 | `⌘ B` | `Ctrl+B` |
 
 ## 桌面智能体
 
@@ -70,7 +91,7 @@ brew install --cask desktopfairy
 
 ![编辑审批卡展示发布清单的文件路径，以及待办从未勾选到已勾选的变化](docs/knowledge-edit.png)
 
-知识库工具只处理所选目录中的 `.md` 和 `.markdown` 文件，跳过隐藏目录、隐藏文件、符号链接及设置中排除的目录。如果其他编辑器修改了笔记，智能体需要重新读取才能继续编辑或删除。删除的笔记会移入 macOS 废纸篓。通用文件工具和终端有各自的执行规则。[知识库实现说明](docs/arch.md#obsidian--markdown-vault-知识库)
+知识库工具只处理所选目录中的 `.md` 和 `.markdown` 文件，跳过隐藏目录、隐藏文件、符号链接及设置中排除的目录。如果其他编辑器修改了笔记，智能体需要重新读取才能继续编辑或删除。删除的笔记会移入系统废纸篓或回收站。通用文件工具和终端有各自的执行规则。[知识库实现说明](docs/arch.md#obsidian--markdown-vault-知识库)
 
 </details>
 
@@ -95,7 +116,7 @@ brew install --cask desktopfairy
 可以同时连接多台主机。每组分屏都显示当前对话绑定的终端，拖动中间的分隔线即可调整宽度。
 
 1. 点击工作台的「连接主机」，或点击左侧「主机」旁的连接图标。首次使用 SSH 时，先在「设置 → 远程主机」中添加连接。
-2. 选择「本机」或一台 SSH 主机。在左侧对话顶部核对绑定的主机，在输入栏选择[执行模式](#执行模式)。
+2. 选择一台 SSH 主机。macOS 也支持选择「本机」。在左侧对话顶部核对绑定的主机，在输入栏选择[执行模式](#执行模式)。
 3. 在右侧终端进入项目目录，再向左侧智能体提出任务。Pi 会沿用当前 Shell 的目录和环境。使用审批模式时，先核对命令，再点击「允许」。
 
 > 跑一下 `notes.test.cjs`，哪些功能测过了？还有什么需要手动验证？
@@ -104,7 +125,7 @@ brew install --cask desktopfairy
 
 ### 在同一个终端切换智能体
 
-本机和 SSH 终端的右下角会显示当前智能体。点击名称或按 `⌘I` 提问，点击旁边的箭头切换智能体。每个终端独立记住选择。切换时不会新建对话，也不会重启 Shell。
+终端右下角会显示当前智能体。点击名称或按快捷键（macOS 用 `⌘I`，Windows 用 `Ctrl+Shift+I`）提问，点击旁边的箭头切换智能体。每个终端独立记住选择。切换时不会新建对话，也不会重启 Shell。
 
 选择「使用当前智能体打开对话」即可在左侧打开对应的对话。切回之前的智能体，再选择此项，就能继续原来的对话。**各智能体的对话历史分开保存，但共用这个终端的工作目录、环境变量和命令输出。**
 
@@ -113,6 +134,7 @@ brew install --cask desktopfairy
 ### 常用操作
 
 - **处理选中文本**　选中终端输出，在弹出的竖向菜单中选择询问智能体、排查、引用或复制。
+- **复制助手回复**　在终端助手浮窗中拖选需要的文字或命令，按 `⌘C`（macOS）或 `Ctrl+C`（Windows）复制。
 - **排查问题**　点击 Pi 命令标记可回到对应对话。也可以选中一条或多条命令发起排障，分步检查、验证结果并生成报告。
 - **管理远程文件**　通过 SFTP 侧栏浏览、传输和编辑远程文件。SSH 对话中的知识库工具仍访问本机选中的笔记目录。
 - **查看主机状态**　点击 Linux 主机的资源底栏查看负载和网速，选择「让 Pi 分析」将快照加入对话草稿。SSH 连接还支持本地端口转发。
@@ -163,7 +185,9 @@ brew install --cask desktopfairy
 
 ## 开发
 
-开发环境使用 Node.js 24。智能体运行时使用 `@earendil-works/pi-coding-agent`，界面使用 Electron、React 19、TypeScript、Vite 和 Live2D Cubism SDK。[架构文档](docs/arch.md)
+本地 macOS 开发使用 Node.js 24，两个平台的发布构建使用 Node.js 22.20.0。智能体运行时使用 `@earendil-works/pi-coding-agent`，界面使用 Electron、React 19、TypeScript、Vite 和 Live2D Cubism SDK。[架构文档](docs/arch.md)
+
+### macOS
 
 ```bash
 npm ci
@@ -175,9 +199,15 @@ make build-adhoc     # 生成 release/ 下的 ad-hoc 签名 DMG
 
 使用 `make dev DEVTOOLS=0` 关闭 DevTools，或运行 `npm run build:dir` 仅生成应用目录。
 
+### GitHub Actions 发版
+
+1. 同步更新 `package.json` 和 `package-lock.json` 的版本号，在 [CHANGELOG.md](CHANGELOG.md) 添加对应的 `## [vX.Y.Z]` 版本记录。
+2. 推送匹配版本号的 `vX.Y.Z` 标签。[Release](.github/workflows/release.yml) 并行运行 macOS arm64 和 [Windows x64](.github/workflows/windows-build.yml) 的测试与打包。
+3. 两端通过后，工作流核对版本、文件和 Windows 校验值，将 DMG、ZIP、EXE 和 `.sha256` 放入同一个 GitHub Release，随后用 DMG 的 SHA-256 更新 Homebrew Cask。
+
 ### Windows x64
 
-Windows 构建独立于 macOS 的标签发版。在 GitHub Actions 手动运行 [Windows x64](.github/workflows/windows-preview.yml)，默认选择 `preview`。通过测试后从该次运行的 Artifacts 下载安装包及同名 `.sha256` 校验文件。Windows 流程不创建标签或 GitHub Release，不更新 Homebrew。
+只测试 Windows 时，可手动运行 [Windows x64](.github/workflows/windows-preview.yml) 并选择 `preview`。通过测试后从该次运行的 Artifacts 下载安装包及校验文件。该模式不会创建标签、发布版本或更新 Homebrew。
 
 在 Windows 上使用 Node.js 22.20.0，在仓库根目录打开 PowerShell。先生成构建副本，副本会排除 macOS OCR 和本机终端依赖，保留根目录的依赖和锁文件。
 
@@ -193,7 +223,9 @@ npm run build:win
 
 安装器仅安装到当前用户。预览包需手动更新，安装新版本前请保存工作并从系统托盘退出。覆盖升级及正常卸载都会保留 `%APPDATA%\desktop-fairy` 中的设置与会话。
 
-#### 签名和正式发布
+#### Windows 签名和单独构建
+
+标签发版默认使用未签名的 `preview` 构建。要启用签名，请先配置以下证书密钥，手动运行 `signed` 验证通过后，再将仓库 Actions 变量 `WINDOWS_SIGNED` 设为 `true`。后续标签发版会强制签名，缺少证书或验证失败时会停止发布。
 
 | 手动运行模式 | 用途 | 对外发布 |
 | --- | --- | --- |
@@ -203,7 +235,7 @@ npm run build:win
 
 1. 为签名构建配置 Actions Secrets `WIN_CSC_LINK`（Base64 编码的 PFX）和 `WIN_CSC_KEY_PASSWORD`。请勿把 PFX 或口令提交到仓库。若使用环境密钥，请先将签名作业绑定到对应的受保护环境。本地 Windows 构建副本可在配置这两个环境变量后运行 `npm run build:win:signed`。
 2. 选择与 `package.json` 版本一致且已包含该工作流的标签，先运行 `signed` 验证。工作流会检查应用、安装器、卸载器的签名并在一次性 Windows 运行器上验证安装、快捷方式和卸载。
-3. 确认对应的 macOS Release 已发布，再按需手动选择 `publish`。写入权限仅授予最后的上传作业，可在 GitHub 的 `windows-release` 环境设置审核人。
+3. 手动 `publish` 仅用于补发尚无 Windows 附件的正式版本，不能覆盖已发布的 EXE。可在 GitHub 的 `windows-release` 环境设置审核人。
 
 签名渠道的 x64 安装版会在启动后及每 6 小时检查最近 30 条 GitHub Release，也可从「设置 → 关于」检查。只选择版本号更高的稳定版 x64 安装器，跳过仅有 Mac 资源的版本。确认升级后会下载并校验长度、GitHub SHA-256、产品版本和 Authenticode 签名。安装器必须使用与当前应用相同的证书，更换证书时需手动安装首个新版本。请在升级前保存终端工作和远程文件，安装后应用会重启。
 

@@ -143,6 +143,21 @@ module.exports = async ({ realSettingsFile, dir, chat, local, wait, evaluate, cl
     await shot('error-'+shell);
     await btn('生成',panel);
     await visible('.ta-card p');
+    // Measure just the answer prefix. Only real mouse input should create the selection.
+    const {start, end, y} = await evaluate(`(() => {
+      const text = document.querySelector('${panel} .ta-card p').firstChild;
+      const range = document.createRange();
+      range.setStart(text, 0);
+      range.setEnd(text, '分析完成'.length);
+      const rect = range.getBoundingClientRect();
+      return {start:Math.ceil(rect.left), end:Math.floor(rect.right), y:Math.round(rect.top + rect.height / 2)};
+    })()`);
+    for (const [type, x] of [['mouseMove',start], ['mouseDown',start], ['mouseMove',end], ['mouseUp',end]]) {
+      chat.webContents.sendInputEvent({type, x, y, button:'left', clickCount:1,
+        modifiers:type === 'mouseMove' && x === end ? ['leftButtonDown'] : []});
+    }
+    await wait(() => evaluate("window.getSelection().toString() === '分析完成'"), 'drag-select part of the assistant reply');
+    assert(await evaluate("document.queryCommandEnabled('copy')"), 'native copy enabled for assistant selection');
     assert.match(JSON.stringify(requests.at(-1).messages),/5173/);
     assert.equal(requests.at(-1).tools?.length||0,0);
     assert.doesNotMatch(JSON.stringify(requests), /desktopfairy-suggest-/,'isolated working directory sent to the model');
