@@ -7,6 +7,7 @@ import type { McpRuntimeStatus, McpServerLogEntry } from "./shared/mcpServer";
 declare global {
   interface Window {
     electronAPI: {
+      readonly isWindows: boolean;
       invoke: {
         (channel: "mcp:servers:instructions", payload: { id: string }): Promise<string>;
         (channel: "ai:stream_open", payload: import("./services/aiTransport/IpcChatTransport").AgentStreamOpenPayload): Promise<import("./services/aiTransport/IpcChatTransport").AgentStreamOpenResult>;
@@ -28,6 +29,7 @@ declare global {
         (channel: "terminal:command:suggest", payload: Record<string, unknown>): Promise<import("./shared/terminalDiagnosis").Suggestion>;
         (channel: "terminal:local-files:list", payload: { tabId: string; sessionId: string; dir?: string }): Promise<import("./shared/terminalToolsSidebar").LocalFolder>;
         (channel: "terminal:local-files:reveal", payload: { tabId: string; sessionId: string; path: string }): Promise<void>;
+        (channel: "sftp:reveal", payload: {sessionId:string; tabId:string; id:string; grant?:string}): Promise<void>;
         (channel: "sftp:access", payload: {sessionId:string; tabId:string; action:"start"|"password"|"stop"; grant?:string; password?:string}): Promise<{grant?:string;challenge?:string;error?:string}>;
         (channel: "ssh:resources", payload: {tabId:string; sessionId:string; pause:true}): Promise<void>;
         (channel: "ssh:resources", payload: {tabId:string; sessionId:string}): Promise<import("./shared/sshResources").ResourceResult>;
@@ -39,7 +41,7 @@ declare global {
       windowGetPosition: () => Promise<{ x: number; y: number } | null>;
       windowSetPosition: (x: number, y: number) => Promise<void>;
       screenGetCursorPoint: () => Promise<{ x: number; y: number }>;
-      selectSftpFiles: (target:{tabId:string;sessionId:string;grant?:string},files?:File[]) => Promise<import("./shared/sftp").PickFiles|undefined>;
+      selectSftpFiles: (target:{tabId:string;sessionId:string;grant?:string;directory?:boolean},files?:File[]) => Promise<import("./shared/sftp").PickFiles|undefined>;
       onSshForwardChanged: (callback:(event:import("./shared/sshForward").ForwardSnapshot)=>void, sessionId: string) => () => void;
       onSftpRevoked: (callback:(event:{sessionId:string;grant:string;reason?:string})=>void, sessionId: string) => () => void;
       onSftpProgress: (callback:(event:{sessionId:string;jobs:import("./shared/sftp").Job[]})=>void, sessionId: string) => () => void;

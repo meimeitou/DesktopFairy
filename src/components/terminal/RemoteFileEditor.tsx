@@ -1,3 +1,4 @@
+import { shortcutLabel } from "../../shared/keyboardShortcuts";
 import { createPortal } from "react-dom";
 import { useTerminalMenu } from "./useTerminalMenu";
 import { useSettings } from "../../shared/settingsStore";
@@ -369,6 +370,7 @@ export function RemoteFileEditor({
           cancel();
         }
         if (!opened || !(e.metaKey || e.ctrlKey)) return;
+        if (window.electronAPI.isWindows && (e.altKey || e.nativeEvent.isComposing || e.keyCode === 229)) return;
         const key = e.key.toLowerCase();
         if (key === "s" || key === "i") {
           e.preventDefault();
@@ -444,12 +446,12 @@ export function RemoteFileEditor({
               <MessageSquareQuote size={14} />
             </button>
             <span className="re-space" />
-            <button title="修改选区或全文 ⌘I" disabled={!writable || locked || !!doc.grant} onClick={start}>
+            <button title={"修改选区或全文 " + shortcutLabel("⌘I")} disabled={!writable || locked || !!doc.grant} onClick={start}>
               <Sparkles size={15}/> Pi 修改
             </button>
             <button
               className="re-save"
-              title="保存到远端 ⌘S"
+              title={"保存到远端 " + shortcutLabel("⌘S")}
               onClick={save}
               disabled={!dirty || !writable || locked}
             >
@@ -529,7 +531,7 @@ export function RemoteFileEditor({
                 onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); }}
                 onMouseDown={(event) => event.stopPropagation()}>
                 <button disabled={!writable || !!doc.grant} onClick={start}>
-                  Pi 修改 ⌘I
+                  Pi 修改 {shortcutLabel("⌘I")}
                 </button>
                 <button disabled={!online || !!doc.grant} onClick={() => send(true)}>
                   引用到聊天

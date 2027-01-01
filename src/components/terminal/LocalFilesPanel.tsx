@@ -243,7 +243,7 @@ export default function LocalFilesPanel({
                   .catch((err) => warning(message(err)))
               }
             >
-              <Search size={15} />在 Finder 中显示
+              <Search size={15} />{api.isWindows ? "在文件资源管理器中显示" : "在 Finder 中显示"}
             </button>
             <button
               role="menuitem"

@@ -1,7 +1,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const fields = new Set(require('./settingsSecretFields.json'));
-const keychain = require('./settingsKeychain.cjs');
+const keychain = process.platform === 'win32'
+  ? require('./windowsSettingsSecrets.cjs').createWindowsSecrets()
+  : require('./settingsKeychain.cjs');
 const { atomicWrite } = require('./terminalAssistantMigration.cjs');
 
 const referenceKey = '$desktopFairyKeychain';
@@ -35,9 +37,15 @@ function createSettingsStorage(secrets = keychain) {
     return cache.get(reference);
   }
 
+  function readSecret(value) {
+    if (value?.[referenceKey] || (secrets.verifyBeforeMigration && value && typeof value === 'object')) {
+      return resolve(value[referenceKey]);
+    }
+    return value;
+  }
+
   function readSettings(file) {
-    return transformSecrets(readSettingsJson(file), (value) =>
-      value?.[referenceKey] ? resolve(value[referenceKey]) : value);
+    return transformSecrets(readSettingsJson(file), readSecret);
   }
 
   function writeSettings(file, settings) {
@@ -45,7 +53,8 @@ function createSettingsStorage(secrets = keychain) {
     try {
       transformSecrets(readSettingsJson(file), (value) => {
         const reference = value?.[referenceKey];
-        if (reference) previous.set(resolve(reference), reference);
+        const plain = readSecret(value);
+        if (reference) previous.set(plain, reference);
       });
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
@@ -90,7 +99,11 @@ function createSettingsStorage(secrets = keychain) {
       throw error;
     }
     let hasPlaintext = false;
-    transformSecrets(disk, (value) => { if (typeof value === 'string' && value) hasPlaintext = true; });
+    // Check Windows references before any terminal migration can mutate the file.
+    transformSecrets(disk, (value) => {
+      if (secrets.verifyBeforeMigration) readSecret(value);
+      if (typeof value === 'string' && value) hasPlaintext = true;
+    });
     if (hasPlaintext) writeSettings(file, readSettings(file));
 
     // Old terminal migration backups and temporary files may still hold plaintext.

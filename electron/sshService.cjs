@@ -30,6 +30,7 @@ function isSshSessionBusy(sessionId) {
 // 参考 tabby 第三方插件 tabby-ssh-keymap 的 ~ 展开做法。
 function expandTilde(p) {
   if (typeof p !== 'string' || !p) return p;
+  if (process.platform === 'win32') return require('./windowsPaths.cjs').expandWindowsHome(p, os.homedir());
   if (p === '~') return os.homedir();
   if (p.startsWith('~/')) return path.join(os.homedir(), p.slice(2));
   return p;
@@ -94,8 +95,11 @@ function applyAuth(cfg, { authMethod, password, privateKeyPath }) {
   const isAuto = authMethod === 'auto';
 
   // Agent
-  if ((isAuto || authMethod === 'agent') && process.env.SSH_AUTH_SOCK) {
-    cfg.agent = process.env.SSH_AUTH_SOCK;
+  if (isAuto || authMethod === 'agent') {
+    const socket = process.platform === 'win32'
+      ? require('./windowsPaths.cjs').windowsAgentSocket(process.env)
+      : process.env.SSH_AUTH_SOCK;
+    if (socket) cfg.agent = socket;
   }
 
   // Private key
@@ -199,13 +203,34 @@ function sshConnectionError(error) {
   return error.message;
 }
 
-// 处理跳板：若有 proxyJump，先连跳板机（全套认证，缺省 auto），再 forwardOut 到目标，
-// 返回 { conn, jumpConn? } 或 { error }。
-// jumpAuth = { authMethod, password, privateKeyPath }；authMethod 缺省按 'auto' 处理，
-// 与 ssh CLI 一致（agent + ~/.ssh 默认私钥 + 密码）。
-function connectWithJump(connectConfig, proxyJump, jumpAuth = {}, isCurrent = () => true, dial) {
-  const jump = parseProxyJump(proxyJump);
-  if (!jump) {
+// Prepare both identities before opening a socket or reserving the terminal tab.
+function buildRoute(params, keyUnlock) {
+  const target = buildConnectConfig(params);
+  if (target.error) return target;
+  const route = { target: target.config };
+  const jump = parseProxyJump(params.proxyJump);
+  if (jump) {
+    const via = buildConnectConfig({
+      host: jump.host,
+      port: jump.port,
+      user: jump.username || params.user,
+      authMethod: params.proxyJumpAuthMethod || 'auto',
+      password: params.proxyJumpPassword,
+      privateKeyPath: params.proxyJumpPrivateKeyPath,
+    });
+    if (via.error) return via;
+    route.jump = via.config;
+  }
+  if (process.platform === 'win32' && (keyUnlock || route.target.privateKey || route.jump?.privateKey)) {
+    const issue = require('./windowsSshKeys.cjs').unlockWindowsKeys(route, keyUnlock);
+    if (issue) return issue;
+  }
+  return route;
+}
+
+// 处理跳板：若有 proxyJump，先连跳板机，再 forwardOut 到目标。
+function connectWithJump({ target: connectConfig, jump: jumpConfig }, isCurrent = () => true, dial) {
+  if (!jumpConfig) {
     // 直连
     return new Promise((resolve) => {
       const conn = new Client();
@@ -220,21 +245,6 @@ function connectWithJump(connectConfig, proxyJump, jumpAuth = {}, isCurrent = ()
     const jumpConn = new Client();
     let settled = false;
     const done = (r) => { if (!settled) { settled = true; resolve(r); } };
-    const jumpConfig = {
-      host: jump.host,
-      port: jump.port,
-      username: jump.username || connectConfig.username,
-      readyTimeout: 30000,
-      keepaliveInterval: 5000,
-    };
-    // 跳板机走全套认证（agent + privateKey + password），缺省 auto。
-    // 旧版仅 agent，无法覆盖 key 在 ~/.ssh/ 但未 ssh-add 的常见场景。
-    const authErr = applyAuth(jumpConfig, {
-      authMethod: jumpAuth.authMethod || 'auto',
-      password: jumpAuth.password,
-      privateKeyPath: jumpAuth.privateKeyPath,
-    });
-    if (authErr.error) return resolve(authErr);
     jumpConn.on('ready', () => {
       const targetHost = connectConfig.host;
       const targetPort = connectConfig.port || 22;
@@ -296,7 +306,7 @@ function windowSlots(sender) {
   return windows.get(sender);
 }
 
-function startInteractive(sender, params, onDisconnected) {
+function startInteractive(sender, params, onDisconnected, keyUnlock) {
   const { cols, rows, savedHostId, tabId, attemptId, previousSessionId, reason } = params;
   const automatic = reason === 'auto';
   const failure = (kind, error) => ({ kind, error, attemptId });
@@ -313,7 +323,7 @@ function startInteractive(sender, params, onDisconnected) {
   try {
     connectParams = resolveConnectionRequest(params);
   } catch (error) { return failure('target-changed', error.message); }
-  const { host, user, proxyJump, proxyJumpAuthMethod, proxyJumpPassword, proxyJumpPrivateKeyPath } = connectParams;
+  const { host, user } = connectParams;
   if (!host || !user) return failure('target-changed', '缺少 host 或 user 参数');
   const { hostFingerprint } = require('./chatSessionService.cjs');
   const endpoint = hostFingerprint(connectParams);
@@ -323,9 +333,8 @@ function startInteractive(sender, params, onDisconnected) {
   if (prior && (prior.endpoint !== endpoint || prior.savedHostId !== savedHostId)) {
     return failure('target-changed','目标主机或跳板已变化，请重新选择主机');
   }
-  const built = buildConnectConfig(connectParams);
-  if (built.error) return failure('auth',built.error);
-  const jumpAuth = {authMethod:proxyJumpAuthMethod, password:proxyJumpPassword, privateKeyPath:proxyJumpPrivateKeyPath};
+  const route = buildRoute(connectParams, keyUnlock);
+  if (route.error) return { kind: 'auth', attemptId, ...route };
   slots.set(key,slot);
   terminal.reserveTab(sender, tabId, sessionId);
   const promptToken = require('node:crypto').randomUUID();
@@ -387,7 +396,7 @@ function startInteractive(sender, params, onDisconnected) {
   slot.pending = dial;
   timer = setTimeout(() => fail('network','SSH 连接超时'),automatic ? 30000 : 90000);
   timer.unref?.();
-  connectWithJump(built.config, proxyJump, jumpAuth, current, dial).then(({conn,jumpConn,error}) => {
+  connectWithJump(route, current, dial).then(({conn,jumpConn,error}) => {
     if (!current()) return;
     if (error) return fail(kind || 'unknown',error);
     const shellOpts = {term:'xterm-256color', cols:cols || 80, rows:rows || 24};
@@ -436,7 +445,10 @@ function startInteractive(sender, params, onDisconnected) {
 
 function registerSshHandlers({ ipcMain, onDisconnected }) {
   require('./sshForwardService.cjs').register(ipcMain, getOwnedSession);
-  ipcMain.handle('ssh:create', (event, params) => startInteractive(event.sender, params || {}, onDisconnected));
+  ipcMain.handle('ssh:create', (event, params) => {
+    const { keyUnlock, ...request } = params || {};
+    return startInteractive(event.sender, request, onDisconnected, keyUnlock);
+  });
 
   ipcMain.handle('ssh:input', (event, { sessionId, data }) => {
     const session = sessions.get(sessionId);
@@ -513,15 +525,9 @@ function registerSshHandlers({ ipcMain, onDisconnected }) {
     } catch (error) {
       return { ok: false, error: error.message };
     }
-    const { proxyJump, proxyJumpAuthMethod, proxyJumpPassword, proxyJumpPrivateKeyPath } = connectParams;
-    const built = buildConnectConfig(connectParams);
-    if (built.error) return { ok: false, error: built.error };
-    const jumpAuth = proxyJump ? {
-      authMethod: proxyJumpAuthMethod,
-      password: proxyJumpPassword,
-      privateKeyPath: proxyJumpPrivateKeyPath,
-    } : undefined;
-    const testResult = await connectWithJump(built.config, proxyJump, jumpAuth);
+    const route = buildRoute(connectParams, params?.keyUnlock);
+    if (route.error) return { ok: false, ...route };
+    const testResult = await connectWithJump(route);
     if (testResult.error) return { ok: false, error: testResult.error };
     try { testResult.conn.end(); } catch { /* already closed */ }
     try { testResult.jumpConn?.end(); } catch { /* already closed */ }
@@ -531,6 +537,9 @@ function registerSshHandlers({ ipcMain, onDisconnected }) {
   // 导入 SSH config 文件：files 为 Array<{ name, content }>
   // 返回 { hosts: SshHost[] }，去重由 renderer 处理。
   ipcMain.handle('ssh:import_configs', async (event, payload) => {
+    if (process.platform === 'win32') {
+      return require('./windowsSshConfig.cjs').pickWindowsSshConfigs(require('electron').dialog);
+    }
     const { parseSshConfig } = require('./sshConfigParser.cjs');
     const files = payload?.files;
     if (!Array.isArray(files)) return { hosts: [] };
@@ -563,20 +572,8 @@ function runCommandInSshSession(sessionId, command, timeout, signal, _requireIdl
 // 执行期限）；true 时 deadline 覆盖 fn 全程（SFTP 语义，abort 可中断传输中的操作）。
 // fn 返回后统一回收 conn/jumpConn，两条路径共享同一份资源生命周期规则。
 async function withOneShotConnection(connectParams, { timeoutMs = 30_000, signal, keepDeadline = true, timeoutLabel }, fn) {
-  const built = buildConnectConfig({
-    host: connectParams?.host,
-    port: connectParams?.port,
-    user: connectParams?.user,
-    authMethod: connectParams?.authMethod,
-    password: connectParams?.password,
-    privateKeyPath: connectParams?.privateKeyPath,
-  });
-  if (built.error) throw new Error(built.error);
-  const jumpAuth = {
-    authMethod: connectParams?.proxyJumpAuthMethod || 'auto',
-    password: connectParams?.proxyJumpPassword,
-    privateKeyPath: connectParams?.proxyJumpPrivateKeyPath,
-  };
+  const route = buildRoute(connectParams || {});
+  if (route.error) throw new Error(route.error);
   const jumpRef = { conn: null, jumpConn: null };
   let overallSettled = false;
   let overallReject = null;
@@ -606,7 +603,7 @@ async function withOneShotConnection(connectParams, { timeoutMs = 30_000, signal
     signal?.removeEventListener('abort', onOverallAbort);
   };
 
-  const connectPromise = connectWithJump(built.config, connectParams?.proxyJump, jumpAuth, () => !overallSettled);
+  const connectPromise = connectWithJump(route, () => !overallSettled);
   // The tracked chain marks a consumed connection FIRST; the recycle handler
   // is registered after it, so on the normal path it observes consumed=true.
   // A late success after timeout (overallSettled) is still recycled.

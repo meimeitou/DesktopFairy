@@ -1,10 +1,12 @@
+import { canOpenTerminal } from "../shared/terminalSupport";
 import { updateResources } from "../components/resources/actions";
 import { createPortal } from "react-dom";
 import { forgetTerminalAgent } from "../shared/terminalAgentRecovery";
+import { windowsTerminalKey } from "../shared/keyboardShortcuts";
 import { createTerminalRecovery } from "../shared/terminalRecovery";
 import { Button, warning } from "@cherrystudio/ui";
 
-import { useEffect, useRef, useState, useCallback, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useRef, useState, useCallback, useMemo, useSyncExternalStore } from "react";
 import { Terminal } from "@xterm/xterm";
 import type { Terminal as TerminalType } from "@xterm/xterm";
 import { useConfirm } from "../hooks/useConfirm";
@@ -34,6 +36,7 @@ import {
 import { remoteDrafts } from "../shared/sftp";
 import { RemoteFileEditor } from "../components/terminal/RemoteFileEditor";
 import { discardDiagnosisText, hasReportDraft } from '../shared/terminalDiagnosis';
+import { SshKeyForm, type KeyPrompt, type KeyUnlock } from "../components/terminal/SshKeyForm";
 import { SshReconnect, archiveScreen, type SshState, type SshArchive } from "../components/terminal/sshReconnect";
 import { TerminalBlocks } from "../components/terminal/terminalBlocks";
 import TerminalCommandBar from "../components/terminal/TerminalCommandBar";
@@ -64,6 +67,7 @@ import {
 } from "../shared/settings";
 import {
   flushSettingsSave,
+  flushSavedSshSettings,
   getSettingsSnapshot,
   setSettings as commitAppSettings,
   useSettings,
@@ -185,6 +189,9 @@ function TerminalInstance({
   const sessionIdRef = useRef<string>("");
   const reconnect = useRef<SshReconnect | null>(null);
   const [connection, setConnection] = useState<SshState>();
+  const [login, setLogin] = useState<{ target: string; submit: (password: string) => void }>();
+  const passwordInput = useRef<HTMLInputElement>(null);
+  const [keyLogin, setKeyLogin] = useState<{ prompt: KeyPrompt; submit: (answer: KeyUnlock) => void }>();
   useEffect(() => {
     if (connection?.phase !== "offline" || connection.blocked) return;
     const restart = (event: Event) => {
@@ -203,6 +210,7 @@ function TerminalInstance({
   };
   const isActiveRef = useRef(isActive);
   isActiveRef.current = isActive;
+  const searchFromKeyboard = useEffectEvent(onSearch);
   // Use a ref for settings so the main useEffect (terminal creation) doesn't
   // re-run on every settings change. Live updates are applied in a separate
   // useEffect below.
@@ -336,6 +344,23 @@ function TerminalInstance({
         if (viewActive && !readingRef.current && blocksRef.current?.assist?.key(event)) {
           event.preventDefault();
           event.stopPropagation();
+          return false;
+        }
+        if (api.isWindows) {
+          const action = windowsTerminalKey(event, xterm.hasSelection());
+          if (!action) return true;
+          event.stopPropagation();
+          if (action === "shell") return true;
+          event.preventDefault();
+          if (event.repeat) return false;
+          if (action === "copy") {
+            const selection = xterm.getSelection();
+            if (selection) void navigator.clipboard.writeText(selection);
+          } else if (action === "paste") void pasteFromClipboard();
+          else if (action === "search") searchFromKeyboard();
+          else shellRef.current?.querySelector<HTMLButtonElement>(
+            action === "history" ? ".tc-history-toggle" : ".tc-compose-toggle",
+          )?.click();
           return false;
         }
         if (event.metaKey && event.type === "keydown") {
@@ -539,22 +564,52 @@ function TerminalInstance({
     let offOutput: (() => void) | undefined;
     let offExit: (() => void) | undefined;
     if (isSsh) {
+      let cancelPassword: (() => void) | undefined;
       const driver = new SshReconnect({
         async connect(dial) {
           await archiveReady;
-          if (savedHostId) await flushSettingsSave();
+          if (savedHostId) await flushSavedSshSettings();
           if (!isMounted || !driver.owns(dial.attemptId)) return {};
           const settings = getSettingsSnapshot();
           const host = savedHostId ? settings.sshHosts.find(entry => entry.id === savedHostId) : sshHost;
           if (!host) throw new Error("已保存的 SSH 主机不存在");
           hostLabel = host.user+"@"+host.host;
-          const {cols,rows} = sizeForCreate();
-          return api.invoke("ssh:create", {
-            ...(!savedHostId && buildSshConnectionParams(host,settings.sshCredentials)),
-            ...dial,savedHostId,expectedFingerprint,cols,rows,tabId,cwd,
+          const params = savedHostId ? undefined : buildSshConnectionParams(host, settings.sshCredentials);
+          if (api.isWindows && params?.authMethod === "password" && !host.credentialId && !params.password) {
+            // Only the pending dial receives this password. Never put it on a host,
+            // in recent connections or in the terminal's input/output stream.
+            const password = await new Promise<string | undefined>(resolve => {
+              cancelPassword = () => resolve(undefined);
+              setLogin({ target: hostLabel + ":" + host.port, submit: resolve });
+            });
+            cancelPassword = undefined;
+            if (!isMounted || !driver.owns(dial.attemptId) || !password) return {};
+            params.password = password;
+          }
+          const request = { ...params, ...dial, savedHostId, expectedFingerprint, tabId, cwd };
+          const first = api.invoke("ssh:create", { ...request, ...sizeForCreate() });
+          if (!api.isWindows) return first;
+          const result = await first as { keyPrompt?: KeyPrompt; error?: string };
+          const prompt = result.keyPrompt;
+          if (!prompt || !isMounted || !driver.owns(dial.attemptId)) return result;
+          const keyUnlock = await new Promise<KeyUnlock | undefined>(resolve => {
+            cancelPassword = () => resolve(undefined);
+            setKeyLogin({ prompt, submit: resolve });
           });
+          cancelPassword = undefined;
+          if (!keyUnlock || !isMounted || !driver.owns(dial.attemptId)) return {};
+          if (savedHostId) await flushSavedSshSettings();
+          if (!isMounted || !driver.owns(dial.attemptId)) return {};
+          return api.invoke("ssh:create", { ...request, ...sizeForCreate(), keyUnlock });
         },
-        kill: args => { void api.invoke("ssh:kill",{...args,tabId}).catch(() => {}); },
+        kill: args => {
+          cancelPassword?.();
+          if (isMounted) {
+            setLogin(undefined);
+            setKeyLogin(undefined);
+          }
+          void api.invoke("ssh:kill",{...args,tabId}).catch(() => {});
+        },
         ready:attach, output, end, change: state => {
           setConnection(state);
           onConnectionPhase(tabId, state.phase);
@@ -652,8 +707,10 @@ function TerminalInstance({
 
   useEffect(() => {
     if (!isActive || readingRef.current || shellRef.current?.querySelector(".ta-panel :focus")) return;
-    xtermRef.current?.focus();
-  }, [isActive]);
+    if (keyLogin) shellRef.current?.querySelector<HTMLInputElement>(".ssh-key-login input")?.focus();
+    else if (login) passwordInput.current?.focus();
+    else xtermRef.current?.focus();
+  }, [isActive, login, keyLogin]);
 
   return (
     <div
@@ -673,8 +730,39 @@ function TerminalInstance({
           prefs={terminalSettings.assist ?? DEFAULT_TERMINAL_ASSIST} agent={agent} topicId={topicId}/>}
 
         {children}
+        {keyLogin && <SshKeyForm prompt={keyLogin.prompt}
+          cancel={() => reconnect.current?.cancel()}
+          submit={answer => {
+            setKeyLogin(undefined);
+            keyLogin.submit(answer);
+          }} />}
+        {login && (
+          <form className="ssh-login" autoComplete="off" onSubmit={event => {
+            event.preventDefault();
+            const input = passwordInput.current;
+            if (!input?.value) return;
+            login.submit(input.value);
+            input.value = "";
+            setLogin(undefined);
+          }} onKeyDown={event => {
+            event.stopPropagation();
+            if (event.key === "Escape") reconnect.current?.cancel();
+          }}>
+            <label>
+              <strong>SSH 登录</strong>
+              <bdi>{login.target}</bdi>
+              <input ref={passwordInput} type="password" aria-label="SSH 登录密码" placeholder="输入密码"
+                autoComplete="off" required />
+            </label>
+            <small>仅用于本次登录，重新连接时需再次输入。</small>
+            <div>
+              <Button type="button" variant="ghost" onClick={() => reconnect.current?.cancel()}>取消</Button>
+              <Button type="submit">连接</Button>
+            </div>
+          </form>
+        )}
       </div>
-      {connection && connection.phase !== "connected" && <div className="terminal-command-bar ssh-status" role="status">
+      {!login && !keyLogin && connection && connection.phase !== "connected" && <div className="terminal-command-bar ssh-status" role="status">
         <span title={connection.message}>{connection.message}</span>
         {connection.phase !== "offline"
           ? <button onClick={() => reconnect.current?.cancel()}>取消</button>
@@ -1051,7 +1139,9 @@ export default function TerminalPage({
     const title = host.name || `${host.user}@${host.host}`;
     setTabs((prev) => [...prev, { id: newId, title, kind: "ssh", sshHost: host }]);
     activateTab(newId);
-    handleSettingsChange({ sshRecent: appendSshRecent(settings.sshRecent, host) });
+    if (!api.isWindows || (!host.password && !host.proxyJumpPassword)) {
+      handleSettingsChange({ sshRecent: appendSshRecent(settings.sshRecent, host) });
+    }
     return newId;
   }, [settings.sshRecent, handleSettingsChange, activateTab]);
 
@@ -1343,6 +1433,7 @@ export default function TerminalPage({
   }, [activeTabId, pasteCommandToTab]);
 
   const handleAddTab = useCallback((title?: string, cwd?: string) => {
+    if (!canOpenTerminal()) return;
     const newId = `tab_${Date.now()}_${Math.random().toString(36).slice(2)}`;
     const newTitle = typeof title === "string" && title.trim() ? title.trim() : `终端 ${nextTabIndex.current++}`;
     setTabs((prev) => [...prev, { id: newId, title: newTitle, cwd, kind: "terminal" as const }]);
@@ -1475,7 +1566,7 @@ export default function TerminalPage({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!isActive) return;
 
-      if (!e.shiftKey && e.metaKey && e.key === "t") {
+      if (canOpenTerminal() && !e.shiftKey && e.metaKey && e.key === "t") {
         e.preventDefault();
         handleAddTab("本机");
       } else if (!hideSidebar && (e.metaKey || e.ctrlKey) && e.key === "w") {
@@ -1544,6 +1635,7 @@ export default function TerminalPage({
   const resume = useCallback(async (topic: ChatTopic, target?: HostConnectTarget) => {
     const id = topic.terminalTabId!;
     let binding = topic.terminalBinding;
+    if ((target ?? binding)?.kind === "local" && !canOpenTerminal()) return;
     try {
       if (target) {
         const host = target.kind === "host" ? settings.sshHosts.find(h => h.id === target.hostId)
@@ -1556,7 +1648,8 @@ export default function TerminalPage({
           okText: "关联并连接",
         });
         if (!ok || !tabsRef.current.some(t => t.id === id && t.offline)) return;
-        await flushSettingsSave();
+        if (target.kind === "host") await flushSavedSshSettings();
+        else await flushSettingsSave();
         binding = await api.invoke("chat:topics:bindTerminal", {
           topicId: topic.id, tabId: id, target: publicTerminalTarget(target),
           expectedFingerprint: host ? label : undefined,
@@ -1659,7 +1752,7 @@ export default function TerminalPage({
   useEffect(() => {
     const restore = (event: Event) => {
       const topic = (event as CustomEvent<ChatTopic>).detail;
-      if (!topic?.terminalTabId) return;
+      if (!topic?.terminalTabId || (topic.terminalBinding?.kind === "local" && !canOpenTerminal())) return;
       setTabs(prev => prev.some(t => t.id === topic.terminalTabId) ? prev : [...prev, offlineTab(topic)]);
       activateTab(topic.terminalTabId);
     };
@@ -1695,7 +1788,7 @@ export default function TerminalPage({
     };
     const onNewConversation = (event: Event) => {
       const key = (event as CustomEvent<string>).detail;
-      if (key === "local") void connectHostWorkspace({ kind: "local" });
+      if (key === "local" && canOpenTerminal()) void connectHostWorkspace({ kind: "local" });
       else if (key.startsWith("host:")) void connectHostWorkspace({ kind: "host", hostId: key.slice("host:".length) });
     };
     const onConnectHost = (event: Event) => {
@@ -1718,6 +1811,7 @@ export default function TerminalPage({
       try {
         if (target.kind === "local") {
           const opened = handleAddTab(detail.title || "本机", detail.cwd);
+          if (!opened) throw new Error("请连接 SSH 主机");
           window.dispatchEvent(new CustomEvent("terminal:session-opened", {
             detail: { requestId: detail.requestId, tabId: opened.tabId, title: "本机" },
           }));
@@ -1806,6 +1900,7 @@ export default function TerminalPage({
             <TerminalEmptyState
               recent={settings.sshRecent}
               onOpenLocal={() => void connectHostWorkspace({ kind: "local" })}
+              onOpenSsh={anchor => openPicker("terminal", anchor)}
               onOpenRecent={handleOpenRecent}
             />
           )}

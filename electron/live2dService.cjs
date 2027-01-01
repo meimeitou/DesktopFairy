@@ -191,6 +191,19 @@ function registerLive2DProtocol({ modelsDir, getSettings, fileProtocol = protoco
   });
 }
 
+function modelDialogOptions(platform, kind) {
+  // With both properties Windows silently shows the directory picker only.
+  if (platform !== 'win32') return {
+    properties: ['openFile', 'openDirectory'],
+    title: '选择 Live2D 模型（目录或 .model3.json 文件）',
+  };
+  if (kind === 'directory') return { properties: ['openDirectory'], title: '选择 Live2D 模型目录' };
+  return {
+    properties: ['openFile'], title: '选择 .model3.json 文件',
+    filters: [{ name: 'Live2D 模型', extensions: ['json'] }],
+  };
+}
+
 function registerLive2DHandlers({
   ipcMain,
   getMainWindow,
@@ -269,17 +282,11 @@ function registerLive2DHandlers({
     return { error: '请选择 .model3.json 文件或包含它的目录' };
   });
 
-  ipcMain.handle('live2d:select_model_dir', async (event) => {
+  ipcMain.handle('live2d:select_model_dir', async (event, kind) => {
     const win = event.sender
       ? BrowserWindow.fromWebContents(event.sender)
       : null;
-    const result = await dialog.showOpenDialog(win || undefined, {
-      // Allow picking either a directory (resolved via findModel3Json) or a
-      // single .model3.json file directly. Both openFile and openDirectory
-      // are supported together on macOS.
-      properties: ['openFile', 'openDirectory'],
-      title: '选择 Live2D 模型（目录或 .model3.json 文件）',
-    });
+    const result = await dialog.showOpenDialog(win || undefined, modelDialogOptions(process.platform, kind));
     if (result.canceled || result.filePaths.length === 0) {
       return { canceled: true };
     }
@@ -381,6 +388,7 @@ function pushLive2DBubble(getMainWindow, payload, options = {}) {
 }
 
 module.exports = {
+  modelDialogOptions,
   registerLive2DSchemes,
   registerLive2DProtocol,
   registerLive2DHandlers,

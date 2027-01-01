@@ -1,3 +1,4 @@
+import { canOpenTerminal } from "./terminalSupport";
 import { resourceData } from "./resources";
 import { requireTopicCatalog, type ChatTopic } from "./chatSession";
 import { getDefaultAssistant, type AppSettings } from "./settings";
@@ -5,7 +6,7 @@ import { findAgentById } from "./agent";
 import { getSettingsSnapshot, setSettings } from "./settingsStore";
 import type { SshHost } from "./terminalSettings";
 import { getTerminalSessionId, waitForTerminalSession } from "./terminalSessionRegistry";
-import { getWorkspaceNav, subscribeWorkspaceNav, type ChatRailTopic, type ChatRailSnapshot } from "./workspaceNav";
+import { getWorkspaceNav, selectChatTopic, subscribeWorkspaceNav, type ChatRailTopic, type ChatRailSnapshot } from "./workspaceNav";
 import { matchTerminalTopic, type TerminalTopicIntent } from "./terminalPairing";
 import {
   activateWorkspaceTab,
@@ -56,6 +57,7 @@ function waitFor(check: () => boolean, timeoutMs = 4000) {
 }
 
 export function requestOpenTerminalSession(target: HostConnectTarget, options?: { title?: string; cwd?: string }): Promise<OpenedTerminalSession> {
+  if (target.kind === "local" && !canOpenTerminal()) return Promise.reject(new Error("请连接 SSH 主机"));
   return new Promise((resolve, reject) => {
     const requestId =
       typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -283,6 +285,10 @@ async function restoreHostPair(
   }
   const stale = () => request !== latestOpen || (canRestore && !canRestore(topic.id));
   if (stale()) return;
+  if (topic.terminalBinding?.kind === "local" && !canOpenTerminal()) {
+    if (intent === "browse") selectChatTopic(topic.id);
+    return;
+  }
   if (!getWorkspaceNav().terminal.groups.some(g => g.items.some(i => i.tabId === tabId))) {
     window.dispatchEvent(new CustomEvent("terminal:restore-topic", { detail: topic }));
     await waitForTerminalTab(tabId);

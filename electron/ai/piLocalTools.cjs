@@ -30,6 +30,16 @@ function getLocalToolCwd() {
   return path.resolve(process.env.DF_AGENT_FS_BASE || os.homedir());
 }
 
+function localBashPath(sdk, platform = process.platform) {
+  if (platform !== 'win32') return process.env.SHELL || '/bin/zsh';
+  try {
+    // Let Pi locate Git Bash. A clean Windows install can still use file tools.
+    return sdk.getShellConfig().shell;
+  } catch {
+    return null;
+  }
+}
+
 function createPiLocalTools(sdk, { protectedDir, envVars, context, localCwd } = {}) {
   if (context === 'host') return new Map();
   const cwd = localCwd || getLocalToolCwd();
@@ -55,8 +65,9 @@ function createPiLocalTools(sdk, { protectedDir, envVars, context, localCwd } = 
     mkdir,
     writeFile: (target, content) => writeFile(target, content, 'wx'),
   } });
-  const bash = sdk.createBashTool(cwd, {
-    shellPath: process.env.SHELL || '/bin/zsh',
+  const shellPath = localBashPath(sdk);
+  const bash = shellPath && sdk.createBashTool(cwd, {
+    shellPath,
     spawnHook: (options) => ({ ...options, env: { ...options.env, ...envVars } }),
   });
   return new Map([
@@ -70,13 +81,13 @@ function createPiLocalTools(sdk, { protectedDir, envVars, context, localCwd } = 
         await fs.access(target, constants.R_OK | constants.W_OK);
       },
     } }),
-    { ...bash, execute: (id, args, signal) => bash.execute(id, {
+    ...(bash ? [{ ...bash, execute: (id, args, signal) => bash.execute(id, {
       ...args, timeout: resolveBashTimeoutSec(args.timeout) || undefined,
-    }, signal) },
+    }, signal) }] : []),
     sdk.createGrepTool(cwd),
     sdk.createFindTool(cwd),
     sdk.createLsTool(cwd),
   ].map((tool) => [tool.name, tool]));
 }
 
-module.exports = { createPiLocalTools, getLocalToolCwd, isWithin, resolveWriteTarget, PI_LOCAL_TOOL_NAMES };
+module.exports = { localBashPath, createPiLocalTools, getLocalToolCwd, isWithin, resolveWriteTarget, PI_LOCAL_TOOL_NAMES };

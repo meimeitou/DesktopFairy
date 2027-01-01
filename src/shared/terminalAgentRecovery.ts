@@ -1,3 +1,4 @@
+import { canOpenTerminal } from "./terminalSupport";
 import type { Tab } from '../components/terminal/terminalSidebarGroups';
 import type { AgentSessionState } from './agentSession';
 import type { AgentInputSnapshot } from './agentInputs';
@@ -27,6 +28,7 @@ export async function recoverTerminalDrafts(retry?: readonly string[]) {
   const tabs: Tab[] = [];
   const unresolved: string[] = [];
   for (const row of rows) {
+    if (row.tab.kind === 'terminal' && !canOpenTerminal()) continue;
     const id = row.tab.id;
     if (retry && !retry.includes(id)) continue;
     try {

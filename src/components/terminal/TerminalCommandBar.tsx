@@ -1,3 +1,4 @@
+import { shortcutLabel } from "../../shared/keyboardShortcuts";
 import { ChevronDown, ChevronRight, FolderGit2, Monitor, Server } from "lucide-react";
 import { useResources, show, more, openResource } from "../resources/actions";
 import { registerTerminalTools, type ToolsPage } from "../../shared/terminalToolsSidebar";
@@ -299,14 +300,14 @@ export default function TerminalCommandBar({ blocks, assistant, analysis, visibl
       visible={visible} disabled={!!agent || password} compact={!!agent || password || !!selected || suggest || canReconnect}
       open={panel === "resources"} toggle={() => togglePanel("resources")}
       analyze={sampledAt => prepare({ kind: "resources", sampledAt })}/>}
-    <button title="搜索终端 ⌘F" aria-label="搜索终端" onClick={onSearch}><Search size={16}/></button>
+    <button title={"搜索终端 " + shortcutLabel("⌘F", "Ctrl+Shift+F")} aria-label="搜索终端" onClick={onSearch}><Search size={16}/></button>
     {ssh ? <SftpPanel ref={sftp} slot={slot} open={tools === "files"} show={value => void changeTools(value ? "files" : undefined)}
       tabId={tabId} sessionId={sessionId} visible={visible} directoryRevision={state?.directoryRevision ?? 0}
       expanded={panel === "transfers"} expand={value => togglePanel(value ? "transfers" : undefined)}
       obscured={!!preview || !!blocks.menu || (!!panel && panel !== "transfers")}/>
       : <button title="本机文件" aria-label="本机文件" aria-expanded={tools === "files"}
           onClick={() => void changeTools(tools === "files" ? undefined : "files")}><FolderOpen size={15}/></button>}
-    <button className="tc-history-toggle" disabled={password} aria-label="最近命令与排障选项" title="命令历史与收藏 ⌘⇧H" aria-expanded={open}
+    <button className="tc-history-toggle" disabled={password} aria-label="最近命令与排障选项" title={"命令历史与收藏 " + shortcutLabel("⌘⇧H")} aria-expanded={open}
       onClick={() => void changeTools(open ? undefined : "history")}><History size={14}/></button>
     {terminal && <button title="终端菜单" onClick={e => more(e,terminal)}><Ellipsis size={16} /></button>}
     {ssh && <SshForwardPanel tabId={tabId} sessionId={sessionId} visible={visible} slot={slot}
@@ -357,8 +358,8 @@ export default function TerminalCommandBar({ blocks, assistant, analysis, visibl
     {!password && !agent && row && !running && blocks.hasEvidence(row.commandId) &&
       <button title="分析执行结果" onClick={() => { close(); blocks.assist?.open({ mode: "analyze", commandId: row.commandId }); }}>
         <ChartNoAxesCombined size={14}/>分析结果</button>}
-    {!password && !agent && <button className="tc-compose-toggle" aria-label="生成命令" title="询问智能体或生成命令 ⌘I"
-      onClick={() => { close(); blocks.assist?.open({ mode: "ask" }); }}><AgentAvatar tile className="tc-agent-avatar" avatar={assistant?.avatar ?? ""} seed={assistant?.id}/><b>{assistant?.name || "智能体"}</b><kbd>⌘ I</kbd></button>}
+    {!password && !agent && <button className="tc-compose-toggle" aria-label="生成命令" title={"询问智能体或生成命令 " + shortcutLabel("⌘I", "Ctrl+Shift+I")}
+      onClick={() => { close(); blocks.assist?.open({ mode: "ask" }); }}><AgentAvatar tile className="tc-agent-avatar" avatar={assistant?.avatar ?? ""} seed={assistant?.id}/><b>{assistant?.name || "智能体"}</b><kbd>{shortcutLabel("⌘ I", "Ctrl+Shift+I")}</kbd></button>}
     {!password && !agent && <button className="term-agent-toggle" title="切换智能体" aria-label="切换智能体" aria-haspopup="menu"
       disabled={blocks.assistPending || !!preview || terminalAgentBusy(nav.chat,tabId)} onClick={e => {
       const rect = e.currentTarget.getBoundingClientRect();

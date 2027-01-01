@@ -203,7 +203,7 @@ export default function CommandHistoryPanel({
       className="ch-panel"
       onKeyDown={(e) => {
         if (e.nativeEvent.isComposing) return;
-        if (e.metaKey && e.shiftKey && e.code === "KeyH") {
+        if ((window.electronAPI.isWindows ? e.ctrlKey && !e.altKey : e.metaKey) && e.shiftKey && e.code === "KeyH") {
           e.preventDefault();
           e.stopPropagation();
           close();
@@ -380,7 +380,7 @@ export default function CommandHistoryPanel({
                             (i + (e.key === "ArrowDown" ? 1 : -1) + result.rows.length) % result.rows.length,
                         );
                     } else if (
-                      e.metaKey &&
+                      (window.electronAPI.isWindows ? e.ctrlKey && !e.altKey : e.metaKey) &&
                       e.key.toLowerCase() === "c" &&
                       active &&
                       !active.blocked &&

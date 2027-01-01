@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>区域截图</title>
+<style>
+  body { margin:0; overflow:hidden; cursor:crosshair; user-select:none; background:#171920 }
+  img { width:100vw; height:100vh; pointer-events:none }
+  #box { position:fixed; box-shadow:0 0 0 200vmax #0005; outline:2px solid #6de1cb; pointer-events:none }
+  #hint { position:fixed; top:24px; left:50%; transform:translateX(-50%); padding:8px 16px;
+    color:white; background:#101419eb; font:14px "Microsoft YaHei UI",sans-serif; border-radius:8px; pointer-events:none }
+</style>
+<img id="screenImage" draggable="false" alt="">
+<div id="box"></div>
+<div id="hint">拖动选择区域，松开确认　·　按 Esc 或右键取消</div>
+<script>
+  const box = document.getElementById('box');
+  let start, finish;
+  const selection = new Promise(resolve => { finish = resolve; });
+  function loadScreen(url) {
+    const img = document.getElementById('screenImage');
+    img.src = url;
+    return img.decode();
+  }
+  window.oncontextmenu = event => { event.preventDefault(); finish(null); };
+  window.onpointerdown = e => {
+    if (e.button !== 0) return finish(null);
+    document.getElementById('hint').hidden = true;
+    document.body.setPointerCapture(e.pointerId);
+    start = [e.clientX, e.clientY];
+  };
+  window.onpointermove = e => {
+    if (!start) return;
+    box.style.left = Math.min(start[0], e.clientX) + 'px';
+    box.style.top = Math.min(start[1], e.clientY) + 'px';
+    box.style.width = Math.abs(e.clientX - start[0]) + 'px';
+    box.style.height = Math.abs(e.clientY - start[1]) + 'px';
+  };
+  window.onpointercancel = () => finish(null);
+  window.onpointerup = e => {
+    if (start) finish([start[0] / innerWidth, start[1] / innerHeight, e.clientX / innerWidth, e.clientY / innerHeight]);
+  };
+</script>
+</html>

@@ -160,22 +160,14 @@ function resolveRefPoint(selectionData, SelectionHook) {
     }
   }
 
-  if (!isLogical) {
-    refPoint = {
-      x: Math.round(refPoint.x),
-      y: Math.round(refPoint.y),
-    };
-  } else {
-    refPoint = {
-      x: Math.round(refPoint.x),
-      y: Math.round(refPoint.y),
-    };
-  }
+  refPoint = { x: Math.round(refPoint.x), y: Math.round(refPoint.y) };
 
   if (isInvalidCoord(refPoint.x) || isInvalidCoord(refPoint.y)) {
     const cursorPoint = screen.getCursorScreenPoint();
     refPoint = { x: Math.round(cursorPoint.x), y: Math.round(cursorPoint.y) };
     refOrientation = 'bottomMiddle';
+  } else if (!isLogical && process.platform === 'win32') {
+    refPoint = screen.screenToDipPoint(refPoint);
   }
 
   return { refPoint, refOrientation };

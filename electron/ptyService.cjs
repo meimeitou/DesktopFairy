@@ -1,4 +1,4 @@
-const pty = require('node-pty');
+const pty = process.platform === 'win32' ? null : require('node-pty');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -378,6 +378,7 @@ function stopActiveCapture(sessionId) {
 }
 
 function registerPtyHandlers({ ipcMain, onDisconnected }) {
+  if (!pty) return;
   ipcMain.handle('pty:create', async (event, { cols, rows, shell, cwd, initialCommand, tabId }) => {
     const sessionId = `pty_${Date.now()}_${Math.random().toString(36).slice(2)}`;
     const shellName = firstExistingFile(shell, process.env.SHELL, '/bin/zsh', '/bin/bash', '/bin/sh');

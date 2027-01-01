@@ -91,3 +91,78 @@ it('preserves legacy settings on Keychain failure and refuses to overwrite unrea
   expect(() => createSettingsStorage(secrets).writeSettings(file, {})).toThrow('Keychain item unavailable');
   expect(fs.readFileSync(file, 'utf8')).toBe(persisted);
 });
+
+describe('Windows settings', () => {
+  const { createWindowsSecrets } = require('./windowsSettingsSecrets.cjs');
+  const storage = () => createSettingsStorage(createWindowsSecrets(() => safeStorage));
+  const safeStorage = {
+    isEncryptionAvailable: () => true,
+    encryptString: (text) => Buffer.from('encrypted/' + text),
+    decryptString(bytes) {
+      if (!bytes.toString().startsWith('encrypted/')) throw new Error('Cannot decrypt');
+      return bytes.toString().slice('encrypted/'.length);
+    },
+  };
+
+  it('round trips nested credentials across restarts and removes obsolete values', () => {
+    const initial = { providers: [{ apiKey: '密钥-123' }], sshCredentials: [{ password: 'old-password' }] };
+    fs.writeFileSync(file, JSON.stringify(initial));
+    storage().migrateSettingsSecrets(file);
+    const disk = fs.readFileSync(file, 'utf8');
+    expect(disk).toContain('win32:v1:');
+    expect(disk).not.toMatch(/密钥-123|old-password/);
+    expect(storage().readSettings(file)).toEqual(initial);
+    const next = { providers: [{ apiKey: 'rotated' }] };
+    storage().writeSettings(file, next);
+    expect(storage().readSettings(file)).toEqual(next);
+    expect(fs.readFileSync(file, 'utf8')).not.toContain(JSON.parse(disk).providers[0].apiKey.$desktopFairyKeychain);
+  });
+
+  it('refuses redacted writes after a locked startup even if Windows later unlocks', () => {
+    const settings = { sshCredentials: [{ id: 'host', password: 'kept' }], theme: 'dark' };
+    storage().writeSettings(file, settings);
+    const original = fs.readFileSync(file, 'utf8');
+    let unlocked = false;
+    const store = createSettingsStorage(createWindowsSecrets(() => ({
+      ...safeStorage, isEncryptionAvailable: () => unlocked,
+    })));
+    expect(() => store.migrateSettingsSecrets(file)).toThrow(/暂停保存/);
+    unlocked = true;
+    expect(() => store.writeSettings(file, { theme: 'light' })).toThrow(/原 Windows 账户/);
+    expect(fs.readFileSync(file, 'utf8')).toBe(original);
+    expect(storage().readSettings(file)).toEqual(settings);
+  });
+
+  it('allows retry after a failed new encryption without exposing native error details', () => {
+    let failed = true;
+    const store = createSettingsStorage(createWindowsSecrets(() => ({
+      ...safeStorage,
+      encryptString(value) {
+        if (failed) throw Error('native error on ' + value);
+        return safeStorage.encryptString(value);
+      },
+    })));
+    const before = { theme: 'light' };
+    const next = { ...before, apiKey: 'sensitive' };
+    store.writeSettings(file, before);
+    expect(() => store.writeSettings(file, next)).toThrow(/^Windows 凭据加密失败，请稍后重试$/);
+    expect(store.readSettings(file)).toEqual(before);
+    failed = false;
+    store.writeSettings(file, next);
+    expect(fs.readFileSync(file, 'utf8')).not.toContain('sensitive');
+    expect(storage().readSettings(file)).toEqual(next);
+  });
+
+  it('fails closed when encryption is unavailable or existing credentials cannot be read', () => {
+    const locked = createSettingsStorage(createWindowsSecrets(() => ({ isEncryptionAvailable: () => false })));
+    expect(() => locked.writeSettings(file, { apiKey: 'sensitive' })).toThrow('加密暂不可用');
+    expect(fs.existsSync(file)).toBe(false);
+    for (const ref of [null, '', undefined, 'mac-reference', 'win32:v1:?', 'win32:v1:YWJj']) {
+      const disk = JSON.stringify({ apiKey: { $desktopFairyKeychain: ref } });
+      fs.writeFileSync(file, disk);
+      expect(() => storage().readSettings(file)).toThrow();
+      expect(() => storage().writeSettings(file, {})).toThrow();
+      expect(fs.readFileSync(file, 'utf8')).toBe(disk);
+    }
+  });
+});

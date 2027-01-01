@@ -2,15 +2,53 @@ const { EventEmitter } = require('node:events');
 const { readFileSync } = require('node:fs');
 const { runInNewContext } = require('node:vm');
 
-function preload() {
+function preload(platform = process.platform) {
   const ipcRenderer = new EventEmitter();
   let api;
   const contextBridge = { exposeInMainWorld: (_, value) => { api = value; } };
   runInNewContext(readFileSync(require.resolve('./preload.cjs'), 'utf8'), {
+    process: { platform },
     require: () => ({ ipcRenderer, contextBridge }),
   });
   return { api, ipcRenderer };
 }
+
+it('exposes the Windows flag without leaking process to the renderer', () => {
+  expect(preload('win32').api.isWindows).toBe(true);
+  expect(preload('darwin').api.isWindows).toBe(false);
+});
+
+it('only allows Windows to reveal a completed SFTP job', () => {
+  const { api, ipcRenderer } = preload('win32');
+  ipcRenderer.invoke = vi.fn();
+  api.invoke('sftp:reveal', {id:'download'});
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith('sftp:reveal', {id:'download'});
+  expect(() => preload('darwin').api.invoke('sftp:reveal')).toThrow('not allowed');
+});
+
+it('allows the manual Windows update check only on Windows', async () => {
+  const { api, ipcRenderer } = preload('win32');
+  ipcRenderer.invoke = vi.fn();
+  await api.invoke('update:check');
+  expect(ipcRenderer.invoke).toHaveBeenCalledWith('update:check');
+  expect(() => preload('darwin').api.invoke('update:check')).toThrow('not allowed');
+});
+
+it('blocks local PTY calls only on Windows and keeps SSH and local files available', () => {
+  const win = preload('win32');
+  const mac = preload('darwin');
+  win.ipcRenderer.invoke = vi.fn();
+  mac.ipcRenderer.invoke = vi.fn();
+  for (const channel of ['pty:create', 'pty:input', 'pty:resize', 'pty:kill', 'pty:busy']) {
+    expect(() => win.api.invoke(channel)).toThrow('not allowed');
+    mac.api.invoke(channel);
+    expect(mac.ipcRenderer.invoke).toHaveBeenCalledWith(channel);
+  }
+  expect(win.ipcRenderer.invoke).not.toHaveBeenCalled();
+  win.api.invoke('ssh:create');
+  win.api.invoke('terminal:local-files:list');
+  expect(win.ipcRenderer.invoke).toHaveBeenCalledTimes(2);
+});
 
 it.each([
   ['onPtyOutput', 'pty:output', 'tabId'],

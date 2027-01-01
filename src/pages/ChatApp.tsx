@@ -133,11 +133,12 @@ function ChatWindow() {
   }
 
   useEffect(() => {
-    document.title = " ";
+    document.title = api?.isWindows ? "DesktopFairy" : " ";
     document.documentElement.classList.add("chat-window-shell");
     if (isMac) document.documentElement.classList.add("chat-window-mac");
+    if (api?.isWindows) document.documentElement.classList.add("chat-window-win");
     return () => {
-      document.documentElement.classList.remove("chat-window-shell", "chat-window-mac");
+      document.documentElement.classList.remove("chat-window-shell", "chat-window-mac", "chat-window-win");
     };
   }, []);
 
@@ -338,6 +339,7 @@ function ChatWindow() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (api?.isWindows && (event.defaultPrevented || event.altKey || event.isComposing || event.keyCode === 229)) return;
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         if (modal) setModal(null);
@@ -478,7 +480,7 @@ function ChatWindow() {
                 </Button>
               )}
             </WorkspaceCreateMenu>
-            {!isMac && (
+            {!isMac && !api?.isWindows && (
               <Button variant="ghost" className="chat-window-close" onClick={() => window.close()} title="关闭">
                 <X size={12} />
               </Button>

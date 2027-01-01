@@ -116,6 +116,8 @@ export interface AppSettings {
   piExtensions?: { path: string; enabled: boolean; source?: string }[];
 }
 
+const windows = typeof window !== "undefined" && window.electronAPI?.isWindows;
+
 export const DEFAULT_SETTINGS: AppSettings = {
   uiTheme: "light",
   activeProviderId: "openai",
@@ -124,8 +126,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   systemPrompt: "你是一位可爱的桌面伙伴，回答简洁、自然、有温度。",
   selectionEnabled: true,
   selectionTriggerMode: "shortcut",
-  selectionShortcut: "Command+Shift+C",
-  chatShortcut: "Command+R",
+  selectionShortcut: windows ? "Ctrl+Alt+C" : "Command+Shift+C",
+  chatShortcut: windows ? "Ctrl+Alt+R" : "Command+R",
   selectionAutoSend: false,
   selectionMaxLength: 500,
   searchEngine: DEFAULT_SEARCH_ENGINE,
@@ -410,6 +412,9 @@ export function finalizeSettings(
       typeof settings.chatShortcut === "string" && settings.chatShortcut.trim()
         ? settings.chatShortcut.trim()
         : DEFAULT_SETTINGS.chatShortcut,
+    ...(windows && settings.chatShortcut === "Command+R" && { chatShortcut: DEFAULT_SETTINGS.chatShortcut }),
+    ...(windows && (!settings.selectionShortcut || settings.selectionShortcut === "Command+Shift+C") &&
+      { selectionShortcut: DEFAULT_SETTINGS.selectionShortcut }),
     modelOffsetX: Number.isFinite(Number(settings.modelOffsetX))
       ? Number(settings.modelOffsetX)
       : 0,
@@ -562,6 +567,7 @@ export function loadSettings(): AppSettings {
 
 export interface SettingsSyncResult {
   persisted: boolean;
+  retryable?: boolean;
   error?: string;
 }
 

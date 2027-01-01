@@ -75,14 +75,39 @@ export function buildSshConnectionParams(host: SshHost, credentials: SshCredenti
   };
 }
 
+/** Never replace an existing host on import. Keep distinct routes to the same endpoint. */
+export function newWindowsSshHosts(existing: SshHost[], imported: SshHost[]): SshHost[] {
+  const key = (host: SshHost) => JSON.stringify([
+    host.host.toLowerCase(), host.port, host.user, host.proxyJump ?? "",
+  ]);
+  const seen = new Set(existing.map(key));
+  return imported.filter(host => {
+    const id = key(host);
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+}
+
 /** 最近连接历史记录。保存完整 SshHost 快照，即使原主机被删除仍可快速重连。 */
 export interface SshRecentEntry {
   host: SshHost;
   connectedAt: number;
 }
 
-export const DEFAULT_TERMINAL_FONT_FAMILY =
-  'Menlo, Monaco, "Courier New", "PingFang SC", "Hiragino Sans GB", "Apple Color Emoji", monospace';
+const windows = typeof window !== "undefined" && window.electronAPI?.isWindows;
+const macFont = 'Menlo, Monaco, "Courier New", "PingFang SC", "Hiragino Sans GB", "Apple Color Emoji", monospace';
+const windowsFallback = '"Courier New", "Microsoft YaHei", "Segoe UI Emoji", monospace';
+
+export const TERMINAL_FONT_PRESETS = windows ? [
+  { key: 'Consolas, ' + windowsFallback, label: "Consolas" },
+  { key: windowsFallback, label: "Courier New" },
+] : [
+  { key: macFont, label: "Menlo" },
+  { key: '"SF Mono", ' + macFont, label: "SF Mono" },
+  { key: macFont.replace("Menlo, Monaco", "Monaco, Menlo"), label: "Monaco" },
+];
+export const DEFAULT_TERMINAL_FONT_FAMILY = TERMINAL_FONT_PRESETS[0].key;
 
 const LEGACY_TERMINAL_FONT_FAMILIES = new Set([
   'Menlo, Monaco, "Courier New", monospace',
@@ -107,7 +132,7 @@ function normalizeTerminalFontFamily(value: unknown): string {
     return DEFAULT_TERMINAL_FONT_FAMILY;
   }
   const trimmed = value.trim();
-  if (LEGACY_TERMINAL_FONT_FAMILIES.has(trimmed)) {
+  if (LEGACY_TERMINAL_FONT_FAMILIES.has(trimmed) || (windows && trimmed === macFont)) {
     return DEFAULT_TERMINAL_FONT_FAMILY;
   }
   return trimmed;

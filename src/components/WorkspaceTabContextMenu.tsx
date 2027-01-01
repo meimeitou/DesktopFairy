@@ -1,3 +1,4 @@
+import { shortcutLabel } from "../shared/keyboardShortcuts";
 import { History } from "lucide-react";
 import {
   Columns2,
@@ -132,7 +133,7 @@ export default function WorkspaceTabContextMenu({
       <button type="button" className="workspace-tab-menu-item" role="menuitem" onClick={() => run(onClose)}>
         <X size={14} />
         <span>关闭</span>
-        <kbd>⌘W</kbd>
+        <kbd>{shortcutLabel("⌘W")}</kbd>
       </button>
       <button
         type="button"
@@ -148,13 +149,13 @@ export default function WorkspaceTabContextMenu({
         <X size={14} /><span>关闭所有标签页</span>
       </button>
       <button type="button" className="workspace-tab-menu-item" role="menuitem" onClick={() => run(onRestore)}>
-        <History size={14} /><span>重新打开</span><kbd>⇧⌘T</kbd>
+        <History size={14} /><span>重新打开</span><kbd>{shortcutLabel("⇧⌘T")}</kbd>
       </button>
       <div className="workspace-tab-menu-sep" />
       <button type="button" className="workspace-tab-menu-item" role="menuitem" onClick={() => run(onRename)}>
         <Pencil size={14} />
         <span>更改标题</span>
-        <kbd>⌘R</kbd>
+        <kbd>{shortcutLabel("⌘R")}</kbd>
       </button>
       <div className="workspace-tab-menu-colors">
         <div className="workspace-tab-menu-colors-label">标签颜色</div>

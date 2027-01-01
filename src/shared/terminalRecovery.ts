@@ -1,3 +1,4 @@
+import { canOpenTerminal } from "./terminalSupport";
 import { offlineTab, type Tab } from "../components/terminal/terminalSidebarGroups";
 import { requireTopicCatalog, type ChatTopicsStore } from "./chatSession";
 import { recoverTerminalDrafts } from "./terminalAgentRecovery";
@@ -56,7 +57,7 @@ export function createTerminalRecovery() {
       for (const tab of workspace.tabs) {
         if (tab.kind !== "terminal" || existing.has(tab.refId)) continue;
         const { topic } = matchTerminalTopic(tab.refId, history, pairing);
-        if (topic) additions.set(tab.refId, offlineTab(topic));
+        if (topic && (topic.terminalBinding?.kind !== "local" || canOpenTerminal())) additions.set(tab.refId, offlineTab(topic));
       }
     }
 
@@ -66,6 +67,7 @@ export function createTerminalRecovery() {
     for (const tab of drafts?.tabs ?? []) {
       if (!store || existing.has(tab.id) || additions.has(tab.id)) continue;
       const { topic } = matchTerminalTopic(tab.id, store.topics, pairing);
+      if (topic?.terminalBinding?.kind === "local" && !canOpenTerminal()) continue;
       additions.set(tab.id, topic ? offlineTab(topic) : tab);
       if (!topic) awaiting.push(tab.id);
     }

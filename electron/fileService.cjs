@@ -212,7 +212,8 @@ async function listLocalFolder({ sender }, input) {
   const home = os.homedir();
   const cwd = session.commandHistory?.trustedCwd;
   const dir = input.dir ?? (cwd && path.isAbsolute(cwd) ? cwd : home);
-  const folder = dir === '~' ? home : dir.startsWith('~/') ? path.join(home, dir.slice(2)) : dir;
+  const fromHome = dir.startsWith('~/') || (process.platform === 'win32' && dir.startsWith('~\\'));
+  const folder = dir === '~' ? home : fromHome ? path.join(home, dir.slice(2)) : dir;
   if (!path.isAbsolute(folder)) throw new Error('请输入绝对路径或 ~/ 开头的目录');
   const root = path.normalize(folder);
   const rows = await fs.promises.readdir(root, { withFileTypes: true });

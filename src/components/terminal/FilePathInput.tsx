@@ -28,7 +28,7 @@ export default function FilePathInput({
   const [index, setIndex] = useState(-1);
   const [result, setResult] = useState<{ parent: string; listing?: Listing; error?: string }>();
   const folder = current?.folder ?? "";
-  const { parent, query } = pathQuery(value, folder, local);
+  const { parent, query } = pathQuery(value, folder, local, window.electronAPI.isWindows);
   const lookup = open && parent !== folder ? parent : "";
 
   // A suggestion request must never navigate the panel or overwrite a newer path.
@@ -106,7 +106,7 @@ export default function FilePathInput({
             const item = selected ?? items[0];
             if (item.path === value && !item.directory) return;
             event.preventDefault();
-            edit(item.path + (item.directory ? "/" : ""));
+            edit(item.path + (item.directory ? (local && window.electronAPI.isWindows ? "\\" : "/") : ""));
           } else if (event.key === "Enter") {
             event.preventDefault();
             const target = selected ?? items.find(item => item.name === query);

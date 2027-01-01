@@ -1,3 +1,4 @@
+import { canOpenTerminal } from "../../shared/terminalSupport";
 import { useState } from "react";
 import { ChevronDown, ChevronRight, Ellipsis, FolderGit2, Monitor, Plus, Server, SquareTerminal } from "lucide-react";
 import { railMatches } from "../../shared/workspaceRail";
@@ -25,7 +26,7 @@ export function ResourceRail({ section, home, query }: { section: "host" | "proj
         <span className="cut">{r.name}</span><span className="grow" />
         {project ? <small>{r.offline ? "失效" : r.host ? "SSH" : "本机"}</small> : terminal ? dot : null}
       </button>
-      {r.kind === "host" && <button className="ico rmenu addSession" title={r.name + " · 新建终端"}
+      {r.kind === "host" && canOpenTerminal(r.hostId) && <button className="ico rmenu addSession" title={r.name + " · 新建终端"}
         onClick={() => show("terminal", r)}><Plus size={15} /></button>}
       <button className="ico rmenu" title={r.name + "菜单"} onClick={event => more(event, r)}><Ellipsis size={15} /></button>
       {expanded !== undefined && <button className="ico rmenu treeToggle" title={expanded ? "收起终端" : "展开终端"}

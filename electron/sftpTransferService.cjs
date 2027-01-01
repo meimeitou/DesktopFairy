@@ -2,6 +2,7 @@ const fs = require("node:fs/promises");
 const { constants } = require("node:fs");
 const path = require("node:path");
 const { posix } = path;
+const windows = process.platform === "win32" ? require("./windowsPaths.cjs") : null;
 const access = require("./sftpAccess.cjs");
 const MAX_QUEUE = 100;
 const { randomUUID } = require("node:crypto");
@@ -249,7 +250,11 @@ async function transferFolder(s, job, signal, call, dest) {
   const up = t.direction === "upload";
   const src = up ? local : t.remotePath;
   const target = up ? t.remotePath : local;
-  const temp = posix.join(posix.dirname(target), ".desktopfairy-" + randomUUID() + ".part");
+  // Manifest keys are always POSIX relative paths. Only join them to the
+  // local filesystem with the client's native path implementation.
+  const sourcePath = up ? path : posix;
+  const targetPath = up ? posix : path;
+  const temp = targetPath.join(targetPath.dirname(target), ".desktopfairy-" + randomUUID() + ".part");
   const stat = (p) => (up ? fs.lstat(p) : call("lstat", p));
   const manifest = [];
   t.total = 0;
@@ -258,7 +263,7 @@ async function transferFolder(s, job, signal, call, dest) {
   async function scan(rel, depth) {
     check(signal);
     if (depth > 128 || manifest.length >= 100000) throw Error("目录超过 128 层或 10 万项，请拆分后传输");
-    const full = posix.join(src, rel);
+    const full = sourcePath.join(src, rel);
     const meta = await stat(full);
     if (!meta.isDirectory() && !meta.isFile()) throw Error("不支持符号链接或特殊文件：" + rel);
     const source = entry(meta);
@@ -269,6 +274,7 @@ async function transferFolder(s, job, signal, call, dest) {
       return;
     }
     const names = up ? await fs.readdir(full) : (await call("readdir", full)).map((e) => e.filename);
+    if (!up && windows) windows.checkDownloadNames(names.filter(name => name !== "." && name !== ".."));
     for (const name of names) {
       if (name === "." || name === "..") continue;
       if (!name || name.includes("/") || !valid("/" + name)) throw Error("无效文件名");
@@ -297,8 +303,9 @@ async function transferFolder(s, job, signal, call, dest) {
   try {
     for (const { rel, source } of manifest) {
       check(signal);
-      const origin = posix.join(src, rel);
-      const file = posix.join(temp, rel);
+      const origin = sourcePath.join(src, rel);
+      const file = targetPath.join(temp, rel);
+      if (!up && windows && rel && !file.startsWith(temp + path.sep)) throw Error("下载路径超出目标目录");
       if (!same(source, entry(await stat(origin)))) throw Error("源项目已变化：" + rel);
       if (source.dir) {
         if (up) await call("mkdir", file, { mode: 0o700 });
@@ -313,7 +320,7 @@ async function transferFolder(s, job, signal, call, dest) {
     // Catch additions and removals during the copy before publishing the tree.
     for (const { rel, source } of manifest) {
       check(signal);
-      if (source.dir && !same(source, entry(await stat(posix.join(src, rel)))))
+      if (source.dir && !same(source, entry(await stat(sourcePath.join(src, rel)))))
         throw Error("复制期间目录已变化，请重新选择");
     }
     if (await dest()) throw Error("目标已变化，请重试");
@@ -341,13 +348,17 @@ async function transfer(s, job, signal) {
       t.noReplace = !!protectedTarget;
       if (before && job.choice === "keep") {
         const initial = up ? job.original : job.initialLocal;
-        const { dir, base, name, ext } = posix.parse(initial);
+        const destinationPath = up ? posix : path;
+        const { dir, base, name, ext } = destinationPath.parse(initial);
         for (let i = 1; i <= 1000; i++) {
           check(signal);
-          const next = posix.join(dir, (source.dir ? base : name) + " (" + i + ")" + (source.dir ? "" : ext));
+          const next = destinationPath.join(dir, (source.dir ? base : name) + " (" + i + ")" + (source.dir ? "" : ext));
           if (up) t.remotePath = next;
           else job.local = next;
-          if (!(await dest())) break;
+          if (!(await dest())) {
+            if (windows && !up) t.fileName = path.basename(next);
+            break;
+          }
           if (i === 1000) throw Error("同名项目过多");
         }
       } else if (
@@ -396,6 +407,7 @@ async function transfer(s, job, signal) {
             }
           } else await call("rename", remote, t.remotePath);
         } else if (expected) await fs.rename(file, local);
+        else if (windows) await require("./windowsDownload.cjs").publishNewDownload(file, local);
         else {
           await fs.link(file, local);
           await fs.unlink(file);
@@ -492,6 +504,14 @@ function register(ipcMain) {
     }
   });
   handle("transfers", (s) => snapshot(s));
+  if (windows) handle("reveal", async (s, { id }, guard) => {
+    const job = s.files.jobs.find(j => j.info.id === id);
+    if (job?.info.direction !== "download" || job.info.status !== "completed") throw Error("请选择已完成的下载");
+    const stat = await existing(() => fs.lstat(job.local));
+    if (!stat || !(job.info.folder ? stat.isDirectory() : stat.isFile())) throw Error("下载项目已移动或删除");
+    guard();
+    require("electron").shell.showItemInFolder(job.local);
+  });
   handle("list", (s, { dir, home, fromShell, grant }) =>
     channel(
       s,
@@ -602,20 +622,23 @@ function register(ipcMain) {
       grant,
     );
   });
-  handle("select", async (s, { paths, grant }, guard) => {
+  handle("select", async (s, { paths, grant, directory }, guard) => {
     const selected =
       paths ??
       (
         await dialog.showOpenDialog(parent(s), {
-          properties: ["openFile", "openDirectory", "multiSelections"],
+          properties: windows
+            ? [directory ? "openDirectory" : "openFile", "multiSelections"]
+            : ["openFile", "openDirectory", "multiSelections"],
         })
       ).filePaths;
     if (!selected.length) return;
     if (selected.length > MAX_QUEUE) throw Error("每次最多选择 100 个文件");
     const items = await Promise.all(
       selected.map(async (local) => {
-        if (!valid(local)) throw Error("文件路径无效");
-        if (local === "/") throw Error("不能上传根目录");
+        if (windows ? !windows.absoluteWindowsPath(local) : !valid(local)) throw Error("文件路径无效");
+        if (windows) local = path.normalize(local);
+        if (local === path.parse(local).root) throw Error("不能上传根目录");
         return { local, source: entry(await fs.lstat(local)) };
       }),
     );
@@ -679,6 +702,7 @@ function register(ipcMain) {
     );
     guard();
     const grouped = items.length > 1 || items[0].source.dir;
+    if (windows && grouped) windows.checkDownloadNames(items.map(item => posix.basename(item.remote)));
     let target, before;
     if (grouped) {
       const result = await dialog.showOpenDialog(parent(s), {
@@ -687,10 +711,18 @@ function register(ipcMain) {
       });
       if (result.canceled || !result.filePaths.length) return;
       target = await fs.realpath(result.filePaths[0]);
+      if (windows && !windows.absoluteWindowsPath(target)) throw Error("下载目录无效");
     } else {
-      const result = await dialog.showSaveDialog(parent(s), { defaultPath: posix.basename(items[0].remote) });
+      const name = posix.basename(items[0].remote);
+      const result = await dialog.showSaveDialog(parent(s), {
+        defaultPath: windows ? windows.suggestedDownloadName(name) : name,
+      });
       if (result.canceled || !result.filePath) return;
       target = result.filePath;
+      if (windows) {
+        if (!windows.absoluteWindowsPath(target)) throw Error("下载路径无效");
+        target = path.normalize(target);
+      }
       before = await existing(() => fs.lstat(target));
     }
     guard();
@@ -722,6 +754,7 @@ function register(ipcMain) {
       } else if (op === "retry" && j.info.status === "failed") {
         j.info.remotePath = j.original;
         j.local = j.initialLocal ?? j.local;
+        if (windows && j.info.direction === "download") j.info.fileName = path.basename(j.local);
         j.choice = null;
         j.batch = {};
         j.info.status = "queued";

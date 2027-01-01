@@ -1,0 +1,131 @@
+name: Windows x64
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Windows build (signed modes require an existing vX.Y.Z tag)
+        type: choice
+        default: preview
+        options: [preview, signed, publish]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.metadata.outputs.version }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: release/windows-src
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate release tag
+        id: metadata
+        working-directory: .
+        shell: pwsh
+        env:
+          MODE: ${{ inputs.mode }}
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
+          if ($env:MODE -ne 'preview' -and $env:GITHUB_REF -cne "refs/tags/v$version") {
+            throw 'Select the existing version tag for signing or publishing'
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.20.0
+          cache: npm
+      - run: npm run prepare:win
+        working-directory: .
+      - run: npm ci --engine-strict
+      - run: npm exec --no -- install-electron
+      - name: Test desktop features
+        run: >-
+          npm test --
+          electron/resourceTarget.test.cjs electron/windowsDownload.test.cjs electron/windowsSshConfig.test.cjs electron/windowsSshKeys.test.cjs
+          src/shared/settingsCache.test.ts src/shared/terminalSettings.test.ts src/components/terminal/sshReconnect.test.ts
+          src/shared/keyboardShortcuts.test.ts src/live2d/TextureManager.test.ts
+          electron/windowsUpdate.test.cjs electron/windowsDisplays.test.cjs electron/updateService.test.cjs
+          electron/windowsDesktop.test.cjs electron/windowsCompatibility.test.cjs electron/settingsStorage.test.cjs electron/preloadTerminal.test.cjs
+          electron/chatWindowBounds.test.cjs electron/chatWindowPosition.test.cjs
+          src/shared/workbench.test.ts src/shared/terminalRecovery.test.ts src/shared/live2dPaths.test.ts src/components/resources/directorySearch.test.ts
+          src/shared/browser.test.ts electron/browserService.test.cjs electron/browserAutomation.test.cjs
+          electron/windowsTerminal.test.cjs src/components/terminal/filePathSearch.test.ts
+          electron/terminalControl.test.cjs electron/terminalCommandHistory.test.cjs
+          electron/sshCredentialRotation.test.cjs electron/sshLifecycle.test.cjs
+          electron/sshSftpLifecycle.test.cjs electron/sftpTransferService.test.cjs
+          electron/sftpEditorService.test.cjs
+      - run: npm run build:win
+        if: inputs.mode == 'preview'
+      - name: Build and verify signed Windows package
+        if: inputs.mode == 'signed' || inputs.mode == 'publish'
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: npm run build:win:signed
+      - name: Verify per-user installation and uninstall
+        shell: pwsh
+        env:
+          MODE: ${{ inputs.mode }}
+          VERSION: ${{ steps.metadata.outputs.version }}
+        run: |
+          ./scripts/smoke-windows-installer.ps1 -Installer "release/windows/DesktopFairy-$env:VERSION-win-x64-setup.exe" -Version $env:VERSION -Signed:($env:MODE -ne 'preview')
+      - name: Verify Windows update mode and screen placement
+        run: npm exec --no -- electron scripts/smoke-windows-displays-electron.cjs release/windows/win-unpacked/resources/app.asar
+      - name: Verify Windows model dragging at 150% scaling
+        run: npm exec --no -- electron scripts/smoke-hidden-model-electron.cjs release/windows/win-unpacked/resources/app.asar --force-device-scale-factor=1.5
+      - name: Verify packaged SSH and SFTP without a local terminal
+        run: npm exec --no -- electron scripts/smoke-platform-terminal-electron.cjs release/windows/win-unpacked/resources/app.asar
+      - name: Verify unreadable credentials protect original settings
+        run: npm exec --no -- electron scripts/smoke-hidden-model-electron.cjs release/windows/win-unpacked/resources/app.asar --locked-profile
+      - name: Verify Windows SSH config import, restart, jump host and SFTP
+        run: npm exec --no -- electron scripts/smoke-windows-ssh-config.cjs release/windows/win-unpacked/resources/app.asar
+      - name: Verify encrypted SSH keys, cancellation and retry
+        run: npm exec --no -- electron scripts/smoke-windows-ssh-config.cjs release/windows/win-unpacked/resources/app.asar --encrypted
+      - name: Verify temporary SSH login without stored credentials
+        run: npm exec --no -- electron scripts/smoke-hidden-model-electron.cjs release/windows/win-unpacked/resources/app.asar --temporary-ssh
+      - name: Verify credentials, packaged native files and chat
+        run: npm exec --no -- electron scripts/smoke-desktop-electron.cjs release/windows/win-unpacked/resources/app.asar
+      - name: Verify selection, global shortcuts, screen region and OCR
+        run: npm exec --no -- electron scripts/smoke-windows-desktop-electron.cjs release/windows/win-unpacked/resources/app.asar
+      - name: Verify single instance, saved SSH credentials, key handling, local projects, Live2D, knowledge base and browser
+        run: npm exec --no -- electron scripts/smoke-hidden-model-electron.cjs release/windows/win-unpacked/resources/app.asar --workspace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DesktopFairy-windows-x64-${{ inputs.mode }}
+          path: |
+            release/windows-src/release/windows/DesktopFairy-${{ steps.metadata.outputs.version }}-win-x64-setup.exe
+            release/windows-src/release/windows/DesktopFairy-${{ steps.metadata.outputs.version }}-win-x64-setup.exe.sha256
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: inputs.mode == 'publish'
+    runs-on: ubuntu-latest
+    environment: windows-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: DesktopFairy-windows-x64-publish
+      - name: Append only new Windows assets to the existing stable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          test "$GITHUB_REF" = "refs/tags/$tag"
+          gh release view "$tag" --json tagName,isDraft,isPrerelease | jq -e --arg tag "$tag" '.tagName == $tag and (.isDraft or .isPrerelease | not)'
+          file="DesktopFairy-$VERSION-win-x64-setup.exe"
+          sha256sum -c "$file.sha256"
+          gh release upload "$tag" "$file" "$file.sha256"

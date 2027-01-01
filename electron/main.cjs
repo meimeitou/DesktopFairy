@@ -10,11 +10,21 @@ for (const _s of [process.stdout, process.stderr]) {
 const { app, BrowserWindow, Tray, Menu, nativeImage, ipcMain, screen, globalShortcut, clipboard, shell, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const isWindows = process.platform === 'win32';
+const windowsShortcuts = isWindows ? require('./windowsShortcuts.cjs') : null;
+const windowsDisplays = isWindows ? require('./windowsDisplays.cjs') : null;
 const [smallestModelWindow] = require('./live2dDisplay.json').windowSizes;
 
 /** Dev + DMG share one settings dir (matches package.json name). Must run before app.ready. */
 const USER_DATA_DIR = path.join(app.getPath('appData'), 'desktop-fairy');
 app.setPath('userData', USER_DATA_DIR);
+if (isWindows) {
+  app.setAppUserModelId('com.desktop.fairy');
+  if (!app.requestSingleInstanceLock()) {
+    app.quit();
+    return;
+  }
+}
 
 const selectionService = require('./selectionService.cjs');
 const chatShortcutService = require('./chatShortcutService.cjs');
@@ -109,8 +119,8 @@ let mainWindow = null;
 let chatWindow = null;
 let tray = null;
 let isQuitting = false;
-let currentShortcut = 'Command+Shift+C'; // mirrored for get_shortcut IPC
-let currentChatShortcut = 'Command+R'; // mirrored for get_chat_shortcut IPC
+let currentShortcut = windowsShortcuts?.defaults.selectionShortcut || 'Command+Shift+C'; // mirrored for get_shortcut IPC
+let currentChatShortcut = windowsShortcuts?.defaults.chatShortcut || 'Command+R'; // mirrored for get_chat_shortcut IPC
 let modelHiddenByUser; // initialized after the disk helpers below
 
 const selectionDeps = () => ({
@@ -124,7 +134,7 @@ const chatShortcutDeps = () => ({
 
 const applySelectionSettings = (settings) => {
   const result = selectionService.applySelectionSettings(settings, selectionDeps());
-  if (settings?.selectionShortcut) {
+  if (settings?.selectionShortcut && (!isWindows || result.shortcutRegistered)) {
     currentShortcut = settings.selectionShortcut;
   }
   return result;
@@ -132,7 +142,7 @@ const applySelectionSettings = (settings) => {
 
 const applyChatShortcutSettings = (settings) => {
   const ok = chatShortcutService.applyChatShortcutSettings(settings, chatShortcutDeps());
-  if (settings?.chatShortcut) {
+  if (settings?.chatShortcut && (!isWindows || ok)) {
     currentChatShortcut = settings.chatShortcut;
   }
   return ok;
@@ -177,12 +187,13 @@ const DEFAULT_SELECTION_SETTINGS = {
   selectionShortcut: 'Command+Shift+C',
   selectionMaxLength: 500,
   chatShortcut: 'Command+R',
+  ...windowsShortcuts?.defaults,
 };
 
-const resolveStartupSettings = () => ({
-  ...DEFAULT_SELECTION_SETTINGS,
-  ...(loadSettingsFromDisk() || {}),
-});
+const resolveStartupSettings = () => {
+  const settings = { ...DEFAULT_SELECTION_SETTINGS, ...(loadSettingsFromDisk() || {}) };
+  return isWindows ? windowsShortcuts.normalizeShortcuts(settings) : settings;
+};
 
 // Seed main-process snapshot so early sends resolve without waiting for renderer sync.
 // backfillBuiltinAgents guarantees the always-present builtin agents exist —
@@ -200,6 +211,10 @@ const getTrayIcon = () => {
     return icon;
   }
 
+  if (isWindows) {
+    const icon = nativeImage.createFromPath(path.join(PUBLIC_ROOT, 'favicon.png'));
+    if (!icon.isEmpty()) return icon.resize({ width: 16, height: 16 });
+  }
   const legacyPath = path.join(PUBLIC_ROOT, 'trayTemplate.png');
   const legacy = nativeImage.createFromPath(legacyPath);
   if (!legacy.isEmpty()) return legacy.resize({ width: 22, height: 22 });
@@ -216,7 +231,13 @@ const hideMacDock = () => {
   if (app.dock?.hide) app.dock.hide();
 };
 
-const presentChatWindowOnMac = (screen, mainWindow, chatWindow, refPoint, options = {}) => {
+const showWorkspace = (screen, mainWindow, chatWindow, refPoint, options = {}) => {
+  if (isWindows) {
+    if (chatWindow.isMinimized()) chatWindow.restore();
+    chatWindow.show();
+    chatWindow.focus();
+    return;
+  }
   presentChatWindow(screen, mainWindow, chatWindow, refPoint, {
     ...options,
     showMain: !modelHiddenByUser,
@@ -329,7 +350,7 @@ const createChatWindow = (options = {}) => {
   const positionOptions = { anchor };
 
   if (chatWindow && !chatWindow.isDestroyed()) {
-    presentChatWindowOnMac(screen, mainWindow, chatWindow, refPoint, positionOptions);
+    showWorkspace(screen, mainWindow, chatWindow, refPoint, positionOptions);
     if (view) navigateChatWindow(chatWindow, view);
     return chatWindow;
   }
@@ -346,19 +367,23 @@ const createChatWindow = (options = {}) => {
       positionOptions
     );
 
+  const bounds = isWindows
+    ? clampChatBounds(
+        { ...initialSize, x: initialPos.x, y: initialPos.y },
+        windowsDisplays.workAreaFor(screen, { ...initialSize, x: initialPos.x, y: initialPos.y }),
+      )
+    : { ...initialSize, x: initialPos.x, y: initialPos.y };
+
   chatWindow = new BrowserWindow({
-    title: ' ',
-    width: initialSize.width,
-    height: initialSize.height,
+    title: isWindows ? 'DesktopFairy' : ' ',
+    ...bounds,
     minWidth: 640,
     minHeight: 520,
-    x: initialPos.x,
-    y: initialPos.y,
     resizable: true,
     fullscreenable: false,
     center: false,
     show: false,
-    skipTaskbar: true,
+    skipTaskbar: !isWindows,
     autoHideMenuBar: true,
     backgroundColor: '#f5f8e0',
     ...(process.platform === 'darwin'
@@ -371,7 +396,7 @@ const createChatWindow = (options = {}) => {
           },
           trafficLightPosition: { x: 14, y: 13 },
         }
-      : { frame: false }),
+      : { frame: isWindows }),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       nodeIntegration: false,
@@ -398,7 +423,7 @@ const createChatWindow = (options = {}) => {
 
   chatWindow.once('ready-to-show', () => {
     if (!chatWindow || chatWindow.isDestroyed()) return;
-    presentChatWindowOnMac(screen, mainWindow, chatWindow, refPoint, positionOptions);
+    showWorkspace(screen, mainWindow, chatWindow, refPoint, positionOptions);
   });
 
   chatWindow.on('close', (e) => {
@@ -455,13 +480,20 @@ const createChatWindow = (options = {}) => {
     if (chatBoundsTimer) clearTimeout(chatBoundsTimer);
     chatBoundsTimer = setTimeout(() => {
       if (!chatWindow || chatWindow.isDestroyed()) return;
+      if (isWindows && (chatWindow.isMinimized() || chatWindow.isMaximized())) return;
       try {
-        writeChatBounds(fs, CHAT_BOUNDS_PATH(), chatWindow.getBounds());
+        writeChatBounds(fs, CHAT_BOUNDS_PATH(), isWindows ? windowsDisplays.logicalBounds(chatWindow) : chatWindow.getBounds());
       } catch {
         /* disk unavailable */
       }
     }, 250);
   };
+  if (isWindows) {
+    const refit = () => windowsDisplays.fitWindow(screen, chatWindow);
+    refit();
+    chatWindow.on('restore', refit);
+    chatWindow.on('unmaximize', refit);
+  }
   chatWindow.on('resize', persistChatBounds);
   chatWindow.on('move', persistChatBounds);
 
@@ -507,8 +539,8 @@ const sendChatPrefill = (payload, options = {}) => {
 
 async function screenshotToChat() {
   const attachment = await captureRegion(getScreenshotWindows);
-  if (chatWindow && !chatWindow.isDestroyed() && chatWindow.isVisible()) {
-    presentChatWindowOnMac(screen, mainWindow, chatWindow, screen.getCursorScreenPoint());
+  if (!isWindows && chatWindow && !chatWindow.isDestroyed() && chatWindow.isVisible()) {
+    showWorkspace(screen, mainWindow, chatWindow, screen.getCursorScreenPoint());
   }
   if (!attachment) return null;
   sendChatPrefill({ attachments: [attachment] });
@@ -518,22 +550,26 @@ async function screenshotToChat() {
 async function screenshotCopyTextHandler() {
   try {
     const text = await screenshotCopyText(getScreenshotWindows);
-    notifyScreenshotCopyBubble(!!text);
+    if (!isWindows || text !== null) notifyScreenshotCopyBubble(!!text);
   } catch (e) {
     console.error('[screenshot:copy_text]', e);
-    notifyScreenshotCopyBubble(false);
+    if (isWindows) dialog.showErrorBox('截图复制', e.message);
+    else notifyScreenshotCopyBubble(false);
   }
 }
 
 const screenshotMenuItems = () => {
   const items = [];
-  if (process.platform === 'darwin' && isOcrAvailable()) {
+  if ((isWindows || process.platform === 'darwin') && isOcrAvailable()) {
     items.push({ label: '截图复制', click: screenshotCopyTextHandler });
   }
   items.push({
     label: '截图询问',
     click: () => {
-      screenshotToChat().catch((e) => console.error('[screenshot]', e));
+      screenshotToChat().catch((e) => {
+        console.error('[screenshot]', e);
+        if (isWindows) dialog.showErrorBox('截图询问', '无法获取屏幕图像，请检查屏幕捕获权限');
+      });
     },
   });
   return items;
@@ -560,7 +596,8 @@ const createMainWindow = (showWhenReady = !modelHiddenByUser) => {
       ? windowHeight : smallestModelWindow.height,
     frame: false,
     transparent: true,
-    alwaysOnTop: false,
+    alwaysOnTop: isWindows,
+    ...(isWindows && { skipTaskbar: true }),
     resizable: false,
     fullscreenable: false,
     show: false,
@@ -582,7 +619,7 @@ const createMainWindow = (showWhenReady = !modelHiddenByUser) => {
   });
 
   // Restart the native hook after the renderer loads to pick up Accessibility grants.
-  mainWindow.webContents.once('did-finish-load', () => {
+  if (!isWindows) mainWindow.webContents.once('did-finish-load', () => {
     selectionService.reinitAfterAccessibilityGrant(resolveStartupSettings(), selectionDeps());
   });
 
@@ -623,6 +660,7 @@ const showMainWindow = () => {
     createMainWindow(true);
     return;
   }
+  if (isWindows) windowsDisplays.fitWindow(screen, mainWindow, true);
   mainWindow.show();
   mainWindow.focus();
   // macOS can make the floating window visible without emitting `show`.
@@ -644,6 +682,7 @@ const setupIPC = () => {
   });
 
   ipcMain.handle('reapply_window_float', async () => {
+    if (isWindows) return windowsDisplays.fitWindow(screen, mainWindow, true);
     if (mainWindow && !mainWindow.isDestroyed() && process.platform === 'darwin' && !mainWindow.isFullScreen()) {
       floatWindowOnAllSpaces(mainWindow);
     }
@@ -680,6 +719,7 @@ const setupIPC = () => {
       display.workArea,
     );
     win.setBounds(next);
+    if (isWindows) windowsDisplays.fitWindow(screen, win);
     return win.getBounds();
   });
 
@@ -692,10 +732,10 @@ const setupIPC = () => {
   ipcMain.handle('open_settings_window', async () => {
     createChatWindow({ view: 'settings' });
   });
-  ipcMain.handle('pi:extensions:pick', async () => {
+  ipcMain.handle('pi:extensions:pick', async (_event, kind) => {
     const result = await dialog.showOpenDialog({
       title: '选择本地 Pi 插件或包',
-      properties: ['openFile', 'openDirectory'],
+      properties: isWindows ? [kind === 'directory' ? 'openDirectory' : 'openFile'] : ['openFile', 'openDirectory'],
       filters: [{ name: 'Pi 插件', extensions: ['js', 'mjs', 'ts'] }],
     });
     return result.canceled ? null : result.filePaths[0];
@@ -730,8 +770,12 @@ const setupIPC = () => {
       }
       settings = migration.migrateTerminalSettings(settings);
     } catch (e) {
+      if (isWindows && e.code === 'WINDOWS_CREDENTIALS_LOCKED') {
+        return { persisted: false, error: e.message, retryable: false };
+      }
       return { persisted: false, error: '设置迁移失败：' + e.message };
     }
+    if (isWindows) windowsShortcuts.normalizeShortcuts(settings);
     const result = persistSettingsSync(SETTINGS_PATH(), settings, hostConversationService.deleteTopicsByHost);
     if (!result.persisted) return result;
     startupMigrationError = null;
@@ -894,7 +938,9 @@ const setupIPC = () => {
 
   ipcMain.handle('window:set_position', async (event, { x, y }) => {
     const win = windowFromEvent(event);
-    if (win) win.setPosition(x, y);
+    if (!win) return;
+    if (isWindows) windowsDisplays.moveWindow(win, x, y, win === mainWindow);
+    else win.setPosition(x, y);
   });
 
   // Global cursor position for Live2D head tracking
@@ -906,6 +952,7 @@ const setupIPC = () => {
   // Get/set global shortcut for selection assist
   ipcMain.handle('get_shortcut', async () => {
     const disk = loadSettingsFromDisk();
+    if (isWindows && disk) windowsShortcuts.normalizeShortcuts(disk);
     return disk?.selectionShortcut || currentShortcut;
   });
 
@@ -913,6 +960,9 @@ const setupIPC = () => {
     if (startupMigrationError) throw new Error('配置迁移未完成，暂不能修改快捷键');
     const settings = resolveStartupSettings();
     settings.selectionShortcut = shortcut;
+    // Windows validates the draft on blur. The renderer commits only a
+    // successful binding through the normal settings:sync transaction.
+    if (isWindows) return !!shortcut && applySelectionSettings(settings).shortcutRegistered;
     try {
       writeSettings(SETTINGS_PATH(), settings);
     } catch (e) {
@@ -928,6 +978,7 @@ const setupIPC = () => {
   // Get/set global shortcut that opens the chat window
   ipcMain.handle('get_chat_shortcut', async () => {
     const disk = loadSettingsFromDisk();
+    if (isWindows && disk) windowsShortcuts.normalizeShortcuts(disk);
     return disk?.chatShortcut || currentChatShortcut;
   });
 
@@ -935,6 +986,7 @@ const setupIPC = () => {
     if (startupMigrationError) throw new Error('配置迁移未完成，暂不能修改快捷键');
     const settings = resolveStartupSettings();
     settings.chatShortcut = shortcut;
+    if (isWindows) return !!shortcut && applyChatShortcutSettings(settings);
     try {
       writeSettings(SETTINGS_PATH(), settings);
     } catch (e) {
@@ -1108,7 +1160,7 @@ const toggleMainWindow = () => {
 // Toggle the chat window bound to the global chat shortcut (Cmd+R).
 // The Live2D main window stays untouched (always visible unless hidden via menu).
 const togglePresence = () => {
-  if (chatWindow && !chatWindow.isDestroyed() && chatWindow.isVisible()) {
+  if (chatWindow && !chatWindow.isDestroyed() && chatWindow.isVisible() && (!isWindows || !chatWindow.isMinimized())) {
     dismissChatWindow(chatWindow);
   } else {
     createChatWindow({
@@ -1125,13 +1177,15 @@ const refreshMenus = (visible = mainWindow && !mainWindow.isDestroyed() && mainW
   const toggleLabel = visible ? '隐藏模型' : '显示模型';
   const openWindowItem = {
     label: '打开窗口',
-    accelerator: 'CommandOrControl+R',
+    ...(!isWindows && { accelerator: 'CommandOrControl+R' }),
     // The global shortcut is registered separately; this is its native menu hint.
     registerAccelerator: false,
     click: () => createChatWindow(),
   };
 
-  // App menu bar
+  // On Windows Chromium handles editing in text fields. Keep native accelerators
+  // from intercepting SSH control bytes, tab rename and terminal shortcuts.
+  const rendererShortcut = isWindows ? { registerAccelerator: false } : {};
   const appMenu = Menu.buildFromTemplate([
     {
       label: app.name,
@@ -1148,22 +1202,22 @@ const refreshMenus = (visible = mainWindow && !mainWindow.isDestroyed() && mainW
     {
       label: '编辑',
       submenu: [
-        { role: 'undo', label: '撤销' },
-        { role: 'redo', label: '重做' },
+        { role: 'undo', label: '撤销', ...rendererShortcut },
+        { role: 'redo', label: '重做', ...rendererShortcut },
         { type: 'separator' },
-        { role: 'cut', label: '剪切' },
-        { role: 'copy', label: '复制' },
-        { role: 'paste', label: '粘贴' },
-        { role: 'selectAll', label: '全选' },
+        { role: 'cut', label: '剪切', ...rendererShortcut },
+        { role: 'copy', label: '复制', ...rendererShortcut },
+        { role: 'paste', label: '粘贴', ...rendererShortcut },
+        { role: 'selectAll', label: '全选', ...rendererShortcut },
       ],
     },
     {
       label: '视图',
       submenu: [
-        { role: 'reload', label: '重新加载' },
-        { role: 'forceReload', label: '强制重新加载' },
+        { role: 'reload', label: '重新加载', ...rendererShortcut },
+        { role: 'forceReload', label: '强制重新加载', ...rendererShortcut },
         { type: 'separator' },
-        { role: 'toggleDevTools', label: '切换开发者工具' },
+        { role: 'toggleDevTools', label: '切换开发者工具', ...rendererShortcut },
       ],
     },
     {
@@ -1219,6 +1273,7 @@ const setupTray = () => {
       tray.setTitle(icon.isEmpty() ? '🧚‍♀️' : '');
     }
     if (!existing) tray.on('click', () => {
+      if (isWindows) return createChatWindow();
       if (!mainWindow || mainWindow.isDestroyed()) return;
       // 「隐藏/显示模型」仅由菜单项控制；托盘点击不擅自显示 app 窗口，
       // 避免用户「打开菜单就自动弹出模型」。窗口可见时仅聚焦置顶。
@@ -1277,6 +1332,7 @@ app.whenReady().then(() => {
   // Tray must be registered before hiding Dock, or macOS may omit the status item.
   setupTray();
   hideMacDock();
+  if (isWindows) app.on('second-instance', () => createChatWindow());
 
   app.on('web-contents-created', (_event, contents) => {
     attachWindowOpenHandler(contents);
@@ -1323,21 +1379,30 @@ app.whenReady().then(() => {
     screen.on('display-removed', scheduleTrayRefresh);
     screen.on('display-metrics-changed', scheduleTrayRefresh);
   }
-  if (!modelHiddenByUser || process.platform !== 'darwin') createMainWindow();
+  if (isWindows) {
+    app.once('will-quit', windowsDisplays.watchDisplays(
+      screen, () => ({ chat: chatWindow, model: mainWindow }), tipWindow.hideTip,
+    ));
+  }
+  if (!modelHiddenByUser || (!isWindows && process.platform !== 'darwin')) createMainWindow();
   setupIPC();
   const workspace = createChatWindow();
   if (mainWindow && !modelHiddenByUser) {
     const { workArea } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
     const pos = resolveStartupModelPosition(workArea, mainWindow.getBounds(), workspace.getBounds().width);
-    mainWindow.setPosition(pos.x, pos.y);
+    if (isWindows) windowsDisplays.moveWindow(mainWindow, pos.x, pos.y, true);
+    else mainWindow.setPosition(pos.x, pos.y);
   }
   if (startupMigrationError) {
     console.error('[startup] settings migration failed:', startupMigrationError.code || startupMigrationError.name);
+    const locked = isWindows && startupMigrationError.code === 'WINDOWS_CREDENTIALS_LOCKED';
     void dialog.showMessageBox({
       type: 'warning',
       title: 'DesktopFairy 启动恢复',
-      message: '设置或会话数据迁移未完成',
-      detail: `应用已启动，原数据文件不会被自动覆盖。会话访问已暂停，设置保存会在迁移成功后恢复。\n\n请检查数据文件，或从备份恢复后重启应用。\n数据目录：${app.getPath('userData')}`,
+      message: locked ? 'Windows 凭据读取失败' : '设置或会话数据迁移未完成',
+      detail: locked
+        ? `${startupMigrationError.message}\n会话访问已暂停。如果设置来自另一台电脑，请从本机备份恢复。\n数据目录：${app.getPath('userData')}`
+        : `应用已启动，原数据文件不会被自动覆盖。会话访问已暂停，设置保存会在迁移成功后恢复。\n\n请检查数据文件，或从备份恢复后重启应用。\n数据目录：${app.getPath('userData')}`,
       buttons: ['打开数据目录', '稍后处理'],
       defaultId: 1,
       cancelId: 1,
@@ -1358,7 +1423,7 @@ app.whenReady().then(() => {
   currentChatShortcut = startupSettings.chatShortcut || currentChatShortcut;
 
   // Packaged apps may grant Accessibility shortly after first launch — retry.
-  if (!isDev) {
+  if (!isDev && !isWindows) {
     setTimeout(() => {
       selectionService.reinitAfterAccessibilityGrant(resolveStartupSettings(), selectionDeps());
     }, 1500);

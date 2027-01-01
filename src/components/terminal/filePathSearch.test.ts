@@ -42,3 +42,14 @@ describe("terminal file path suggestions", () => {
     expect(pathMatches(view, "1199", true, false)[0].path).toBe("/work/item-1199");
   });
 });
+
+it("uses client drive and UNC syntax only for Windows local suggestions", () => {
+  const query = (text: string) => pathQuery(text, "C:\\项目", true, true);
+  expect(query("D:\\文")).toEqual({ parent: "D:\\", query: "文" });
+  expect(query("D:/工作 区/示")).toEqual({ parent: "D:\\工作 区", query: "示" });
+  expect(query("~\\.ssh\\")).toEqual({ parent: "~\\.ssh", query: "" });
+  expect(query("\\\\server\\share\\文")).toEqual({ parent: "\\\\server\\share", query: "文" });
+  expect(query("notes\\A")).toEqual({ parent: "C:\\项目\\notes", query: "A" });
+  expect(pathQuery("D:\\abc", "/srv", false, true)).toEqual({ parent: "/srv", query: "D:\\abc" });
+  expect(pathQuery("D:\\abc", "/Users/me", true)).toEqual({ parent: "/Users/me", query: "D:\\abc" });
+});

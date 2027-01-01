@@ -50,7 +50,9 @@ let suppressHideUntil = 0;
 let selectionEnabled = false;
 let selectionMaxLength = 500;
 let selectionTriggerMode = 'shortcut';
-let currentShortcut = 'Command+Shift+C';
+const windows = process.platform === 'win32' ? require('./windowsShortcuts.cjs') : null;
+const binding = windows?.createBinding(globalShortcut);
+let currentShortcut = windows?.defaults.selectionShortcut || 'Command+Shift+C';
 
 const ACCESSIBILITY_SETTINGS_URL =
   'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility';
@@ -64,7 +66,7 @@ const getAccessibilityDiagnostics = () => {
   loadSelectionHookModule();
   const trusted = isAccessibilityTrusted();
   return {
-    supported: process.platform === 'darwin',
+    supported: !!windows || process.platform === 'darwin',
     trusted,
     hookAvailable: !!SelectionHook,
     hookLoadError: selectionHookLoadError,
@@ -78,7 +80,7 @@ const getAccessibilityDiagnostics = () => {
     lastSelectionFiredAt,
     lastMouseEventAt,
     lastTipError,
-    nativeMacTrusted: (() => {
+    nativeMacTrusted: windows ? null : (() => {
       try {
         return hook?.macIsProcessTrusted?.() ?? null;
       } catch {
@@ -87,7 +89,7 @@ const getAccessibilityDiagnostics = () => {
     })(),
     execPath: process.execPath,
     packaged: app.isPackaged,
-    grantTargetHint: app.isPackaged
+    grantTargetHint: !windows && app.isPackaged
       ? '/Applications/DesktopFairy.app'
       : process.execPath,
   };
@@ -96,6 +98,7 @@ const getAccessibilityDiagnostics = () => {
 const isSelfAppProgram = (programName) => {
   const name = String(programName || '');
   if (!name) return false;
+  if (windows) return /^(?:DesktopFairy|desktop-fairy|electron)(?:\.exe)?$/i.test(require('node:path').win32.basename(name));
   return SELECTION_SELF_APP_MAC.some((token) =>
     token.endsWith('.') ? name.startsWith(token) : name === token || name.includes(token)
   );
@@ -127,6 +130,13 @@ const setHookGlobalFilterMode = () => {
 const initHookConfig = () => {
   if (!hook || !SelectionHook) return;
 
+  if (windows) {
+    // Windows UI Automation can read selections without synthesizing Ctrl+C.
+    // Auto mode must not touch the clipboard or interfere with terminal input.
+    hook.disableClipboard();
+    applyTriggerMode();
+    return;
+  }
   hook.enableClipboard();
   hook.setFineTunedList(
     SelectionHook.FineTunedListType.EXCLUDE_CLIPBOARD_CURSOR_DETECT,
@@ -143,7 +153,7 @@ const initHookConfig = () => {
 const shouldProcessTextSelection = (selectionData) => {
   if (isSelfAppProgram(selectionData?.programName)) return false;
 
-  if (selectionTriggerMode !== 'auto') return true;
+  if (windows || selectionTriggerMode !== 'auto') return true;
   const programName = String(selectionData?.programName || '').toLowerCase();
   if (!programName) return true;
   return !SELECTION_PREDEFINED_BLACKLIST.MAC.some((item) =>
@@ -197,6 +207,7 @@ const processTextSelection = (selectionData) => {
 };
 
 const onTextSelection = (selectionData) => {
+  if (windows && selectionTriggerMode !== 'auto') return;
   lastSelectionFiredAt = Date.now();
   lastProgramName = selectionData?.programName || null;
   const skipReason = skipReasonForSelection(selectionData);
@@ -211,9 +222,10 @@ const onTextSelection = (selectionData) => {
 const onMouseDownHide = (data) => {
   if (Date.now() < suppressHideUntil) return;
 
-  const mousePoint = { x: Math.round(Number(data?.x)), y: Math.round(Number(data?.y)) };
+  let mousePoint = { x: Math.round(Number(data?.x)), y: Math.round(Number(data?.y)) };
   if (!Number.isFinite(mousePoint.x) || !Number.isFinite(mousePoint.y)) return;
 
+  if (windows) mousePoint = screen.screenToDipPoint(mousePoint);
   if (tipWindow.isPointInAppUi(mousePoint)) {
     if (tipWindow.isVisible()) hideTip();
     return;
@@ -252,7 +264,12 @@ const ensureHookInstance = () => {
   if (!SelectionHook) return false;
 
   if (!hook) {
-    hook = new SelectionHook();
+    try {
+      hook = new SelectionHook();
+    } catch (err) {
+      selectionHookLoadError = err.message;
+      return false;
+    }
     hook.on('error', (error) => {
       console.warn('[selection] hook error:', error?.message || error);
     });
@@ -282,7 +299,7 @@ const stopHook = ({ cleanup = false } = {}) => {
 };
 
 const startHook = (isDev) => {
-  if (process.platform !== 'darwin') return false;
+  if (!windows && process.platform !== 'darwin') return false;
 
   if (!isAccessibilityTrusted()) {
     console.warn('[selection] Accessibility not granted — hook not started');
@@ -301,7 +318,7 @@ const startHook = (isDev) => {
   hook.on('text-selection', onTextSelection);
   hook.on('mouse-down', () => { lastMouseEventAt = Date.now(); });
 
-  if (!hook.start({ debug: !!isDev })) {
+  if (!hook.start(windows ? { enableClipboard: false, selectionPassiveMode: selectionTriggerMode === 'shortcut' } : { debug: !!isDev })) {
     console.warn('[selection] failed to start selection-hook');
     return false;
   }
@@ -347,11 +364,12 @@ const triggerByShortcut = () => {
     const data = hook.getCurrentSelection();
     if (data?.text?.trim() && !isSelfAppProgram(data.programName)) {
       processTextSelection(data);
-      setTimeout(() => tipWindow.focusTip(), 200);
+      if (!windows) setTimeout(() => tipWindow.focusTip(), 200);
       return;
     }
   }
 
+  if (windows) return;
   copySelectionViaAppleScript((text) => {
     if (text?.trim()) {
       const cursor = screen.getCursorScreenPoint();
@@ -372,6 +390,15 @@ const triggerByShortcut = () => {
 };
 
 const registerShortcut = (shortcut) => {
+  if (binding) {
+    if (!selectionEnabled || selectionTriggerMode !== 'shortcut') {
+      binding.clear();
+      return true;
+    }
+    if (!binding.bind(shortcut, triggerByShortcut)) return false;
+    currentShortcut = shortcut;
+    return true;
+  }
   if (process.platform !== 'darwin') return false;
 
   if (currentShortcut && currentShortcut !== shortcut) {
@@ -392,6 +419,7 @@ const registerShortcut = (shortcut) => {
 };
 
 const applySelectionSettings = (settings, deps) => {
+  if (windows && settings?.selectionEnabled !== false) loadSelectionHookModule();
   tipWindow.init({
     loadURL: deps.loadURL,
     SelectionHook,
@@ -410,10 +438,11 @@ const applySelectionSettings = (settings, deps) => {
 
   const nextShortcut = settings?.selectionShortcut || currentShortcut;
 
-  if (!selectionEnabled || process.platform !== 'darwin') {
+  if (!selectionEnabled || (!windows && process.platform !== 'darwin')) {
     stopHook({ cleanup: true });
     tipWindow.destroyTipWindow();
-    globalShortcut.unregister(currentShortcut);
+    if (binding) binding.clear();
+    else globalShortcut.unregister(currentShortcut);
     lastAppliedSelectionKey = '';
     return {
       hookReady: false,
@@ -429,7 +458,7 @@ const applySelectionSettings = (settings, deps) => {
 
   let hookReady = false;
 
-  if (configChanged || !hookStarted) {
+  if ((!windows && configChanged) || !hookStarted) {
     hookReady = restartSelectionHook(deps.isDev);
   } else if (prevMode !== selectionTriggerMode) {
     initHookConfig();
@@ -438,8 +467,9 @@ const applySelectionSettings = (settings, deps) => {
     hookReady = hookStarted;
   }
 
-  const shortcutRegistered = registerShortcut(nextShortcut);
-  if (!shortcutRegistered && selectionTriggerMode === 'shortcut') {
+  if (binding && !hookReady) binding.clear();
+  const shortcutRegistered = (!windows || hookReady) && registerShortcut(nextShortcut);
+  if (!windows && !shortcutRegistered && selectionTriggerMode === 'shortcut') {
     setTimeout(() => registerShortcut(nextShortcut), 1500);
   }
 
@@ -471,7 +501,8 @@ const reinitAfterAccessibilityGrant = (settings, deps) => {
 const stopAll = () => {
   stopHook({ cleanup: true });
   tipWindow.destroyTipWindow();
-  if (currentShortcut) {
+  if (binding) binding.clear();
+  else if (currentShortcut) {
     globalShortcut.unregister(currentShortcut);
   }
 };

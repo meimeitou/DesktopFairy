@@ -25,6 +25,7 @@ function terminalEvents(channel, field = 'sessionId') {
 }
 
 contextBridge.exposeInMainWorld('electronAPI', {
+  isWindows: process.platform === 'win32',
   invoke: (channel, ...args) => {
     // Only allow specific IPC channels (security whitelist)
     const allowedChannels = [
@@ -86,11 +87,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       'screenshot:capture',
       'screenshot:capture_to_chat',
       'screenshot:copy_text',
-      'pty:create',
-      'pty:input',
-      'pty:resize',
-      'pty:kill',
-      'pty:busy',
+      ...(process.platform === 'win32' ? [] : ['pty:create', 'pty:input', 'pty:resize', 'pty:kill', 'pty:busy']),
       'terminal:context:reply',
       'terminal:command:state',
       'terminal:command:takeover',
@@ -115,6 +112,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       'ssh:input',
       'ssh:resize',
       'sftp:editor:open', 'sftp:editor:save', 'sftp:editor:dirty', 'sftp:editor:close', 'sftp:editor:suggest', 'sftp:editor:cancel',
+      ...(process.platform === 'win32' ? ['sftp:reveal'] : []),
       'sftp:access', 'sftp:list', 'sftp:delete', 'sftp:upload', 'sftp:download', 'sftp:cancel', 'sftp:retry', 'sftp:resolve', 'sftp:transfers',
       'ssh:kill',
       'ssh:busy',
@@ -177,6 +175,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       'knowledge:open_vault',
       'chat:topics:updateMeta',
       'update:get_status',
+      ...(process.platform === 'win32' ? ['update:check'] : []),
       'update:install',
       'chat:window:get_bounds',
       'chat:window:ensure_width',
@@ -195,8 +194,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   windowSetPosition: (x, y) => ipcRenderer.invoke('window:set_position', { x, y }),
   screenGetCursorPoint: () => ipcRenderer.invoke('screen:get_cursor_point'),
 
-  selectSftpFiles: ({tabId, sessionId, grant}, files) => ipcRenderer.invoke('sftp:select', {
-    tabId, sessionId, grant, paths: files?.map(file => webUtils.getPathForFile(file)),
+  selectSftpFiles: ({tabId, sessionId, grant, directory}, files) => ipcRenderer.invoke('sftp:select', {
+    tabId, sessionId, grant, directory, paths: files?.map(file => webUtils.getPathForFile(file)),
   }),
   onSshForwardChanged: terminalEvents('ssh:forward:changed'),
   onSftpRevoked: terminalEvents('sftp:revoked'),

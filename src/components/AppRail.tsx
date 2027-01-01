@@ -1,3 +1,4 @@
+import { canOpenTerminal } from "../shared/terminalSupport";
 import { getTerminalSessionId, subscribeTerminalSessions } from "../shared/terminalSessionRegistry";
 import { Button, warning } from "@cherrystudio/ui";
 import {
@@ -18,6 +19,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { shortcutLabel } from "../shared/keyboardShortcuts";
 import { openPiPlugins } from "../shared/workspaceTabs";
 import { BUILTIN_PLUGINS, pluginEntries } from "../shared/piPlugins";
 import AgentAvatar from "./AgentAvatar";
@@ -201,7 +203,7 @@ export default function AppRail({
             aria-label="筛选导航"
           />
           <button type="button" className="app-rail-search-jump" onClick={onSearch} title="跳转">
-            ⌘K
+            {shortcutLabel("⌘K")}
           </button>
         </label>
       </div>
@@ -543,7 +545,7 @@ function HostGroup({
             <strong>{group.label}</strong>
           </span>
         </button>
-        {group.key !== "unassigned" && <span className="app-rail-host-actions">
+        {group.key !== "unassigned" && canOpenTerminal(group.key) && <span className="app-rail-host-actions">
           {group.kind !== "quick" && <button type="button" title="新建主机对话" onClick={() => {
             onOpen();
             window.dispatchEvent(new CustomEvent("terminal:new-conversation", { detail: group.key }));

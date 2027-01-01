@@ -1,3 +1,4 @@
+import { canOpenTerminal } from "../../shared/terminalSupport";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DropdownMenu, DropdownMenuContent,
@@ -65,7 +66,7 @@ function Picker({ controller: c, onCommands }: DialogProps) {
   const enabled = (kind: string) => filter === "all" || filter === kind;
   const agents = searching && enabled("chat") ? c.settings.agents.filter(a => matches(a.name)) : [];
   const hosts = (hostsOnly || (searching && enabled("ssh"))) ? c.settings.sshHosts.filter(h => matches([h.name, h.user, h.host, h.group].join(" "))) : [];
-  const local = hostsOnly && matches("本机 localhost");
+  const local = hostsOnly && canOpenTerminal() && matches("本机 localhost");
   const pool = searching && query.trim() ? c.searchable : c.recent;
   const items = hostsOnly ? [] : pool.filter(i => enabled(i.kind) && matches([i.title, i.detail, i.url].join(" ")));
   const addHost = () => { c.setModal(null); openWorkspaceSettings({ tab: "ssh", addHost: true }); };
@@ -93,7 +94,7 @@ function Picker({ controller: c, onCommands }: DialogProps) {
         <kbd>Esc</kbd>
       </label>
       {!hostsOnly && <div className="wb-filters">
-        {Object.entries({ all: "全部", chat: "对话", term: "终端", ssh: "主机", web: "网页" }).map(([id, text]) =>
+        {Object.entries({ all: "全部", chat: "对话", ...(canOpenTerminal() && { term: "终端" }), ssh: "主机", web: "网页" }).map(([id, text]) =>
           <button key={id} aria-pressed={filter === id} onClick={() => { setFilter(id); input.current?.focus(); }}>{text}</button>)}
       </div>}
       <div ref={list} className="wb-results">

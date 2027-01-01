@@ -4,6 +4,7 @@ import { version } from "../../package.json";
 import { Button, Switch, warning } from "@cherrystudio/ui";
 import { ArrowLeft, CircleCheck, Search, Book, Cat, Cloud, Globe, Info, KeyRound, Keyboard, Pencil, Settings, SlidersHorizontal, SquareTerminal, X } from "lucide-react";
 import { useState, useEffect } from "react";
+import type { UpdateStatus } from "../shared/updateStatus";
 import { useSidebarWidth } from "../hooks/useSidebarWidth";
 import { SETTINGS_SIDEBAR_WIDTH, SETTINGS_SIDEBAR_WIDTH_KEY } from "../shared/sidebarWidth";
 import DefaultModelsSettingsSection from "../components/settings/DefaultModelsSettingsSection";
@@ -20,12 +21,53 @@ import type { SshHost } from "../shared/terminalSettings";
 import type { AppSettings } from "../shared/settings";
 import {
   setSettings,
+  canRetrySettingsSave,
+  retrySettingsSave,
   useSettings,
   useSettingsPersistError,
 } from "../shared/settingsStore";
 import "./SettingsPage.css";
 
 const api = window.electronAPI;
+
+function WindowsUpdateSettings() {
+  const [status, setStatus] = useState<UpdateStatus>();
+  const [checking, setChecking] = useState(false);
+  const [checked, setChecked] = useState(false);
+  useEffect(() => {
+    void api.invoke("update:get_status").then(value => setStatus(value as UpdateStatus)).catch(() => {});
+    return api.onUpdateStatus?.(setStatus);
+  }, []);
+
+  const busy = status?.phase === "downloading" || status?.phase === "installing";
+  const check = async () => {
+    setChecking(true);
+    try {
+      setStatus(await api.invoke("update:check") as UpdateStatus);
+      setChecked(true);
+    } catch {
+      warning("检查更新失败，请稍后重试");
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  return (
+    <div className="settings-page-desc">
+      {status?.manual ? "Windows 预览版需手动更新。" : status && (
+        <>
+          <Button size="sm" variant="outline" disabled={checking || busy}
+            onClick={() => status.available ? void api.invoke("update:install") : void check()}>
+            {checking ? "正在检查…" : status.phase === "downloading" ? `正在下载 ${status.progress ?? 0}%`
+              : status.phase === "installing" ? "正在安装…" : status.available ? `升级到 ${status.version}` : "检查更新"}
+          </Button>
+          <span role="status"> {status.error || (checked && !status.available ? "已是最新版本" : "")}</span>
+        </>
+      )}
+      <p>截图文字识别使用 Windows 已安装的 OCR 语言包。</p>
+    </div>
+  );
+}
 
 type SettingsTab =
   | "model"
@@ -77,6 +119,10 @@ const MENU_GROUPS: Array<{ label: string; items: MenuItem[] }> = [
   },
 ];
 
+function isAvailableTab(tab: string): tab is SettingsTab {
+  return Object.hasOwn(TAB_META, tab);
+}
+
 const WIDE_TABS = new Set<SettingsTab>([
   "model",
   "tools",
@@ -124,7 +170,7 @@ function SettingsSidebar({
 }) {
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
-  const matches = (item: MenuItem) => !needle || item.label.toLowerCase().includes(needle);
+  const matches = (item: MenuItem) => isAvailableTab(item.id) && (!needle || item.label.toLowerCase().includes(needle));
   const renderItem = (item: MenuItem) => (
     <Button variant="ghost" key={item.id} className={`settings-menu-item${active === item.id ? " active" : ""}`} aria-current={active === item.id ? "page" : undefined} onClick={() => onSelect(item.id)}>
       <span className="settings-menu-icon">{item.icon}</span>
@@ -184,11 +230,12 @@ export default function SettingsPage({
 }: Props) {
   const settings = useSettings();
   const persistError = useSettingsPersistError();
+  const [retrying, setRetrying] = useState(false);
   const [activeTab, setActiveTab] = useState<SettingsTab>(() => {
     if (consumeMcpSettingsRequest()) return "tools";
     const pending = readSettingsOpen();
     if (pending?.hostId) return "ssh";
-    if (pending?.tab && pending.tab in TAB_META) return pending.tab as SettingsTab;
+    if (pending?.tab && isAvailableTab(pending.tab)) return pending.tab;
     return "model";
   });
   const { width: sidebarWidth, onResizeStart, resetWidth } = useSidebarWidth(SETTINGS_SIDEBAR_WIDTH_KEY, SETTINGS_SIDEBAR_WIDTH);
@@ -208,11 +255,11 @@ export default function SettingsPage({
   useEffect(() => {
     const onSelect = (event: Event) => {
       const tab = (event as CustomEvent<string>).detail;
-      if (tab && tab in TAB_META) setActiveTab(tab as SettingsTab);
+      if (tab && isAvailableTab(tab)) setActiveTab(tab);
     };
     const onOpen = (event: Event) => {
       const detail = (event as CustomEvent<{ tab?: string; agentId?: string; hostId?: string; addHost?: boolean }>).detail || {};
-      if (detail.tab && detail.tab in TAB_META) setActiveTab(detail.tab as SettingsTab);
+      if (detail.tab && isAvailableTab(detail.tab)) setActiveTab(detail.tab);
       if (detail.hostId) {
         setActiveTab("ssh");
         setHostEditRequest((prev) => ({ hostId: detail.hostId!, nonce: prev.nonce + 1 }));
@@ -322,6 +369,7 @@ export default function SettingsPage({
               <span className="about-version-name">DesktopFairy</span>
               <span className="about-version-tag">v{version}</span>
             </div>
+            {api.isWindows && <WindowsUpdateSettings />}
             <h3>开发进度</h3>
             <ul className="about-roadmap">
               {["UI 与基础功能", "Live2D 支持", "网络搜索", "划词助手", "快捷键", "智能体", "AI 模型", "知识库"].map(name =>
@@ -364,6 +412,12 @@ export default function SettingsPage({
             {persistError && (
               <div className="settings-persist-error" role="alert">
                 设置未保存到磁盘：{persistError}（重启后可能丢失）
+                {api.isWindows && canRetrySettingsSave() && (
+                  <Button type="button" variant="link" size="sm" disabled={retrying} onClick={() => {
+                    setRetrying(true);
+                    void retrySettingsSave().finally(() => setRetrying(false));
+                  }}>{retrying ? "正在保存…" : "重试保存"}</Button>
+                )}
               </div>
             )}
             {renderContent()}

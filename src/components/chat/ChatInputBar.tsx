@@ -258,6 +258,7 @@ function ChatInputBar({
     try {
       await api.invoke("screenshot:capture_to_chat");
     } catch (e) {
+      if (api.isWindows) error("区域截图失败，请检查屏幕捕获权限");
       console.error(e);
     } finally {
       capturingRef.current = false;
@@ -454,6 +455,10 @@ function ChatInputBar({
                       disabled: draftDisabled,
                       onSelect: () => void handleSelectFiles(),
                     },
+                  ]
+                : []),
+              ...(attachmentsEnabled
+                ? [
                     {
                       key: "screenshot",
                       label: "区域截图",

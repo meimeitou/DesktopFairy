@@ -1,3 +1,4 @@
+import { shortcutLabel } from "../shared/keyboardShortcuts";
 import fairy from "../components/workbench/fairy.svg";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@cherrystudio/ui";
 import { getChatAgents } from "../shared/settings";
@@ -1934,7 +1935,7 @@ export default function ChatPage({
         <p>和{topicAgent?.name || currentAgent?.name || "智能体"}开始对话</p>
         <small>
           {selectedResource ? <>{kindName[selectedResource.kind]} · {selectedResource.name}<br />{[selectedResource.host?.name || "本机", selectedResource.path || selectedResource.host?.host].filter(Boolean).join(" · ")}</> : boundHostLabel
-            ? `已绑定 ${boundHostLabel}，输入消息，或用 / 唤起命令、⌘V 粘贴图片、拖入文件`
+            ? `已绑定 ${boundHostLabel}，输入消息，或用 / 唤起命令、${shortcutLabel("⌘V")} 粘贴图片、拖入文件`
             : "输入 @ 选择主机、项目或现有终端。"}
         </small>
         {!boundHostLabel && <div className="df-res">

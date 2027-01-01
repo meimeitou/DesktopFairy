@@ -14,6 +14,52 @@ function setupCache(raw: string | null, disk: string | null) {
   return { invoke, readCache: () => saved };
 }
 
+describe("Windows settings persistence", () => {
+  it("blocks stale saved SSH logins, retries the latest changes and keeps secrets out of localStorage", async () => {
+    const { invoke, readCache } = setupCache(null, "{}");
+    Object.assign(window.electronAPI, { isWindows: true });
+    const store = await import("./settingsStore");
+    invoke.mockResolvedValueOnce({ persisted: false, error: "Windows 凭据加密暂不可用" });
+    store.setSettings(prev => ({ ...prev, sshCredentials: [{ id: "id", name: "test", password: "first" }] }));
+    await expect(store.flushSavedSshSettings()).rejects.toThrow("主机设置未保存");
+    expect(store.canRetrySettingsSave()).toBe(true);
+    expect(readCache()).not.toContain("first");
+    store.setSettings(prev => ({ ...prev, sshCredentials: [{ id: "id", name: "test", password: "second" }] }));
+    invoke.mockResolvedValueOnce({ persisted: true, revision: 2 });
+    await store.retrySettingsSave();
+    await store.flushSavedSshSettings();
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(invoke.mock.lastCall?.[1].sshCredentials[0].password).toBe("second");
+    expect(readCache()).not.toContain("second");
+    expect(store.getSettingsPersistError()).toBeNull();
+  });
+
+  it("retries without a pending edit but does not retry a locked profile", async () => {
+    const { invoke } = setupCache(null, "{}");
+    Object.assign(window.electronAPI, { isWindows: true });
+    const store = await import("./settingsStore");
+    invoke.mockResolvedValueOnce({ persisted: false, error: "暂不可用" });
+    store.setSettings(prev => ({ ...prev, selectionEnabled: false }));
+    await store.flushSettingsSave();
+    invoke.mockResolvedValueOnce({ persisted: false, retryable: false, error: "暂停保存" });
+    await store.retrySettingsSave();
+    expect(store.canRetrySettingsSave()).toBe(false);
+    await store.retrySettingsSave();
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(store.getSettingsPersistError()).toBe("暂停保存");
+  });
+
+  it("preserves the existing macOS connection flow on save errors", async () => {
+    const { invoke } = setupCache(null, "{}");
+    Object.assign(window.electronAPI, { isWindows: false });
+    const store = await import("./settingsStore");
+    invoke.mockResolvedValueOnce({ persisted: false, error: "Keychain locked" });
+    store.setSettings(prev => ({ ...prev, selectionEnabled: false }));
+    await expect(store.flushSavedSshSettings()).resolves.toBeUndefined();
+    expect(store.getSettingsPersistError()).toBe("Keychain locked");
+  });
+});
+
 describe("Electron settings cache", () => {
   it("uses the smallest Live2D display when no size or scale has been saved", async () => {
     setupCache(null, null);

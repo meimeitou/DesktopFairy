@@ -1,9 +1,16 @@
 const { globalShortcut } = require('electron');
 
-let currentChatShortcut = 'Command+R';
+const windows = process.platform === 'win32' ? require('./windowsShortcuts.cjs') : null;
+const binding = windows?.createBinding(globalShortcut);
+let currentChatShortcut = windows?.defaults.chatShortcut || 'Command+R';
 let toggleHandler = null;
 
 const registerChatShortcut = (shortcut, toggle) => {
+  if (binding) {
+    const ok = binding.bind(shortcut, () => toggleHandler?.());
+    if (ok) currentChatShortcut = shortcut;
+    return ok;
+  }
   if (process.platform !== 'darwin') return false;
 
   if (currentChatShortcut && currentChatShortcut !== shortcut) {
@@ -36,6 +43,7 @@ const applyChatShortcutSettings = (settings, deps) => {
 };
 
 const stopChatShortcut = () => {
+  if (binding) return binding.clear();
   if (currentChatShortcut) {
     globalShortcut.unregister(currentChatShortcut);
   }

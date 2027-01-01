@@ -1,3 +1,4 @@
+import { canOpenTerminal } from "../../shared/terminalSupport";
 import { Button } from "@cherrystudio/ui";
 import { NamedIcon } from "../NamedIcon";
 import { Bot, ChevronRight, MessageSquare, PanelLeftClose, PanelLeftOpen, Pencil, Settings, SquareTerminal, Trash2 } from "lucide-react";
@@ -129,17 +130,17 @@ export default function TerminalSidebar({
                         <MessageSquare size={13} />
                       </button>
                     )}
-                    <button
+                    {canOpenTerminal(group.key) && <button
                       type="button"
                       className="terminal-sidebar-group-btn"
-                      title={group.kind === "quick" ? "新建终端" : "新建终端"}
+                      title="新建终端"
                       onClick={(e) => {
                         e.stopPropagation();
                         onNewTerminalForGroup(group);
                       }}
                     >
                       <SquareTerminal size={13} />
-                    </button>
+                    </button>}
                     {group.kind === "host" && group.hostId && (
                       <button
                         type="button"

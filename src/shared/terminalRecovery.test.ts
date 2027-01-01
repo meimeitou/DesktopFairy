@@ -54,6 +54,24 @@ describe("terminal startup recovery", () => {
     vi.unstubAllGlobals();
   });
 
+  it("skips local panes and drafts on Windows without discarding conversations or SSH recovery", async () => {
+    vi.stubGlobal("window", Object.assign(new EventTarget(), { electronAPI: { invoke, isWindows: true } }));
+    const sshTopic: ChatTopic = { ...topic, id: "remote", terminalTabId: "remote-tab",
+      terminalBinding: { kind: "ssh", hostId: "dev", hostName: "Dev", hostFingerprint: "u@host:22" } };
+    seed(draft);
+    openWorkspaceTab("terminal", "remote-tab", false);
+    invoke.mockResolvedValueOnce({ topics: [topic, sshTopic] });
+    const result = await createTerminalRecovery()(snapshot);
+    expect(result.restored).toMatchObject([{ id: "remote-tab", kind: "ssh", offline: true }]);
+    expect(result.topics.map(t => t.id)).toContain(topic.id);
+    expect(readTerminalAgentRecovery().map(r => r.tab.id)).toContain(draft.id);
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(buildSidebarGroups([], [topic], [], {})).toEqual([]);
+    sync(result.progress, result.restored, result.topics);
+    expect(getWorkspaceTabs().tabs.map(t => t.id)).not.toContain(pair.rightTabId);
+    expect(getWorkspaceTabs().tabs.map(t => t.id)).toContain(pair.leftTabId);
+  });
+
   it("retains both sides and tab metadata through partial rails, failed reads and a successful retry", async () => {
     const recover = createTerminalRecovery();
     const live = { ...shell, id: "new" };

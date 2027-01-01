@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { directoryPath, directoryQuery, matchDirectories } from "./directorySearch";
+import { directoryPath, directoryQuery, matchDirectories, sameProjectPath, windowsDirectoryInput } from "./directorySearch";
 
 it("ranks exact, prefix, substring and ordered fuzzy matches without reordering the listing", () => {
   const entries = ["DesktopFairy", "my-dsf", "dsf-project", "DSF", "ds", "fsd"].map(name => ({ name }));
@@ -27,4 +27,31 @@ it("looks up only the parent and treats the last segment as the filter", () => {
   expect(directoryQuery(base, "/")).toEqual({parent:"/",query:""});
   expect(directoryPath("/", "../../a//./foo")).toBe("/a/foo");
   expect(directoryPath("~", "../foo")).toBe("~/../foo");
+});
+
+it("handles Explorer copies and complete share roots without trying to list the server", () => {
+  const base = "C:/data";
+  expect(directoryQuery(base, '"D:\\开发 1\\文档"', true)).toEqual({parent:"D:/开发 1", query:"文档"});
+  expect(directoryQuery(base, "\\\\nas\\项目", true)).toEqual({parent:"//nas/项目/", query:""});
+  expect(directoryQuery(base, "%userprofile%\\notes", true)).toEqual({parent:"~/", query:"notes"});
+  expect(windowsDirectoryInput('"D:\\开发 项目"')).toBe("D:/开发 项目");
+  expect(directoryPath("//nas/项目/", "..", true)).toBe("//nas/项目/");
+  expect(directoryPath("D:/", "..", true)).toBe("D:/");
+  expect(directoryPath("/srv", "%USERPROFILE%\\notes")).toBe("/srv/%USERPROFILE%\\notes");
+});
+
+it("compares directory aliases only for Windows local projects", () => {
+  expect(sameProjectPath("C:\\Work\\Repo\\", "c:/work/repo", true)).toBe(true);
+  expect(sameProjectPath("//nas/Share", "\\\\NAS\\share\\", true)).toBe(true);
+  expect(sameProjectPath("D:/Work", "C:/Work", true)).toBe(false);
+  expect(sameProjectPath("/projects/A", "/projects/a", false)).toBe(false);
+  expect(sameProjectPath("/a/b", "/a\\b", false)).toBe(false);
+});
+
+it("keeps drive roots, local Windows paths and remote POSIX paths distinct", () => {
+  expect(directoryPath("C:\\Users\\yin", "Desktop", true)).toBe("C:/Users/yin/Desktop");
+  expect(directoryPath("C:/", "../../docs", true)).toBe("C:/docs");
+  expect(directoryPath("//server/share/folder", "../..", true)).toBe("//server/share/");
+  expect(directoryQuery("C:/code", "D:\\项目 1\\notes", true)).toEqual({ parent: "D:/项目 1", query: "notes" });
+  expect(directoryPath("/home", "a\\b")).toBe("/home/a\\b");
 });

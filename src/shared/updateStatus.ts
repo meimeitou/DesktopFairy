@@ -8,4 +8,5 @@ export interface UpdateStatus {
   progress?: number;
   error?: string;
   packaged: boolean;
+  manual?: boolean;
 }

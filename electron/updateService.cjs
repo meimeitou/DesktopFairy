@@ -423,7 +423,9 @@ async function confirmInstall(version) {
     defaultId: 0,
     cancelId: 1,
     message: `升级到 ${version}？`,
-    detail: '升级完成后 DesktopFairy 会自动重启。',
+    detail: process.platform === 'win32'
+      ? '将下载并验证安装包，关闭应用后安装并重启。终端和传输将中断，请先保存工作。'
+      : '升级完成后 DesktopFairy 会自动重启。',
   };
   const result = parent
     ? await dialog.showMessageBox(parent, options)
@@ -538,6 +540,11 @@ function startUpdateChecks() {
 
 function registerUpdateHandlers(ipcMain, deps = {}) {
   getParentWindow = typeof deps.getParentWindow === 'function' ? deps.getParentWindow : () => null;
+  if (process.platform === 'win32') {
+    return require('./windowsUpdate.cjs').registerWindowsUpdates(ipcMain, {
+      compareVersions, broadcast, confirm: confirmInstall, showError: showInstallError, interval: CHECK_INTERVAL_MS,
+    });
+  }
   ipcMain.handle('update:get_status', async () => publicStatus());
   ipcMain.handle('update:install', async () => installUpdate());
   startUpdateChecks();

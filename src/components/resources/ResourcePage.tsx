@@ -1,3 +1,4 @@
+import { canOpenTerminal } from "../../shared/terminalSupport";
 import { useEffect, useState, type ReactNode } from "react";
 import { Braces, ChevronDown, ChevronRight, Ellipsis, FileText, Folder, FolderGit2, FolderOpen, FolderPlus,
   GitBranch, Link2, MessageSquare, MessageSquarePlus, Monitor, Plus, Server, Settings2, SquareTerminal, Users, X } from "lucide-react";
@@ -153,7 +154,7 @@ export function ResourcePage({ kind, id }: { kind: "host" | "project"; id: strin
     </div>
     <div className="racts flex wrap">
       <button className="primary" disabled={!host} onClick={start}><MessageSquarePlus size={15} />新对话{people.length !== 1 && <ChevronDown size={13} />}</button>
-      <button className="weak" disabled={!host} onClick={addTerminal}><SquareTerminal size={15} />新建终端</button>
+      {canOpenTerminal(r.hostId) && <button className="weak" disabled={!host} onClick={addTerminal}><SquareTerminal size={15} />新建终端</button>}
       <button className="weak" disabled={!host} onClick={() => show("files",r)}><FolderOpen size={15} />{r.hostId === "local" ? "文件管理" : "SFTP 文件"}</button>
       {!project && <button className="weak" onClick={addProject}><FolderPlus size={15} />添加项目</button>}
     </div>
@@ -176,7 +177,7 @@ export function ResourcePage({ kind, id }: { kind: "host" | "project"; id: strin
           <button className="inline iris" onClick={() => void talk(r,a.id).catch(failure)}><MessageSquare size={14} />对话</button>
         </div>) : <div className="unassigned"><Users size={21} />暂未绑定智能体</div>}
       </Section>
-      <Section title="关联终端" tools={plus("新建终端",addTerminal)}>{list(related,"暂无终端")}</Section>
+      {canOpenTerminal(r.hostId) && <Section title="关联终端" tools={plus("新建终端",addTerminal)}>{list(related,"暂无终端")}</Section>}
       <Section title="最近对话" tools={plus("新对话",start)}>
         {chats.length ? chats.map(t => <div className="resRow flex" key={t.id}>
           <button className="rowLink grow" onClick={() => t.terminalTabId ? void openBoundHostSession(t.terminalTabId,"left",t.id) : selectChatTopic(t.id)}>

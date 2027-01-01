@@ -114,7 +114,7 @@ brew install --cask desktopfairy
 
 - **处理选中文本**　选中终端输出，在弹出的竖向菜单中选择询问智能体、排查、引用或复制。
 - **排查问题**　点击 Pi 命令标记可回到对应对话。也可以选中一条或多条命令发起排障，分步检查、验证结果并生成报告。
-- **管理远程文件**　通过 SFTP 侧栏浏览、传输和编辑远程文件。SSH 对话中的知识库工具仍访问 Mac 上选中的笔记目录。
+- **管理远程文件**　通过 SFTP 侧栏浏览、传输和编辑远程文件。SSH 对话中的知识库工具仍访问本机选中的笔记目录。
 - **查看主机状态**　点击 Linux 主机的资源底栏查看负载和网速，选择「让 Pi 分析」将快照加入对话草稿。SSH 连接还支持本地端口转发。
 - **接管与重连**　需要输入密码或手动操作时，可以直接接管终端。从工作台重新打开已断开的 SSH 对话时，确认后会建立新的 Shell，旧命令不会自动执行。
 
@@ -174,3 +174,101 @@ make build-adhoc     # 生成 release/ 下的 ad-hoc 签名 DMG
 ```
 
 使用 `make dev DEVTOOLS=0` 关闭 DevTools，或运行 `npm run build:dir` 仅生成应用目录。
+
+### Windows x64
+
+Windows 构建独立于 macOS 的标签发版。在 GitHub Actions 手动运行 [Windows x64](.github/workflows/windows-preview.yml)，默认选择 `preview`。通过测试后从该次运行的 Artifacts 下载安装包及同名 `.sha256` 校验文件。Windows 流程不创建标签或 GitHub Release，不更新 Homebrew。
+
+在 Windows 上使用 Node.js 22.20.0，在仓库根目录打开 PowerShell。先生成构建副本，副本会排除 macOS OCR 和本机终端依赖，保留根目录的依赖和锁文件。
+
+```powershell
+npm run prepare:win
+Set-Location release/windows-src
+npm ci --engine-strict
+npm exec --no -- install-electron
+npm run build:win
+```
+
+安装包位于构建副本的 `release/windows/DesktopFairy-<版本>-win-x64-setup.exe`。副本不会自动同步源码，也不会覆盖已有目录。重新取源码构建时可用 `npm run prepare:win -- C:\build\df-next` 指定新目录。在已安装依赖的 Mac 上，可直接从仓库根目录运行 `npm run build:win` 交叉打包。
+
+安装器仅安装到当前用户。预览包需手动更新，安装新版本前请保存工作并从系统托盘退出。覆盖升级及正常卸载都会保留 `%APPDATA%\desktop-fairy` 中的设置与会话。
+
+#### 签名和正式发布
+
+| 手动运行模式 | 用途 | 对外发布 |
+| --- | --- | --- |
+| `preview` | 使用当前分支构建测试包，不启用应用内更新 | 否 |
+| `signed` | 为已有的 `vX.Y.Z` 标签构建并验证签名安装包 | 否 |
+| `publish` | 重新构建、验证签名并追加到同版本的正式 Release | 仅上传 Windows 安装包和校验文件，遇同名资源会停止 |
+
+1. 为签名构建配置 Actions Secrets `WIN_CSC_LINK`（Base64 编码的 PFX）和 `WIN_CSC_KEY_PASSWORD`。请勿把 PFX 或口令提交到仓库。若使用环境密钥，请先将签名作业绑定到对应的受保护环境。本地 Windows 构建副本可在配置这两个环境变量后运行 `npm run build:win:signed`。
+2. 选择与 `package.json` 版本一致且已包含该工作流的标签，先运行 `signed` 验证。工作流会检查应用、安装器、卸载器的签名并在一次性 Windows 运行器上验证安装、快捷方式和卸载。
+3. 确认对应的 macOS Release 已发布，再按需手动选择 `publish`。写入权限仅授予最后的上传作业，可在 GitHub 的 `windows-release` 环境设置审核人。
+
+签名渠道的 x64 安装版会在启动后及每 6 小时检查最近 30 条 GitHub Release，也可从「设置 → 关于」检查。只选择版本号更高的稳定版 x64 安装器，跳过仅有 Mac 资源的版本。确认升级后会下载并校验长度、GitHub SHA-256、产品版本和 Authenticode 签名。安装器必须使用与当前应用相同的证书，更换证书时需手动安装首个新版本。请在升级前保存终端工作和远程文件，安装后应用会重启。
+
+#### 本机项目与文件管理
+
+- 在「本机 → 添加项目」里粘贴资源管理器复制的路径，或点击「选择目录 → 系统选取目录」。可以使用 `D:\开发项目`、`%USERPROFILE%\Documents`、`~\Documents` 和完整的 `\\server\share\项目`。从资源管理器复制的双引号会自动去掉。
+- 本机项目只保存目录引用。点击项目页的「文件管理」可以预览文本，使用地址栏旁的文件夹按钮在资源管理器打开当前目录。盘符根目录或共享根目录是向上浏览的终点。
+- 在 SSH 终端的右键菜单选择「将当前目录添加为项目」时，使用远端 Shell 报告的可信目录。远端目录按 POSIX 路径处理，区分大小写。
+
+#### 工作区与 SSH 快捷键
+
+- 在工作区按 `Ctrl+K` 打开命令面板。焦点在 SSH 终端时，`Ctrl+K`、`Ctrl+W`、`Ctrl+R` 由远端 Shell 处理，当前标签页会保持打开。
+- 在 SSH 终端按 `Ctrl+Shift+F` 搜索输出，`Ctrl+Shift+H` 打开命令历史，`Ctrl+Shift+I` 询问智能体或生成命令。输入密码或等待 Shell 恢复时，终端助手会暂停。
+- 在 SFTP 编辑器按 `Ctrl+S` 保存到远端，`Ctrl+I` 让 Pi 修改选区或全文。
+
+#### 快捷键、划词与截图
+
+- 默认用 `Ctrl+Alt+R` 显示或隐藏对话，`Ctrl+Alt+C` 读取外部应用选区并弹出划词工具栏。在「设置 → 快捷键」可修改，组合键被占用时保留原绑定。
+- 「设置 → 划词助手」可关闭划词，或改为选中后自动弹出。Windows 通过系统辅助功能接口获取选区，不模拟复制。部分 WinForms 文本框、没有公开选区的控件和高权限窗口可能无法读取。
+- 在聊天输入区选择「区域截图」，或在托盘菜单选择「截图询问」。在单个屏幕内拖动框选，松开确认，按 Esc 或右键取消。截图先加入对话草稿。
+- 托盘「截图复制」使用系统 Windows PowerShell 调用本地 OCR，识别成功后将文字复制到剪贴板，随后移除临时截图。识别语言取决于 Windows 的语言首选项和已安装的 OCR 语言包。
+
+#### SSH 与 SFTP
+
+- Windows 版仅提供 SSH 远程终端。本机项目、文件管理和普通对话仍可使用。独立聊天的 Bash 工具需要 Git Bash，使用 SSH 和 SFTP 无需安装 Git Bash。
+- 在工作台选择「连接主机」。选中文本后按 `Ctrl+C` 复制，没有选区时按 `Ctrl+C` 中断，`Ctrl+V` 粘贴。
+- 从「设置 → 远程主机」添加 SSH 主机。私钥可用文件选择器、盘符路径、`~\.ssh\id_ed25519` 或 `%USERPROFILE%\.ssh\id_ed25519`。SSH Agent 优先使用 `SSH_AUTH_SOCK`，未设置时连接 Windows OpenSSH Agent。首次连接请核对主机指纹。
+- 在「设置 → 远程主机 → 导入 SSH 配置」选择 `%USERPROFILE%\.ssh\config` 或其他配置文件。支持多选、UTF-8 和带 BOM 的 UTF-16LE。预览中可核对地址、端口、私钥路径和跳板机，确认后才会添加主机。重复导入不会覆盖原有主机。
+- 导入按文件分别处理，支持 `Host`、`HostName`、`User`、`Port`、`IdentityFile` 和单级 `ProxyJump`。通配符只提供默认值。请为主机指定用户名和可用的 Windows 私钥路径，路径包含空格时用双引号包裹。指定私钥时只保存路径，连接时读取密钥。包含 `Include` 或 `Match` 的文件会跳过，使用 `ProxyCommand` 或多级跳板的主机也会跳过。导入不会执行配置中的命令。
+- 使用带口令的私钥时，「测试连接」和打开终端都会提示解锁。请核对账号、地址和端口，分别填写跳板机和目标主机的私钥口令。口令只在本机用于本次连接，不会保存。取消、输入错误或重连后需要重新输入。需要在无交互的任务中使用加密私钥时，请先把私钥加载到 SSH Agent，并将主机认证方式设为 SSH Agent。
+- 临时登录时，在「设置 → 远程主机 → 快速连接」中选择「密码」，凭据保持「连接时输入密码」。确认终端里显示的账号、地址和端口，再输入密码。最近连接只记录连接信息，取消、密码错误或断线重连后都需要重新输入密码。
+- 在 SSH 的 SFTP 侧栏中分别选择「上传文件」和「上传文件夹」，也可以拖放。远端使用 POSIX 路径，本机支持盘符和完整 UNC 共享路径。下载单个文件时，遇到 Windows 保留名称或非法字符，另存为窗口会建议一个可用的名字，可自行修改。批量下载和下载文件夹时会保留原名，遇到不兼容的文件名或大小写冲突时，请在远端改名或分开下载。
+
+下载完成后，点击传输记录中的文件夹按钮可在资源管理器中选中实际保存的文件或目录。选择「保留两者」后，记录会显示带编号的新名称。新文件下载到不支持硬链接的磁盘时，应用会调用系统 Windows PowerShell 将同目录临时文件移动到目标位置。如果此时目标已被其他程序创建，下载会停止并保留已有文件。
+
+#### Windows 凭据与设置恢复
+
+保存的 SSH 密码和 API 密钥由当前 Windows 用户的系统凭据服务加密。新凭据保存失败时，可在设置页点击「重试保存」。在保存成功前，已保存主机的连接和测试会暂停，避免使用旧配置。临时登录无需保存密码。
+
+如果启动时无法读取已有的加密凭据，应用会暂停设置写入和会话访问，保护原始文件。请使用原 Windows 账户登录并重新启动应用。如果配置来自另一台电脑，请先备份数据目录，再从本机备份恢复。
+
+#### Windows 验证
+
+在 Windows 构建副本中运行以下命令，可通过打包后的主进程检查本机终端已禁用、SSH 私钥连接和 SFTP 目录往返、重名保留、取消清理。测试使用临时目录和回环地址上的 SSH 服务。
+
+```powershell
+npm exec --no -- electron scripts/smoke-platform-terminal-electron.cjs release/windows/win-unpacked/resources/app.asar
+npm exec --no -- electron scripts/smoke-windows-desktop-electron.cjs release/windows/win-unpacked/resources/app.asar
+npm exec --no -- electron scripts/smoke-windows-displays-electron.cjs release/windows/win-unpacked/resources/app.asar
+npm exec --no -- electron scripts/smoke-hidden-model-electron.cjs release/windows/win-unpacked/resources/app.asar --workspace
+npm exec --no -- electron scripts/smoke-windows-ssh-config.cjs release/windows/win-unpacked/resources/app.asar
+```
+
+第一条还会检查单文件另存为、同名保护和临时文件清理。仅在已配置本机盘符共享的 Windows 测试机上，可追加 `--unc`，经 `\\localhost\<盘符>$` 访问本次测试创建的临时目录，验证项目浏览、私钥读取和 SFTP 往返。测试不会创建共享或修改权限。
+
+第二条使用测试图检查快捷键注册、划词模块、OCR、框选与取消。仅在专用 Windows 测试桌面追加 `--desktop`，该模式会打开测试文本框、触发划词快捷键，并对实际桌面执行框选测试。
+
+第三条检查更新模式和显示器定位。在双屏测试机上可追加 `--wait-for-removal`，等测试窗口移到副屏后断开该屏，验证对话和模型窗口回到主屏。
+
+第四条也可以将 `--workspace` 换成 `--temporary-ssh`，单独验证快速连接、取消、错误密码重试、SFTP 下载，以及设置文件和本地缓存未保存临时密码。这项测试不依赖已登录的桌面或系统凭据加密。改用 `--locked-profile` 可通过临时配置中的无效凭据，验证启动迁移和保存设置都不会覆盖原文件。
+
+第四条改用 `--saved-ssh` 可单独验证保存的密码能否跨进程用于 SSH 登录和 SFTP 下载。该测试需要当前 Windows 用户可使用系统凭据加密，无需键盘焦点。
+
+使用 `--workspace` 时，第四条在临时配置中保存测试凭据，重新启动 Electron 后用该凭据登录回环 SSH 服务，检查远端收到的控制键，以及搜索、命令历史和终端助手的快捷键。它还会验证重复启动唤回原窗口、自定义 Live2D 模型、本机项目保存与预览、知识库检索和内嵌浏览器。测试会模拟系统选取目录和打开资源管理器的调用，便于在 CI 中无人值守地运行。
+
+第五条使用两个本机回环 SSH 服务和独立的临时配置，验证取消导入、主机去重、UTF-16LE 配置和带中文的私钥路径。第二个 Electron 进程使用已保存的主机，经过跳板机连接目标并下载 SFTP 文件。追加 `--encrypted` 可使用口令不同的 RSA 和 Ed25519 私钥，检查直连和跳板机测试、取消、错误口令重试、SFTP 下载，以及设置文件、浏览器本地存储和远程终端输入中没有私钥口令。
+
+在 Windows 测试机上安装后，建议用测试凭据重启应用并确认可继续聊天，检查关闭窗口后从托盘恢复、重复启动、不同缩放比例下的模型拖动和点透，再用含中文与空格的路径导入模型、索引笔记并验证卸载。

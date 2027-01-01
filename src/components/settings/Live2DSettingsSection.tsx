@@ -260,12 +260,12 @@ export default function Live2DSettingsSection({ settings, onChange }: Props) {
     );
   };
 
-  const browseLocalModel = async () => {
+  const browseLocalModel = async (kind?: "directory") => {
     setPickError(null);
     setPickWarning(null);
     try {
       const result = (await api.invoke(
-        "live2d:select_model_dir",
+        "live2d:select_model_dir", kind,
       )) as ValidateModelResult;
       if (result.canceled) return;
       await handleValidateResult(result);
@@ -387,8 +387,13 @@ export default function Live2DSettingsSection({ settings, onChange }: Props) {
                 模型
               </FieldHead>
               <Button variant="outline" size="sm" onClick={() => void browseLocalModel()}>
-                <FolderOpen size={15} />浏览本地
+                <FolderOpen size={15} />{api.isWindows ? "选择文件" : "浏览本地"}
               </Button>
+              {api.isWindows && (
+                <Button variant="outline" size="sm" onClick={() => void browseLocalModel("directory")}>
+                  选择目录
+                </Button>
+              )}
             </div>
             {pickError && (
               <p className="field-hint field-hint--after warn">{pickError}</p>

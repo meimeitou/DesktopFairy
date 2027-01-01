@@ -1,5 +1,5 @@
 const { resolveResourceTarget, snapshot } = require('./resourceTarget.cjs');
-const { inspect } = require('./workspaceResourceService.cjs');
+const { inspect, registerResourceHandlers } = require('./workspaceResourceService.cjs');
 const { resolveAgentEnvironment } = require('./agentEnvironment.cjs');
 const { mkdtempSync, writeFileSync, rmSync } = require('node:fs');
 const os = require('node:os');
@@ -18,6 +18,22 @@ it('checks project and host snapshots against the current connection', () => {
   expect(() => resolveResourceTarget(project,settings,'ssh_one')).toThrow();
 });
 
+it('requires a POSIX project path on SSH even if the client runs on Windows', () => {
+  for (const file of ['C:/Users/dev', '\\\\server\\share', undefined]) {
+    const bad = { ...project, path:file };
+    expect(() => resolveResourceTarget(bad, { ...settings, workspaceResources:{projects:[bad]} })).toThrow('项目');
+  }
+});
+
+it('keeps Windows folder actions local even when given a valid-looking SSH directory', async () => {
+  let request;
+  registerResourceHandlers({ handle(channel, fn) { if (channel === 'resource:inspect') request = fn; } });
+  for (const action of ['pick-directory', 'open-directory']) {
+    const result = await request({}, { action, hostId:'server', path:'/data' });
+    expect(result.error).toContain('仅支持 Windows 本机目录');
+  }
+});
+
 it('routes a temporary terminal only to the same live PTY and tab', () => {
   const terminal = {kind:'terminal',id:'t',name:'shell',hostId:'local',sessionId:'one'};
   expect(() => resolveResourceTarget(terminal,settings,'two')).toThrow();
@@ -34,16 +50,40 @@ it('routes a temporary terminal only to the same live PTY and tab', () => {
   expect(()=>resolveAgentEnvironment({...options,resourceTarget:undefined})).toThrow();
 });
 
+it.each([
+  ['ssh_example', './sshService.cjs', '/srv/研发 项目/a\\b'],
+  ...(process.platform === 'darwin' ? [['pty_example', './ptyService.cjs', '/Users/me/项目']] : []),
+])('uses the owned terminal directory for a new project (%s)', async (sessionId, service, trustedCwd) => {
+  const sender = {}, tabId = 't';
+  const terminal = require('./terminalSessionState.cjs');
+  const lookup = vi.spyOn(require(service), 'getOwnedSession').mockReturnValue({
+    sender, tabId, sessionId, commandHistory:{ trustedCwd },
+  });
+  let request;
+  registerResourceHandlers({ handle(channel, fn) { if (channel === 'resource:inspect') request = fn; } });
+  const cwd = id => request({ sender }, { action:'cwd', sessionId, tabId:id });
+  terminal.reserveTab(sender, tabId, sessionId);
+  try {
+    expect(await cwd(tabId)).toEqual({path:trustedCwd});
+    expect(lookup).toHaveBeenCalledWith(sessionId, sender);
+    expect((await cwd('stale')).error).toMatch(/绑定已变化/);
+  } finally {
+    terminal.releaseTab(sender, tabId, sessionId);
+    lookup.mockRestore();
+  }
+});
+
 it('validates and previews existing directories without creating or copying projects', async () => {
   const dir = mkdtempSync(path.join(os.tmpdir(),'resource-test-'));
   try {
     writeFileSync(path.join(dir,'fixture'),'abc');
     const local = { hostId:'local',path:dir };
     expect((await inspect(local)).entries).toEqual([{name:'fixture',directory:false,size:3}]);
-    expect((await inspect({...local,action:'verify'})).path).toBe(dir);
+    const display = dir.split(path.sep).join('/');
+    expect((await inspect({...local,action:'verify'})).path).toBe(display);
     require('node:fs').mkdirSync(path.join(dir,'My App'));
     expect(await inspect({...local,action:'directories'})).toEqual({
-      path:dir,entries:[{name:'My App',directory:true}],
+      path:display,entries:[{name:'My App',directory:true}],
     });
     await expect(inspect({...local,action:'directories',path:'~/a\x00b'})).rejects.toThrow();
     const p = {id:'p',kind:'project',...local};

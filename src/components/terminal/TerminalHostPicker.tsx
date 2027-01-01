@@ -1,3 +1,4 @@
+import { canOpenTerminal } from "../../shared/terminalSupport";
 import { Button, Select, SelectContent, SelectItem, SelectTrigger } from "@cherrystudio/ui";
 import { ChevronsUpDown, Globe, Play, Search, SquareTerminal } from "lucide-react";
 import AgentAvatar from "../AgentAvatar";
@@ -97,7 +98,7 @@ export default function TerminalHostPicker({
       );
 
     // 本机：终端建本地 shell，对话建无主机的普通对话，连接模式打开终端和绑定对话。
-    result.push({ kind: "local" });
+    if (mode === "conversation" || canOpenTerminal()) result.push({ kind: "local" });
     for (const [g, hosts] of savedGroups) {
       for (const h of hosts) {
         if (q && !match(h)) continue;
@@ -169,7 +170,7 @@ export default function TerminalHostPicker({
     if (e.target !== inputRef.current && e.key !== "Escape") return;
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setSelectedIdx((i) => Math.min(i + 1, items.length - 1));
+      setSelectedIdx((i) => Math.min(i + 1, Math.max(0, items.length - 1)));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       setSelectedIdx((i) => Math.max(i - 1, 0));

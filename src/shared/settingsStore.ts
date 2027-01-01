@@ -24,6 +24,7 @@ let persistChain: Promise<void> = Promise.resolve();
 /** Covers the whole enqueue job including remoteRevision update after IPC. */
 let persistInFlight = 0;
 let persistError: string | null = null;
+let retryable = true;
 let listenersAttached = false;
 
 const listeners = new Set<Listener>();
@@ -64,7 +65,9 @@ function enqueuePersist(): Promise<SettingsSyncResult> {
         remoteRevision = r.revision;
       }
       const nextError = r.persisted ? null : r.error ?? "设置写入磁盘失败";
-      if (nextError !== persistError) {
+      const canRetry = r.retryable !== false;
+      if (nextError !== persistError || canRetry !== retryable) {
+        retryable = canRetry;
         persistError = nextError;
         emit();
       }
@@ -91,6 +94,24 @@ export async function flushSettingsSave(): Promise<void> {
     return;
   }
   await persistChain;
+}
+
+/** A saved SSH connection is resolved from the last successful main-process snapshot. */
+export async function flushSavedSshSettings(): Promise<void> {
+  await flushSettingsSave();
+  if (window.electronAPI?.isWindows && persistError) {
+    throw new Error("主机设置未保存，请先在设置中处理保存错误。");
+  }
+}
+
+export function canRetrySettingsSave(): boolean {
+  return !!persistError && retryable;
+}
+
+export async function retrySettingsSave(): Promise<void> {
+  if (!canRetrySettingsSave()) return;
+  if (saveTimer || persistInFlight) await flushSettingsSave();
+  else await enqueuePersist();
 }
 
 /** Subscribe to settings changes (useSyncExternalStore). */

@@ -1,3 +1,4 @@
+import { canOpenTerminal } from "../../shared/terminalSupport";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, Check, ChevronRight, CircleStop, Copy, FolderGit2, FolderOpen, FolderPlus, History, Info,
@@ -9,6 +10,7 @@ import { openWorkspaceSettings, requestCreateAgent } from "../../shared/workspac
 import { closeWorkspaceTab, openWorkspaceTab } from "../../shared/workspaceTabs";
 import { type Action, type DialogState, failure, newTerminal, openResource, resourceRequest, show,
   talk, terminalAction, updateResources, useFiles, useResources } from "./actions";
+import { directoryPath, sameProjectPath } from "./directorySearch";
 import { DirectoryPicker } from "./DirectoryPicker";
 import { getTerminalTools } from "../../shared/terminalToolsSidebar";
 import { Description, Face, FileRows, Tile } from "./ResourcePage";
@@ -77,7 +79,7 @@ function ContextMenu({ state, close }: { state: DialogState; close: () => void }
   return <div className="float" tabIndex={-1} role="menu" ref={ref} onContextMenu={e => e.preventDefault()}>
     <div className="cap">{r.name}</div>
     {entry(MessageSquarePlus,terminal ? "使用智能体打开对话" : "新对话",() => void talk(r).catch(failure))}
-    {!terminal && entry(SquareTerminal,"新建终端","terminal")}
+    {!terminal && canOpenTerminal(r.hostId) && entry(SquareTerminal,"新建终端","terminal")}
     {!terminal && entry(Link2,"绑定智能体","link")}
     {terminal && entry(FolderGit2,"关联项目","relate")}
     {r.kind === "host" && entry(FolderPlus,"添加项目","project")}
@@ -95,7 +97,6 @@ function ContextMenu({ state, close }: { state: DialogState; close: () => void }
   </div>;
 }
 
-const parentOf = (path: string) => path?.slice(0,path.lastIndexOf("/")) || "/";
 const basename = (path?: string) => path?.split("/").filter(Boolean).at(-1) || "";
 const hints = {
   host:"新终端默认使用主机智能体，关联项目时优先使用项目智能体。",
@@ -122,14 +123,18 @@ function Editor({ state, close }: { state: DialogState; close: () => void }) {
   const [description,setDescription] = useState(editing && project ? r.description || "" : "");
   const [address,setAddress] = useState(editing && r.host ? `${r.host.user}@${r.host.host.includes(":") ? "["+r.host.host+"]" : r.host.host}:${r.host.port}` : "");
   const [path,setPath] = useState(state.path ?? r?.path ?? "");
+  const local = hostId === "local";
+  const windows = local && window.electronAPI.isWindows;
+  const parentOf = (value: string) => windows ? directoryPath(value, "..", true)
+    : value.slice(0, value.lastIndexOf("/")) || "/";
   const [folder,setFolder] = useState<string | null>(action === "files" ? path.startsWith("file:") ? parentOf(path.slice(5)) : path : null);
   const files = useFiles(hostId, folder, action === "files" && folder !== null);
+  const currentFolder = files.list?.path || folder;
   const [preview,setPreview] = useState<{path: string; text: string}>();
   const [error,setError] = useState(state.error);
   const [busy,setBusy] = useState(false);
   const selecting = folder !== null && action !== "files";
   const host = hosts.find(h => h.id === hostId);
-  const local = hostId === "local";
   const localEdit = editing && action === "host" && local;
   const panel = useRef<HTMLDivElement>(null);
   const titles: Partial<Record<Action, string>> = {
@@ -191,16 +196,18 @@ function Editor({ state, close }: { state: DialogState; close: () => void }) {
     if ((project || terminal || action === "host" || action === "rename") && !label) throw new Error("请填写"+nameLabel);
     if (terminal || project) {
       if (!host) throw new Error("请选择有效主机");
-      const target = path.trim().replace(/\/+$/, "") || (path.trim() ? "/" : "");
+      const input = path.trim();
+      let target = windows ? input : input.replace(/\/+$/, "") || (input ? "/" : "");
       if (project && !target) throw new Error("请选择项目目录");
       if (target) {
         await flushSettingsSave();
-        await resourceRequest(hostId,target,"verify");
+        const verified = await resourceRequest<{path: string}>(hostId, target, "verify");
+        if (windows) target = verified.path;
       }
       if (terminal) await newTerminal(label,hostId,target,projectId);
       else {
         const id = editing ? r.id : crypto.randomUUID();
-        if (projects.some(p => p.id !== id && p.hostId === hostId && p.path === target)) throw new Error("该目录已添加为项目");
+        if (projects.some(p => p.id !== id && p.hostId === hostId && sameProjectPath(p.path, target, windows))) throw new Error("该目录已添加为项目");
         const record = { id, name:label, path:target, hostId, description:description.trim() };
         updateResources(prev => {
           const next = editing && hostId !== r.hostId ? removeProject(prev,id) : prev;
@@ -264,12 +271,16 @@ function Editor({ state, close }: { state: DialogState; close: () => void }) {
       <div className="dbody">
         {folder !== null ? <>
           <div className="location flex">
-            <button className="ico" disabled={folder === "/" && !preview} title="返回上级目录" onClick={() => {
+            <button className="ico" disabled={!preview && (windows ? !currentFolder || currentFolder === parentOf(currentFolder) : folder === "/")} title="返回上级目录" onClick={() => {
               if (preview) setPreview(undefined);
-              else setFolder(parentOf(files.list?.path || folder));
+              else setFolder(parentOf(currentFolder));
               setError("");
             }}><ArrowLeft size={16} /></button>
-            <span className="mono break">{preview?.path || files.list?.path || folder}</span>
+            <span className={windows ? "mono break grow" : "mono break"}>{preview?.path || currentFolder}</span>
+            {windows && files.list && <button className="ico" title="在文件资源管理器中打开当前目录"
+              disabled={busy} onClick={() => void guard(async () => {
+                await resourceRequest(hostId, currentFolder, "open-directory");
+              })}><FolderOpen size={16}/></button>}
           </div>
           {preview ? <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere", userSelect:"text"}}>{preview.text}</pre> :
             <FileRows {...files} open={(file,dir) => {
@@ -296,10 +307,10 @@ function Editor({ state, close }: { state: DialogState; close: () => void }) {
           {nameField}
           <Field label="所属主机"><select className="control" aria-label="所属主机" value={hostId} onChange={e => {
             setHostId(e.target.value); setPath(""); setProjectId(""); setError("");
-          }}>{!host && <option value={hostId}>主机已移除</option>}{hosts.map(h => <option key={h.id} value={h.id}>{h.name}</option>)}</select></Field>
+          }}>{!host && <option value={hostId}>主机已移除</option>}{hosts.filter(h => !terminal || canOpenTerminal(h.id)).map(h => <option key={h.id} value={h.id}>{h.name}</option>)}</select></Field>
           {terminal && relation}
           <Field label={project ? "项目目录" : "初始目录"}><div className="flex">
-            <input className="control grow" aria-label="目录路径" placeholder={project ? "/srv/atlas" : "默认主目录"} value={path} onChange={e => setPath(e.target.value)} />
+            <input className="control grow" aria-label="目录路径" placeholder={windows ? "C:\\Projects\\atlas" : project ? "/srv/atlas" : "默认主目录"} value={path} onChange={e => setPath(e.target.value)} />
             <button className="weak" onClick={() => { setFolder(path || ""); setError(""); }}><FolderOpen size={15} />{local ? "选择目录" : "浏览 SFTP"}</button>
           </div></Field>
           {project && chips}

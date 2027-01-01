@@ -14,6 +14,18 @@ const browser = { tabs: [], activeTabId: null, paused: [] };
 afterEach(() => vi.unstubAllGlobals());
 
 describe("workbench", () => {
+  it("keeps chat history and SSH shortcuts on Windows without reopening a local shell", () => {
+    vi.stubGlobal("window", { electronAPI: { isWindows: true } });
+    const local = { ...topic, terminalTabId: "t", terminalBinding: { kind: "local" as const } };
+    const shortcut = { kind: "term" as const, key: "terminal:local", at: 1, title: "本机", detail: "" };
+    const remote = { ...shortcut, kind: "ssh" as const, key: "host:dev", hostId: host.id };
+    const recent = listRecent({ ...readHistory(), shortcuts: [shortcut, remote] }, [local], catalog);
+    expect(recent.map(i => i.kind)).toEqual(["chat", "ssh"]);
+    expect(recent[0].topicId).toBe(topic.id);
+    expect(recent[0].tabId).toBeUndefined();
+    expect(recent[1].hostId).toBe(host.id);
+  });
+
   it("recognizes complete web addresses and leaves prose, files and credentials out of the browser history", () => {
     expect(workbenchUrl(" example.test/guide ")).toBe("https://example.test/guide");
     expect(workbenchUrl("http://localhost:5173")).toBe("http://localhost:5173/");

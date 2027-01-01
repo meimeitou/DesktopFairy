@@ -58,6 +58,13 @@
   box-shadow: inset 0 -2px currentColor;
 }
 .terminal-tools nav .tt-close { margin-left: auto; height: 27px; border-radius: 6px; }
+.chat-window-win .terminal-tools {
+  container: terminal-tools / inline-size;
+}
+@container terminal-tools (max-width: 268px) {
+  .terminal-tools nav { padding-inline: 6px; gap: 2px; }
+  .terminal-tools nav button { padding-inline: 4px; }
+}
 .terminal-tools .tt-body {
   display: block;
   min-width: 0;

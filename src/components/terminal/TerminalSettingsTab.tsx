@@ -1,13 +1,14 @@
-import { flushSettingsSave, getSettingsSnapshot } from "../../shared/settingsStore";
+import { flushSavedSshSettings, getSettingsSnapshot } from "../../shared/settingsStore";
 import { Button, Dialog, DialogContent, DialogHeader, DialogTitle, Input, Switch, warning } from "@cherrystudio/ui";
 import { Form, FormItem } from "../Form";
 import { ChevronDown, Copy, Eye, FolderPlus, KeyRound, Pencil, Plug, Plus, RefreshCw, Server, Trash2, Zap } from "lucide-react";
 import Select from "../Select";
+import { SshKeyForm, type KeyPrompt, type KeyUnlock } from "./SshKeyForm";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useConfirm } from "../../hooks/useConfirm";
 import type { AppSettings } from "../../shared/settings";
 import type { SshHost, SshCredential, SshAuthMethod } from "../../shared/terminalSettings";
-import { buildSshConnectionParams, DEFAULT_TERMINAL_ASSIST, DEFAULT_TERMINAL_FONT_FAMILY, SSH_UNGROUPED_LABEL } from "../../shared/terminalSettings";
+import { migrateInlineCredentials, newWindowsSshHosts, buildSshConnectionParams, DEFAULT_TERMINAL_ASSIST, DEFAULT_TERMINAL_FONT_FAMILY, TERMINAL_FONT_PRESETS, SSH_UNGROUPED_LABEL } from "../../shared/terminalSettings";
 import "../../pages/SettingsPage.css";
 import "../../pages/TerminalPage.css";
 
@@ -21,12 +22,7 @@ const assistance = [
   ["natural", "自然语言识别", "输入中文需求时，提示转给智能体。"],
   ["analysis", "失败提示", "命令失败时显示排查入口，点击分析后才调用模型。"],
 ] as const;
-const terminalFonts = [
-  { key: DEFAULT_TERMINAL_FONT_FAMILY, label: "Menlo" },
-  { key: '"SF Mono", ' + DEFAULT_TERMINAL_FONT_FAMILY, label: "SF Mono" },
-  { key: DEFAULT_TERMINAL_FONT_FAMILY.replace("Menlo, Monaco", "Monaco, Menlo"), label: "Monaco" },
-];
-const fontOptions = [...terminalFonts, { key: "custom", label: "自定义字体" }];
+const fontOptions = [...TERMINAL_FONT_PRESETS, { key: "custom", label: "自定义字体" }];
 
 function AuthMethodPicker({ value, onChange }: {
   value?: SshAuthMethod;
@@ -142,6 +138,7 @@ export default function TerminalSettingsTab({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<HostForm>(EMPTY_FORM);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [testPrompt, setTestPrompt] = useState<{ hostId: string; prompt: KeyPrompt }>();
   const [testStatus, setTestStatus] = useState<Record<string, TestStatus>>({});
   const [renamingGroup, setRenamingGroup] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
@@ -164,7 +161,7 @@ export default function TerminalSettingsTab({
   const { terminal, sshHosts, sshGroups, sshCredentials } = settings;
   const assist = terminal.assist ?? DEFAULT_TERMINAL_ASSIST;
   const [editingFont, setEditingFont] = useState(false);
-  const customFont = editingFont || !terminalFonts.some(font => font.key === terminal.fontFamily);
+  const customFont = editingFont || !TERMINAL_FONT_PRESETS.some(font => font.key === terminal.fontFamily);
 
   // 按 group 聚合：空 group 归入 "未分组"。
   // sshGroups 保存无主机的空分组；有主机的分组由 sshHosts 推导。
@@ -390,18 +387,25 @@ export default function TerminalSettingsTab({
     });
   };
 
-  const handleTestHost = async (host: SshHost) => {
+  const handleTestHost = async (host: SshHost, keyUnlock?: KeyUnlock) => {
     setTestStatus((prev) => ({ ...prev, [host.id]: "testing" }));
     try {
-      await flushSettingsSave();
+      await flushSavedSshSettings();
       const settings = getSettingsSnapshot();
       const saved = settings.sshHosts.find((entry) => entry.id === host.id);
       if (!saved) throw new Error("已保存的 SSH 主机不存在");
       const result = await api.invoke("ssh:test", {
-        ...buildSshConnectionParams(saved, settings.sshCredentials),
+        ...(!api.isWindows && buildSshConnectionParams(saved, settings.sshCredentials)),
         savedHostId: host.id,
+        ...(keyUnlock && { keyUnlock }),
       });
-      const testResult = result as { ok?: boolean } | null;
+      const testResult = result as { ok?: boolean; keyPrompt?: KeyPrompt; error?: string } | null;
+      if (api.isWindows && testResult?.keyPrompt) {
+        setTestPrompt({ hostId: host.id, prompt: testResult.keyPrompt });
+        setTestStatus(prev => { const next = { ...prev }; delete next[host.id]; return next; });
+        return;
+      }
+      if (api.isWindows && testResult?.error) warning(testResult.error);
       setTestStatus((prev) => ({
         ...prev,
         [host.id]: testResult?.ok ? "ok" : "fail",
@@ -426,7 +430,57 @@ export default function TerminalSettingsTab({
     }
   };
 
+  const importWindowsConfig = async () => {
+    const parsed = await api.invoke("ssh:import_configs") as { hosts: SshHost[]; warnings: string[] } | null;
+    if (!parsed) return;
+    const added = newWindowsSshHosts(getSettingsSnapshot().sshHosts, parsed.hosts);
+    if (!added.length) {
+      warning(parsed.warnings[0] ?? (parsed.hosts.length ? "导入的主机均已存在" : "未找到可导入的 SSH 主机"));
+      return;
+    }
+    const skipped = parsed.hosts.length - added.length;
+    const ok = await confirm({
+      title: `导入 ${added.length} 台 SSH 主机`,
+      danger: false,
+      okText: "确认导入",
+      content: (
+        <div className="ssh-import-preview">
+          <p>仅保存主机信息和私钥路径。已有主机保持不变。</p>
+          {added.map(host => (
+            <div key={host.id}>
+              <strong>{host.name}</strong> · {host.user}@{host.host}:{host.port}
+              {host.proxyJump && <div>跳板机 {host.proxyJump}</div>}
+              {host.privateKeyPath && <div>私钥 {host.privateKeyPath}</div>}
+              {host.proxyJumpPrivateKeyPath && <div>跳板机私钥 {host.proxyJumpPrivateKeyPath}</div>}
+            </div>
+          ))}
+          {skipped > 0 && <p>已跳过 {skipped} 条重复记录。</p>}
+          {parsed.warnings.map((message, i) => <p key={i}>已跳过 {message}</p>)}
+        </div>
+      ),
+    });
+    if (!ok) return;
+    // The dialog can stay open across updates from other windows.
+    const current = getSettingsSnapshot();
+    const fresh = newWindowsSshHosts(current.sshHosts, added);
+    if (!fresh.length) return;
+    const migrated = migrateInlineCredentials(fresh, [], current.sshCredentials);
+    onChange({
+      sshHosts: [...current.sshHosts, ...migrated.sshHosts],
+      sshCredentials: migrated.sshCredentials,
+    });
+    await flushSavedSshSettings();
+  };
+
   const handleImportConfig = async () => {
+    if (api.isWindows) {
+      try {
+        await importWindowsConfig();
+      } catch (error) {
+        warning(error instanceof Error ? error.message : "SSH 配置导入失败");
+      }
+      return;
+    }
     const result = await api.invoke("file:select", {
       properties: ["openFile", "multiSelections"],
       filters: [{ name: "SSH Config", extensions: ["config", "*"] }],
@@ -557,6 +611,7 @@ export default function TerminalSettingsTab({
 
   const formTitle =
     formMode === "edit" ? "编辑主机" : formMode === "quick" ? "快速连接" : formMode === "duplicate" ? "复制主机" : "添加主机";
+  const askPassword = api.isWindows && formMode === "quick" && form.authMethod === "password";
   const submitLabel = formMode === "edit" ? "保存" : formMode === "quick" ? "连接" : formMode === "duplicate" ? "添加" : "添加";
 
   return (
@@ -651,7 +706,7 @@ export default function TerminalSettingsTab({
           <section className="settings-section ssh-config">
             <div className="ssh-section-actions">
               <Button variant="outline" onClick={handleImportConfig}>
-                <RefreshCw size={15} /> 同步 ~/.ssh/config
+                <RefreshCw size={15} /> {api.isWindows ? "导入 SSH 配置" : "同步 ~/.ssh/config"}
               </Button>
               <Button className="ssh-add" onClick={() => { setForm(EMPTY_FORM); setFormMode("add"); }}>
                 <Plus size={15} /> 添加主机
@@ -856,7 +911,7 @@ export default function TerminalSettingsTab({
                       value=""
                       onChange={() => {}}
                       options={[
-                        { key: "", label: "（无，靠 Agent / 默认私钥）" },
+                        { key: "", label: askPassword ? "连接时输入密码" : "（无，靠 Agent / 默认私钥）" },
                         ...sshCredentials
                           .filter((c) => {
                             if (form.authMethod === "password") return !!c.password;
@@ -875,9 +930,14 @@ export default function TerminalSettingsTab({
                   </Button>
                 </div>
               )}
+              {api.isWindows && form.authMethod === "agent" && (
+                <div className="ssh-form-hint">优先使用 SSH_AUTH_SOCK，未设置时连接 Windows OpenSSH Agent。</div>
+              )}
               {form.authMethod !== "agent" && !form.credentialId && (
                 <div className="ssh-form-hint">
-                  未选择凭据时，{form.authMethod === "auto" ? "将依赖 SSH Agent 或 ~/.ssh/ 默认私钥" : "连接将失败"}。可在「凭据」tab 创建凭据。
+                  {askPassword ? "密码只用于本次登录，重新连接时需要再次输入。" : (
+                    <>未选择凭据时，{form.authMethod === "auto" ? "将依赖 SSH Agent 或 ~/.ssh/ 默认私钥" : "连接将失败"}。可在「凭据」tab 创建凭据。</>
+                  )}
                 </div>
               )}
             </div>
@@ -1024,7 +1084,7 @@ export default function TerminalSettingsTab({
               </div>
               <div className="ssh-form-cred-row">
                 <FormItem label="私钥路径" name="privateKeyPath" className="ssh-form-cred-item">
-                  <Input type="text" placeholder="（可选）如 ~/.ssh/id_ed25519" />
+                  <Input type="text" placeholder={api.isWindows ? "（可选）如 %USERPROFILE%\\.ssh\\id_ed25519" : "（可选）如 ~/.ssh/id_ed25519"} />
                 </FormItem>
                 <Button variant="link" size="sm" type="button" className="ssh-form-cred-manage" onClick={handlePickCredKeyFile}>
                   选择
@@ -1050,6 +1110,19 @@ export default function TerminalSettingsTab({
         
       </DialogContent>
     </Dialog>
+      )}
+      {testPrompt && (
+        <Dialog open onOpenChange={open => { if (!open) setTestPrompt(undefined); }}>
+          <DialogContent>
+            <DialogHeader><DialogTitle>测试 SSH 连接</DialogTitle></DialogHeader>
+            <SshKeyForm testing prompt={testPrompt.prompt} cancel={() => setTestPrompt(undefined)}
+              submit={answer => {
+                setTestPrompt(undefined);
+                const host = sshHosts.find(h => h.id === testPrompt.hostId);
+                if (host) void handleTestHost(host, answer);
+              }} />
+          </DialogContent>
+        </Dialog>
       )}
       {confirmDialog}
     </div>

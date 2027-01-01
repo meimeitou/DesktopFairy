@@ -1,3 +1,4 @@
+import { canOpenTerminal } from "../../shared/terminalSupport";
 import { Button } from "@cherrystudio/ui";
 import { SquareTerminal } from "lucide-react";
 
@@ -10,10 +11,12 @@ function describeHost(h: { user: string; host: string; port: number }): string {
 export default function TerminalEmptyState({
   recent,
   onOpenLocal,
+  onOpenSsh,
   onOpenRecent,
 }: {
   recent: SshRecentEntry[];
   onOpenLocal: () => void;
+  onOpenSsh: (anchor: HTMLElement) => void;
   onOpenRecent: (entry: SshRecentEntry) => void;
 }) {
   return (
@@ -21,9 +24,9 @@ export default function TerminalEmptyState({
       <div className="terminal-empty-inner">
         <div className="terminal-empty-hero">
           <SquareTerminal size={52} className={"terminal-empty-mark"} />
-          <Button variant="ghost" className="terminal-empty-local" autoFocus onClick={onOpenLocal}>
+          <Button variant="ghost" className="terminal-empty-local" autoFocus onClick={event => canOpenTerminal() ? onOpenLocal() : onOpenSsh(event.currentTarget)}>
             <span className="terminal-empty-cursor" aria-hidden="true" />
-            打开本地终端
+            {canOpenTerminal() ? "打开本地终端" : "连接 SSH 主机"}
           </Button>
         </div>
         {recent.length > 0 && (

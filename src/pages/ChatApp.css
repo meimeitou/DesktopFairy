@@ -169,6 +169,23 @@ html.chat-window-shell body {
   max-width: none;
 }
 
+/* Reserve both 240px panes and the divider without changing the saved rail width. */
+.chat-window-win .chat-app-frame:has(.chat-app-workspace.split) > .app-rail {
+  max-width: calc(100% - 2 * 240px - 1px);
+}
+
+.chat-window-win .chat-app-body.split .chat-app-panel.pane-left {
+  max-width: calc(100% - 240px - 1px);
+}
+
+@media (max-width: 650px) {
+  .chat-window-win .chat-app-frame:has(.chat-app-workspace.split) .app-rail-plugins {
+    gap: 6px;
+    padding-inline: 6px;
+    white-space: nowrap;
+  }
+}
+
 .chat-app-body.split .chat-app-panel.pane-focused {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bone-400) 55%, transparent);
 }
@@ -217,6 +234,11 @@ html.chat-window-shell body {
   flex-shrink: 0;
   background: var(--content-bg);
   -webkit-app-region: drag;
+}
+
+/* Windows already has a native draggable title bar. */
+.chat-window-win .chat-app .settings-embedded-drag {
+  display: none;
 }
 
 .chat-app .settings-embedded-drag-menu {

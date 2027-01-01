@@ -1,7 +1,7 @@
 import { ArrowLeft, ChevronRight, Folder, X } from "lucide-react";
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useFiles } from "./actions";
-import { directoryPath, directoryQuery, matchDirectories } from "./directorySearch";
+import { resourceRequest, useFiles } from "./actions";
+import { directoryPath, directoryQuery, matchDirectories, windowsDirectoryInput } from "./directorySearch";
 
 interface Props {
   hostId: string;
@@ -11,16 +11,20 @@ interface Props {
 }
 
 export function DirectoryPicker({hostId, initialPath, onPick, onCancel}: Props) {
-  const absolute = /^\/|^~(\/|$)/.test(initialPath);
-  const [folder, setFolder] = useState(absolute ? directoryPath("~", initialPath) : "~");
-  const [draft, setDraft] = useState<string | null>(!absolute && initialPath ? initialPath : null);
+  const windows = hostId === "local" && window.electronAPI.isWindows;
+  const initial = windows ? windowsDirectoryInput(initialPath) : initialPath;
+  const absolute = /^\/|^~(\/|$)/.test(initial) || (windows && /^[A-Za-z]:\//.test(initial));
+  const [folder, setFolder] = useState(absolute ? directoryPath("~", initial, windows) : "~");
+  const [draft, setDraft] = useState<string | null>(!absolute && initial ? initial : null);
+  const [pickerError, setPickerError] = useState("");
+  const [picking, setPicking] = useState(false);
   const [cursor, setCursor] = useState(-1);
   const input = useRef<HTMLInputElement>(null);
   const results = useRef<HTMLDivElement>(null);
   const id = useId();
   const current = useFiles(hostId, folder, true, "directories");
   const base = current.list?.path ?? folder;
-  const {parent, query} = directoryQuery(base, draft ?? "");
+  const {parent, query} = directoryQuery(base, draft ?? "", windows);
   const other = useFiles(hostId, parent, parent !== base, "directories", 180);
   const {list, error} = parent === base ? current : other;
   const matches = useMemo(() => matchDirectories(list?.entries ?? [], query), [list, query]);
@@ -30,10 +34,22 @@ export function DirectoryPicker({hostId, initialPath, onPick, onCancel}: Props) 
   const chosen = selected ? childPath(selected.name) : !query ? list?.path : undefined;
   const value = draft ?? base.replace(/\/$/, "") + "/";
   const location = list?.path ?? parent;
+  const up = directoryPath(location, "..", windows);
 
   function edit(text: string | null) {
-    setDraft(text);
+    setPickerError("");
+    setDraft(windows && text ? windowsDirectoryInput(text) : text);
     setCursor(-1);
+  }
+  async function pickDirectory() {
+    setPickerError("");
+    setPicking(true);
+    try {
+      const result = await resourceRequest<{path?: string}>(hostId, list?.path ?? "", "pick-directory");
+      if (result.path) onPick(result.path);
+    } catch (error) {
+      setPickerError(error.message);
+    } finally { setPicking(false); }
   }
   function open(path: string) {
     setFolder(path);
@@ -51,15 +67,16 @@ export function DirectoryPicker({hostId, initialPath, onPick, onCancel}: Props) 
   return <>
     <div className="dbody dirPicker">
       <div className="location flex">
-        <button className="ico" disabled={location === "/"} title="返回上级目录"
-          onClick={() => open(directoryPath(location, ".."))}><ArrowLeft size={16} /></button>
+        <button className="ico" disabled={location === up} title="返回上级目录"
+          onClick={() => open(up)}><ArrowLeft size={16} /></button>
         <input ref={input} autoFocus className="mono grow" role="combobox" aria-label="搜索目录或输入路径"
           autoComplete="off" spellCheck={false} aria-autocomplete="list" aria-controls={id} aria-expanded
           aria-activedescendant={selected ? id + "-" + index : undefined}
           placeholder="输入目录名或路径" value={value} onChange={e => edit(e.target.value)}
           onPaste={e => {
-            const text = e.clipboardData.getData("text/plain").trim();
-            if (/^\/|^~\//.test(text)) { e.preventDefault(); edit(text); }
+            const raw = e.clipboardData.getData("text/plain").trim();
+            const text = windows ? windowsDirectoryInput(raw) : raw;
+            if (/^\/|^~\//.test(text) || (windows && /^(?:[A-Za-z]:\/|~$)/.test(text))) { e.preventDefault(); edit(text); }
           }}
           onKeyDown={e => {
             if (e.nativeEvent.isComposing) { e.stopPropagation(); return; }
@@ -75,7 +92,7 @@ export function DirectoryPicker({hostId, initialPath, onPick, onCancel}: Props) 
               e.stopPropagation();
               if (selected) open(chosen);
               else if (draft && !query) open(parent);
-              else if (query && draft?.includes("/")) open(directoryPath(base, draft));
+              else if (query && draft?.includes("/")) open(directoryPath(base, draft, windows));
               else if (chosen) onPick(chosen);
             }
           }} />
@@ -103,7 +120,9 @@ export function DirectoryPicker({hostId, initialPath, onPick, onCancel}: Props) 
         </div>}
       </div>
     </div>
+    {pickerError && <div className="formError break" role="alert">{pickerError}</div>}
     <footer>
+      {windows && <button className="weak" disabled={picking} onClick={pickDirectory}>系统选取目录</button>}
       <span className="grow cut faint" title={chosen}>{selected?.name}</span>
       <button className="weak" onClick={onCancel}>取消</button>
       <button className="primary" title={chosen} disabled={!chosen} onClick={() => onPick(chosen)}>选择此目录</button>

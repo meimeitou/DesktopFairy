@@ -10,6 +10,10 @@
     "dev:electron": "wait-on http://localhost:15173 && electron .",
     "build": "tsc -b && vite build && node build/rebuild-native.cjs && electron-builder",
     "build:dir": "tsc -b && vite build && node build/rebuild-native.cjs && electron-builder --dir",
+    "prepare:win": "node build/prepare-windows.cjs",
+    "package:win": "node build/windows-nsis.cjs --win nsis --x64 --publish never -c.directories.output=release/windows",
+    "build:win": "tsc -b && vite build && npm run package:win && node build/windows-artifacts.cjs",
+    "build:win:signed": "node build/windows-artifacts.cjs --preflight && tsc -b && vite build && npm run package:win -- -c.win.forceCodeSigning=true -c.extraMetadata.windowsUpdateChannel=stable && node build/windows-artifacts.cjs --signed",
     "lint": "eslint .",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -91,14 +95,8 @@
       "!node_modules/**/*.map",
       "!node_modules/better-sqlite3/deps/**/*",
       "!node_modules/better-sqlite3/src/**/*",
-      "!node_modules/better-sqlite3/prebuilds/{linux*,win32*}.node",
-      "package.json",
-      "!node_modules/selection-hook/prebuilds/**/*",
       "!node_modules/selection-hook/src/**/*",
-      "!node_modules/cpu-features/**/*",
-      "!node_modules/node-pty/prebuilds/win32-arm64/**/*",
-      "!node_modules/node-pty/prebuilds/win32-x64/**/*",
-      "!node_modules/node-pty/prebuilds/darwin-x64/**/*"
+      "!node_modules/cpu-features/**/*"
     ],
     "asarUnpack": [
       "dist/models/**",
@@ -115,7 +113,37 @@
     ],
     "npmRebuild": false,
     "buildDependenciesFromSource": false,
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "signtoolOptions": { "signingHashAlgorithms": ["sha256"] },
+      "icon": "build/icon.png",
+      "artifactName": "DesktopFairy-${version}-win-${arch}-setup.${ext}",
+      "files": [
+        "package.json",
+        "!node_modules/@cherrystudio/mac-system-ocr/**/*",
+        "!node_modules/better-sqlite3/prebuilds/{darwin*,linux*,win32-arm64}.node",
+        "!node_modules/selection-hook/prebuilds/{darwin*,linux*,win32-arm64}/**/*",
+        "!node_modules/node-pty/**/*",
+        "!node_modules/{selection-hook,better-sqlite3}/{bin,build}/**/*",
+        "!node_modules/ssh2/lib/protocol/crypto/build/**/*",
+        "!node_modules/@earendil-works/pi-tui/native/{darwin,linux}/**/*",
+        "!node_modules/@earendil-works/pi-tui/native/win32/prebuilds/win32-arm64/**/*"
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "deleteAppDataOnUninstall": false
+    },
     "mac": {
+      "files": [
+        "package.json",
+        "!node_modules/better-sqlite3/prebuilds/{linux*,win32*}.node",
+        "!node_modules/selection-hook/prebuilds/**/*",
+        "!node_modules/node-pty/prebuilds/win32-arm64/**/*",
+        "!node_modules/node-pty/prebuilds/win32-x64/**/*",
+        "!node_modules/node-pty/prebuilds/darwin-x64/**/*"
+      ],
       "category": "public.app-category.entertainment",
       "target": "dmg",
       "icon": "build/icon.png",

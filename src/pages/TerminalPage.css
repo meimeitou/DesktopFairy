@@ -1373,6 +1373,24 @@ button.terminal-context-menu-item {
   cursor: wait;
 }
 
+.ssh-import-preview {
+  overflow: auto;
+  max-height: 50vh;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.ssh-import-preview > div {
+  border-top: 1px solid var(--border);
+  padding: 8px 0;
+}
+
+.ssh-import-preview > div > div {
+  color: var(--settings-muted);
+  font-size: 12px;
+}
+
 .ssh-section-actions {
   display: flex;
   align-items: center;
@@ -1599,6 +1617,13 @@ button.terminal-context-menu-item {
   overflow-y: auto;
   padding: 4px;
 }
+
+/* Sticky actions must meet the scroll edge and leave focused fields in view. */
+.chat-window-win .ssh-form-modal form {
+  padding-bottom: 0;
+  scroll-padding-bottom: 68px;
+}
+
 /* 弹窗底部按钮：靠右 + 间距（provider-modal-footer 的样式只在设置页 CSS 里，
    终端页单独打开时未加载，这里在 ssh-form-modal 下补齐）。 */
 .ssh-form-modal .provider-modal-footer {
@@ -1778,6 +1803,64 @@ button.terminal-context-menu-item {
 .ssh-form-hint.ssh-form-error {
   color: var(--rust);
 }
+
+.terminal-viewport > .ssh-login {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 20px;
+  color: #e4e7f8;
+  background: var(--terminal-bg);
+}
+
+.ssh-login > * {
+  width: min(100%, 310px);
+  margin-inline: auto;
+}
+
+.ssh-login label {
+  margin-top: auto;
+  display: grid;
+  gap: 8px;
+}
+
+.ssh-key-login label + label { margin-top: 4px; }
+.ssh-key-test, .ssh-key-test label { display: grid; gap: 8px; }
+.ssh-key-test small { color: var(--settings-muted); }
+.ssh-key-test > div { display: flex; justify-content: flex-end; gap: 8px; }
+.ssh-key-test input {
+  padding: 8px 10px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 7px;
+  color: inherit;
+  background: var(--surface-soft);
+}
+.ssh-key-test input:focus-visible { outline: 2px solid var(--iris); }
+
+.ssh-key-test bdi,
+.ssh-login bdi {
+  font: 13px/1.5 monospace;
+  overflow-wrap: anywhere;
+}
+
+.ssh-login small { color: #bec4df; }
+
+.ssh-login input {
+  width: 100%;
+  padding: 9px 11px;
+  border-radius: 7px;
+  border: 1px solid #545b79;
+  background: #242739;
+  color: inherit;
+}
+
+.ssh-login input:focus-visible { outline: 2px solid #b1adff; }
+.ssh-login > div { margin-bottom: auto; display: flex; justify-content: flex-end; gap: 8px; }
+.ssh-login > div > button:first-child { color: inherit; }
 
 .terminal-agent-recovery {
   display: flex;

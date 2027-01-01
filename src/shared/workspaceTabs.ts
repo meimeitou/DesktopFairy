@@ -1,3 +1,4 @@
+import { canOpenTerminal } from "./terminalSupport";
 import type { BrowserState } from "./browser";
 import { getWorkspaceNav, patchWorkspaceNav, type WorkspaceNavState } from "./workspaceNav";
 import { terminalInventory } from "./terminalRecovery";
@@ -383,12 +384,17 @@ export function syncWorkspaceTabs(nav: WorkspaceNavState, browser: BrowserState)
   const browserIds = new Set(browser.tabs.map((tab) => tab.id));
   const chatReady = nav.chat.ready === true;
   const previous = new Map(state.tabs.map((tab) => [tab.id, tab]));
+  // Old local shell chats remain readable even when this platform cannot restore their pane.
   const chatById = new Map(nav.chat.topics.map((topic) => [topic.id, topic]));
+  const terminalForChat = (id: string) => {
+    const topic = chatById.get(id);
+    return topic?.terminalBinding?.kind === "local" && !canOpenTerminal() ? undefined : topic?.terminalTabId;
+  };
 
   let tabs = state.tabs.filter((tab) => {
     if (tab.kind === "chat") {
       if (chatReady && !chatIds.has(tab.refId)) return false;
-      const terminalTabId = chatById.get(tab.refId)?.terminalTabId;
+      const terminalTabId = terminalForChat(tab.refId);
       if (terminalTabId && terminals.missing(terminalTabId)) return false;
       return true;
     }
@@ -437,7 +443,7 @@ export function syncWorkspaceTabs(nav: WorkspaceNavState, browser: BrowserState)
   holdSync = false;
   closedKey = "";
 
-  const selectedTerminal = chatById.get(nav.chat.activeTopicId ?? "")?.terminalTabId;
+  const selectedTerminal = terminalForChat(nav.chat.activeTopicId ?? "");
   const closedHostChat = selectedTerminal && terminals.missing(selectedTerminal);
   // The rails can publish the previous session while the user is still on the workbench.
   const home = nav.surface === "home";

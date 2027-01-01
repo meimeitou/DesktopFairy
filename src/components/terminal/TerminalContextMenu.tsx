@@ -1,3 +1,4 @@
+import { shortcutLabel } from "../../shared/keyboardShortcuts";
 import { useEffect, useRef, useState } from "react";
 import { warning } from "@cherrystudio/ui";
 import { ChevronRight, History, KeyRound, Search, Star, Stethoscope, Terminal } from "lucide-react";
@@ -79,7 +80,7 @@ export default function TerminalContextMenu({
         }}
       >
         <Search size={13} />
-        <span>搜索</span><kbd>⌘ F</kbd>
+        <span>搜索</span><kbd>{shortcutLabel("⌘ F", "Ctrl+Shift+F")}</kbd>
       </button>
       {sessionId && (
         <div
@@ -193,7 +194,7 @@ function QuickCommands({ tabId, sessionId, fill, history }: {
       {favorites.error && <p>{favorites.error}</p>}
       <div className="terminal-context-menu-divider" />
       <button type="button" className="terminal-context-menu-item" onClick={history}>
-        命令历史与收藏 <kbd>⌘⇧H</kbd>
+        命令历史与收藏 <kbd>{shortcutLabel("⌘⇧H")}</kbd>
       </button>
     </>
   );

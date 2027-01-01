@@ -1,3 +1,4 @@
+import { canOpenTerminal } from "../shared/terminalSupport";
 import {
   Button,
   DropdownMenu,
@@ -307,6 +308,7 @@ export default function WorkspaceCreateMenu({
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+      if (window.electronAPI?.isWindows && (event.defaultPrevented || event.isComposing || event.keyCode === 229)) return;
       const activeId = getWorkspaceTabs().activeTabId;
       if (!activeId) return;
       if (event.key.toLowerCase() === "w") {
@@ -637,9 +639,9 @@ export default function WorkspaceCreateMenu({
               <DropdownMenuItem onSelect={() => void workbench.start({ text: "", attachments: [] })}>
                 <MessageSquare size={14} /> 新建对话
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => void workbench.terminal()}>
+              {canOpenTerminal() && <DropdownMenuItem onSelect={() => void workbench.terminal()}>
                 <SquareTerminal size={14}/> 本地终端
-              </DropdownMenuItem>
+              </DropdownMenuItem>}
               <DropdownMenuItem onSelect={() => workbench.setModal("hosts")}><Plug size={14}/> 连接主机</DropdownMenuItem>
               <DropdownMenuItem onSelect={onNewBrowserTab}><Globe size={14}/> 浏览器</DropdownMenuItem>
             </>
@@ -647,7 +649,7 @@ export default function WorkspaceCreateMenu({
             <>
               <DropdownMenuLabel>{resource.name}</DropdownMenuLabel>
               <DropdownMenuItem onSelect={() => void talk(resource).catch(failure)}><MessageSquare size={14} />新对话</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => show("terminal",resource)}><SquareTerminal size={14} />新建终端</DropdownMenuItem>
+              {canOpenTerminal(resource.hostId) && <DropdownMenuItem onSelect={() => show("terminal",resource)}><SquareTerminal size={14} />新建终端</DropdownMenuItem>}
             </>
           ) : nav.surface === "browser" ? (
             <>
@@ -657,7 +659,7 @@ export default function WorkspaceCreateMenu({
                 新建浏览器标签页
               </DropdownMenuItem>
             </>
-          ) : nav.surface === "terminal" && host ? (
+          ) : nav.surface === "terminal" && host && canOpenTerminal(host.key) ? (
             <>
               <DropdownMenuLabel>{host.label}</DropdownMenuLabel>
               {host.kind !== "quick" && (
@@ -707,7 +709,7 @@ export default function WorkspaceCreateMenu({
             </DropdownMenuItem>
           )}
 
-          {currentGroup && !resource && !(nav.surface === "terminal" && host) && (
+          {currentGroup && !resource && (canOpenTerminal() || settings.sshHosts.length > 0) && !(nav.surface === "terminal" && host) && (
             <DropdownMenuSub>
               <DropdownMenuSubTrigger>
                 <SquareTerminal size={14} />
@@ -715,9 +717,9 @@ export default function WorkspaceCreateMenu({
               </DropdownMenuSubTrigger>
               <DropdownMenuPortal>
                 <DropdownMenuSubContent collisionPadding={8}>
-                  <DropdownMenuItem onSelect={() => createHostTerminal("local")}>
+                  {canOpenTerminal() && <DropdownMenuItem onSelect={() => createHostTerminal("local")}>
                     本机
-                  </DropdownMenuItem>
+                  </DropdownMenuItem>}
                   {settings.sshHosts.map((item) => (
                     <DropdownMenuItem key={item.id} onSelect={() => createHostTerminal(`host:${item.id}`)}>
                       {item.name || item.host}

@@ -20,6 +20,10 @@ function allowedPath(relative, excludes = [], directory = false) {
   if (typeof relative !== 'string' || !relative || path.isAbsolute(relative) || relative.includes('\\')) return false;
   const parts = relative.split('/');
   if (parts.some((part) => !part || part.startsWith('.'))) return false;
+  // A Windows path component must name a regular entry, not a drive, device,
+  // alternate data stream, or an alias created by trailing dots/spaces.
+  if (process.platform === 'win32' && parts.some((part) =>
+    /[<>:"|?*\x00-\x1f]|[. ]$/.test(part) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part))) return false;
   // macOS and Windows normally use case-insensitive filesystems. Compare
   // exclusions with those filesystem semantics so alternate casing cannot
   // bypass a privacy boundary. NFC also covers decomposed macOS filenames.

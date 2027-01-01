@@ -150,6 +150,21 @@
   color: var(--bone-600);
 }
 
+.chat-window-win .chat-messages:has(> .resource-welcome) {
+  container: empty-chat / size;
+}
+
+@container empty-chat (max-height: 240px) {
+  .chat-window-win .chat-main-area .resource-welcome {
+    gap: 8px;
+    padding: 0;
+  }
+  .resource-welcome .resource-crest {
+    max-height: clamp(0px, 100cqh - 112px, 64px);
+    object-fit: contain;
+  }
+}
+
 .chat-empty-icon img {
   width: 56px;
   height: 56px;

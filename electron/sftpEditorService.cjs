@@ -134,8 +134,12 @@ function close(doc) {
   doc.sender.removeListener("did-navigate", doc.cleanup);
   documents.delete(doc.id);
 }
+function hasPendingEdits() {
+  return Array.from(documents.values()).some((d) => d.dirty || d.publishing);
+}
+
 function confirmQuit() {
-  if (!Array.from(documents.values()).some((d) => d.dirty || d.publishing)) return true;
+  if (!hasPendingEdits()) return true;
   return (
     require("electron").dialog.showMessageBoxSync({
       type: "warning",
@@ -282,6 +286,7 @@ module.exports = {
   disconnect,
   assertWritable,
   confirmQuit,
+  hasPendingEdits,
   decode,
   encode,
   publish,

@@ -1,3 +1,4 @@
+import { canOpenTerminal } from "../../shared/terminalSupport";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   ArrowUp, ArrowUpRight, AtSign, Check, ChevronDown, ChevronRight, Globe2, History, MessageSquarePlus,
@@ -39,7 +40,7 @@ function Composer({ controller: c }: Props) {
   const start = (host?: HostConnectTarget) => c.start({ text: "", attachments: [] }, host);
   const quick = [
     { title: "新建对话", icon: MessageSquarePlus, kind: "chat", run: () => start() },
-    { title: "本地终端", icon: SquareTerminal, kind: "term", run: c.terminal },
+    ...(canOpenTerminal() ? [{ title: "本地终端", icon: SquareTerminal, kind: "term", run: c.terminal }] : []),
     { title: "连接主机", icon: Server, kind: "ssh", run: () => c.setModal("hosts") },
     { title: "浏览器", icon: Globe2, kind: "web", run: () => c.web() },
   ];
@@ -56,7 +57,7 @@ function Composer({ controller: c }: Props) {
       icon: <AgentAvatar avatar={a.avatar} seed={a.id} tile className="wb-avatar"/>,
     })),
     ...(mode === "agents" ? [{ group: "", title: "新建智能体", action: requestCreateAgent, icon: <Plus size={17}/> }] : [
-      { group: "主机", title: "本机", icon: <span className="wb-box term"><Monitor size={16}/></span>, action: () => setTarget({ kind: "local" }) },
+      ...(canOpenTerminal() ? [{ group: "主机", title: "本机", icon: <span className="wb-box term"><Monitor size={16}/></span>, action: () => setTarget({ kind: "local" }) }] : []),
       ...c.settings.sshHosts.map(h => ({
         group: "主机", title: h.name || h.host, detail: h.user + "@" + h.host,
         icon: <span className="wb-box ssh"><Server size={16}/></span>,
@@ -137,7 +138,7 @@ function Composer({ controller: c }: Props) {
             <button title="添加附件" onClick={attach}><Paperclip size={16}/></button>
             <button title="选择智能体或主机" onClick={() => insert("@")}><AtSign size={17}/></button>
             <button title="快捷操作" onClick={() => insert("/")}><Slash size={16}/></button>
-            <button className="wb-search" title="快速搜索" onClick={() => c.setModal("search")}><span>搜索</span><kbd>⌘ K</kbd></button>
+            <button className="wb-search" title="快速搜索" onClick={() => c.setModal("search")}><span>搜索</span><kbd>{window.electronAPI.isWindows ? "Ctrl K" : "⌘ K"}</kbd></button>
             <button className="wb-send" title={url ? "在浏览器打开" : "发送"} disabled={c.busy} onClick={send}>
               {url ? <ArrowUpRight size={19}/> : <ArrowUp size={19}/>}
             </button>
@@ -191,9 +192,9 @@ export default function Workbench({ controller: c }: Props) {
         </section>}
       </div>
       {c.prefs.shortcuts && <div className="wb-hints">
-        <button onClick={() => c.setModal("search")}><kbd>⌘ K</kbd>快速搜索</button>
-        <button onClick={() => c.setCreateOpen(true)}><kbd>⌘ T</kbd>新建标签页</button>
-        <button onClick={c.restore}><kbd>⇧ ⌘ T</kbd>重新打开</button>
+        <button onClick={() => c.setModal("search")}><kbd>{window.electronAPI.isWindows ? "Ctrl K" : "⌘ K"}</kbd>快速搜索</button>
+        <button onClick={() => c.setCreateOpen(true)}><kbd>{window.electronAPI.isWindows ? "Ctrl T" : "⌘ T"}</kbd>新建标签页</button>
+        <button onClick={c.restore}><kbd>{window.electronAPI.isWindows ? "Ctrl Shift T" : "⇧ ⌘ T"}</kbd>重新打开</button>
       </div>}
     </div>
   </div>;

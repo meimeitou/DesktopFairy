@@ -141,8 +141,8 @@ export default function SftpPanel({
     return () => clearTimeout(timer);
   }, [visible, open, follow, grant, editing, directoryRevision, load]);
   const select = useCallback(
-    async (files?: File[], folder?: string) => {
-      const picked = await api.selectSftpFiles({ sessionId, tabId, grant }, files);
+    async (files?: File[], folder?: string, directory = false) => {
+      const picked = await api.selectSftpFiles({ sessionId, tabId, grant, directory }, files);
       if (!picked) return;
       setPick(undefined);
       if (await load(folder ?? (grant ? view?.folder : undefined))) {
@@ -369,6 +369,12 @@ export default function SftpPanel({
           {["running", "queued"].includes(j.status) && (
             <button title="取消传输" onClick={() => invoke("cancel", { id: j.id }).catch(fail)}>
               <X size={14} />
+            </button>
+          )}
+          {api.isWindows && j.status === "completed" && j.direction === "download" && (
+            <button title="在文件资源管理器中显示" aria-label="在文件资源管理器中显示"
+              onClick={() => invoke("reveal", { id: j.id }).catch(fail)}>
+              <FolderOpen size={14} />
             </button>
           )}
           {j.status === "completed" && actions(j.remotePath, j.folder ? undefined : j.total)}
@@ -809,14 +815,18 @@ export default function SftpPanel({
                   </div>
                 </>
               ) : (
-                <button
-                  className="sf-upload"
-                  disabled={!view.folder || switching}
-                  onClick={() => select(undefined, view.folder).catch(fail)}
-                >
-                  <Upload size={14} />
-                  上传文件或文件夹
-                </button>
+                <>
+                  <button className="sf-upload" disabled={!view.folder || switching}
+                    onClick={() => select(undefined, view.folder).catch(fail)}>
+                    <Upload size={14} />{api.isWindows ? "上传文件" : "上传文件或文件夹"}
+                  </button>
+                  {api.isWindows && (
+                    <button className="sf-upload" disabled={!view.folder || switching}
+                      onClick={() => select(undefined, view.folder, true).catch(fail)}>
+                      <FolderOpen size={14} />上传文件夹
+                    </button>
+                  )}
+                </>
               )}
               {progress}
             </aside>,

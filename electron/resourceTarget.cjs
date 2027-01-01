@@ -1,5 +1,6 @@
 const { validateSelectedHosts, projectHostSelection } = require('./hostSelection.cjs');
-const { isAbsolute } = require('node:path');
+const path = require('node:path');
+const { absoluteWindowsPath } = require('./windowsPaths.cjs');
 
 function snapshot(target) {
   if (!target || typeof target.id !== 'string' || !target.id || typeof target.hostId !== 'string' ||
@@ -29,8 +30,10 @@ function resolveResourceTarget(raw, settings, sessionId) {
   } else if (raw.host) throw new Error('主机与操作对象不匹配');
   if (target.kind === 'project') {
     const project = settings.workspaceResources?.projects?.find(p => p.id === target.id);
+    const absolute = typeof target.path === 'string' && (local && process.platform === 'win32'
+      ? absoluteWindowsPath(path.normalize(target.path)) : path.posix.isAbsolute(target.path));
     if (!project || project.hostId !== target.hostId || project.path !== target.path ||
-        !isAbsolute(target.path) || /[\x00-\x1f]/.test(target.path))
+        !absolute || /[\x00-\x1f]/.test(target.path))
       throw new Error('项目已删除或目录已变化，请重新选择');
     target.name = project.name;
     if (local && !require('node:fs').statSync(project.path, { throwIfNoEntry:false })?.isDirectory())

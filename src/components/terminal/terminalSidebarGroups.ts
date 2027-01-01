@@ -1,3 +1,4 @@
+import { canOpenTerminal } from "../../shared/terminalSupport";
 import type { ChatTopic, TerminalBinding } from "../../shared/chatSession";
 import type { SshState } from "./sshReconnect";
 import type { SshHost } from "../../shared/terminalSettings";
@@ -118,6 +119,7 @@ export function buildSidebarGroups(
     const saved = matchingHost(binding, sshHosts);
     const quick = binding?.kind === "quick" ? quickHost(binding) : undefined;
     const local = binding?.kind === "local";
+    if (local && !canOpenTerminal()) continue;
     const at = Math.max(topic.updatedAt, activityAt[id] || 0);
     const group = local ? LOCAL_GROUP : saved ? hostGroup(saved.id, saved)
       : quick ? { key: `quick:${quick.name}`, kind: "quick" as const, quickHost: quick, label: quick.name, meta: "" }

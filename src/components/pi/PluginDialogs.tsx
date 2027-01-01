@@ -36,9 +36,9 @@ export function PluginDialog({ action, close, submit }: {
   const enable = action.kind === "enable";
   const ready = action.kind !== "add" || !!source.trim();
   const Icon = enable ? ShieldCheck : PackagePlus;
-  async function pick() {
+  async function pick(kind?: "directory") {
     try {
-      const path = await window.electronAPI.invoke("pi:extensions:pick") as string | null;
+      const path = await window.electronAPI.invoke("pi:extensions:pick", kind) as string | null;
       if (path) setSource(path);
     } catch (error) {
       warning(String(error));
@@ -62,7 +62,8 @@ export function PluginDialog({ action, close, submit }: {
             <button key={label} aria-pressed={mode === index} onClick={() => { setMode(index); setSource(""); }}>{label}</button>
           )}</div>
           {mode === 2 ? <>
-            <button className="pi-pick" onClick={pick}><FolderOpen size={21}/>{source || "选择本地文件或文件夹"}</button>
+            <button className="pi-pick" onClick={() => pick()}><FolderOpen size={21}/>{source || (window.electronAPI.isWindows ? "选择本地文件" : "选择本地文件或文件夹")}</button>
+            {window.electronAPI.isWindows && <button className="pi-pick" onClick={() => pick("directory")}>选择插件文件夹</button>}
             <small>支持 .js、.mjs、.ts 文件及本地插件包。</small>
           </> : <>
             <label htmlFor="pi-source">{mode === 0 ? "包名或指定版本" : "仓库地址"}</label>

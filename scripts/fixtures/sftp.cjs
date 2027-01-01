@@ -1,10 +1,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-function serveSftp(sftp, root, { OPEN_MODE, STATUS_CODE }, { disconnect, onStall }) {
+function serveSftp(sftp, root, { OPEN_MODE, STATUS_CODE }, { disconnect, onStall, aliases }) {
   const handles = new Map();
   let nextHandle = 0;
-  const resolve = (file) => path.join(root, path.posix.resolve('/', file).slice(1));
+  const resolve = (file) => path.join(root, path.posix.resolve('/', aliases?.get(file) ?? file).slice(1));
   const attrs = (stat) => ({ mode: stat.mode, size: stat.size, mtime: Math.floor(stat.mtimeMs / 1000) });
   const idFor = (handle) => handle.readUInt32BE();
   const handleFor = (handle) => handles.get(idFor(handle));

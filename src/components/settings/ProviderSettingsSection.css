@@ -451,6 +451,8 @@
     border-right: none;
     border-bottom: 1px solid var(--hairline);
   }
+  .chat-window-win .provider-list-pane { height: auto; }
+  .chat-window-win .provider-list { flex: none; align-items: center; }
 }
 
 .provider-model-table tr:last-child td { border-bottom: none; }

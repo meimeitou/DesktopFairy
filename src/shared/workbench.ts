@@ -1,3 +1,4 @@
+import { canOpenTerminal } from "./terminalSupport";
 import { browserTabLabel, type BrowserState } from "./browser";
 import type { ChatAttachment } from "./chatAttachments";
 import type { AppSettings } from "./settings";
@@ -64,7 +65,7 @@ type Catalog = Pick<AppSettings, "agents" | "sshHosts">;
 export function topicRecent(topic: ChatRailTopic, settings: Catalog): Recent {
   const { name, agentId, updatedAt: at, terminalTabId: tabId, terminalBinding: binding } = topic;
   const base = { key: "chat:" + topic.id, topicId: topic.id, at };
-  if (!tabId) {
+  if (!tabId || (binding?.kind === "local" && !canOpenTerminal())) {
     const agent = settings.agents.find(item => item.id === agentId);
     return { ...base, kind: "chat", agentId, title: name || "新对话", detail: agent?.name || "智能体" };
   }
@@ -155,6 +156,7 @@ export function rememberVisit(index: HistoryIndex, item: Recent): HistoryIndex {
 export function listRecent(index: HistoryIndex, topics: ChatRailTopic[], settings: Catalog) {
   const chats = topics.filter(t => t.hasHistory || t.name || index.visits["chat:" + t.id]).map(t => topicRecent(t, settings));
   const shortcuts = index.shortcuts.flatMap(item => {
+    if (item.kind === "term" && !canOpenTerminal()) return [];
     if (item.kind !== "ssh") return [item];
     const host = settings.sshHosts.find(h => h.id === item.hostId);
     return host ? [{ ...item, title: host.name || host.host, detail: host.user + "@" + host.host }] : [];

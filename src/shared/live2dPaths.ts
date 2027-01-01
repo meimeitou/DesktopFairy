@@ -38,7 +38,8 @@ export function toLoadableModelUrl(modelPath: string): string {
     const withLeadingSlash = normalized.startsWith("/")
       ? normalized
       : `/${normalized}`;
-    return `${DFMODEL_PREFIX}${encodeURI(withLeadingSlash)}`;
+    const encoded = encodeURI(withLeadingSlash).replaceAll("#", "%23").replaceAll("?", "%3F");
+    return `${DFMODEL_PREFIX}${encoded}`;
   }
   return trimmed;
 }

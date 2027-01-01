@@ -47,6 +47,11 @@ export class TextureManager {
 
     const gl = this._gl;
     const img = new Image();
+    // Windows loads external models from a different origin than the app.
+    // Use the protocol's CORS support so WebGL can upload those textures.
+    if (fileName.startsWith('dfmodel://') && window.electronAPI?.isWindows) {
+      img.crossOrigin = 'anonymous';
+    }
     img.onload = () => {
       // Model/controller was released while the image was decoding.
       if (this._released) return;

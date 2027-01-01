@@ -43,7 +43,36 @@ function restoreWindows(state) {
   }
 }
 
+let capturing = false;
 async function captureRegion(getWindows) {
+  if (process.platform === 'win32') {
+    if (capturing) return null;
+    capturing = true;
+    const state = [];
+    let output;
+    try {
+      require('./tipWindow.cjs').hideTip();
+      for (const win of getWindows()) {
+        if (!win || win.isDestroyed() || !win.isVisible() || win.isMinimized()) continue;
+        state.push({ win, focused: win.isFocused() });
+        win.hide();
+      }
+      await new Promise(resolve => setTimeout(resolve, 120));
+      const png = await require('./windowsCapture.cjs').captureWindowsRegion();
+      if (!png?.length) return null;
+      output = path.join(getScreenshotDir(), 'screenshot-' + require('node:crypto').randomUUID() + '.png');
+      await fs.promises.writeFile(output, png, { flag: 'wx' });
+      return toAttachment(output);
+    } catch (err) {
+      if (err.code !== 'EEXIST') removeTempFile(output);
+      throw err;
+    } finally {
+      capturing = false;
+      for (const { win, focused } of state) {
+        if (!win.isDestroyed()) focused ? win.show() : win.showInactive();
+      }
+    }
+  }
   if (process.platform !== 'darwin') {
     throw new Error('区域截图当前仅支持 macOS');
   }
@@ -88,11 +117,11 @@ function removeTempFile(filePath) {
 }
 
 async function screenshotCopyText(getWindows) {
-  if (process.platform !== 'darwin') {
-    throw new Error('截图复制当前仅支持 macOS');
+  if (!['win32', 'darwin'].includes(process.platform)) {
+    throw new Error('当前系统不支持截图复制');
   }
   if (!isOcrAvailable()) {
-    throw new Error('macOS OCR 模块不可用');
+    throw new Error(process.platform === 'win32' ? '系统 PowerShell 不可用' : 'macOS OCR 模块不可用');
   }
 
   const attachment = await captureRegion(getWindows);
@@ -101,7 +130,7 @@ async function screenshotCopyText(getWindows) {
   try {
     const { text } = await recognizeImagePath(attachment.path);
     const trimmed = String(text || '').trim();
-    if (!trimmed) return null;
+    if (!trimmed) return process.platform === 'win32' ? '' : null;
     clipboard.writeText(trimmed);
     return trimmed;
   } finally {
@@ -126,7 +155,7 @@ function registerScreenshotHandlers(ipcMain, deps) {
   ipcMain.handle('screenshot:copy_text', async () => {
     try {
       const text = await screenshotCopyText(getWindows);
-      onScreenshotCopyText?.(!!text);
+      if (process.platform !== 'win32' || text !== null) onScreenshotCopyText?.(!!text);
       return text;
     } catch (err) {
       onScreenshotCopyText?.(false);

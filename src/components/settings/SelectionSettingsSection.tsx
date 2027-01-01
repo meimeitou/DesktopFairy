@@ -143,7 +143,17 @@ export default function SelectionSettingsSection({
             </p>
           </div>
         )}
-        {isAutoMode &&
+        {api.isWindows && settings.selectionEnabled && (
+          <div className="selection-accessibility-hint">
+            <p>通过 Windows 辅助功能读取选区，不会模拟复制。部分应用或以管理员身份运行的窗口可能无法读取。</p>
+            {accessibility?.hookAvailable && accessibility.hookStarted === false && (
+              <Button variant="outline" size="sm" onClick={() => {
+                void api.invoke("selection:retry_hook").then(refreshAccessibility).catch(refreshAccessibility);
+              }}>重新启动划词服务</Button>
+            )}
+          </div>
+        )}
+        {!api.isWindows && isAutoMode &&
           accessibility?.trusted &&
           accessibility?.hookStarted &&
           accessibility?.lastSelectionFiredAt == null && (
