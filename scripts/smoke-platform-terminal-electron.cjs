@@ -77,7 +77,8 @@ async function windowsDownloads(call, waitJob, downloads, contents, kept) {
     shell.showItemInFolder = file => { revealed = file; };
     assert.equal(kept.fileName, '项目 A (1)');
     await call('reveal', { id: kept.id, path: 'ignored' });
-    assert.equal(revealed, path.join(fs.realpathSync(downloads), kept.fileName));
+    // TEMP can contain a Windows 8.3 alias. Group downloads resolve the native path.
+    assert.equal(revealed, path.join(await fsp.realpath(downloads), kept.fileName));
     await assert.rejects(call('reveal', { id: 'missing' }), /已完成/);
 
     // The SSH fixture aliases a POSIX-only name to real bytes on the test disk.
