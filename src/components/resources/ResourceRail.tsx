@@ -5,7 +5,9 @@ import { railMatches } from "../../shared/workspaceRail";
 import { keyOf, type Resource } from "../../shared/resources";
 import { more, openResource, show, useResources } from "./actions";
 
-export function ResourceRail({ section, home, query }: { section: "host" | "project"; home?: boolean; query: string }) {
+export function ResourceRail({ section, home, query, compareHosts }: {
+  section: "host" | "project"; home?: boolean; query: string; compareHosts?: (a: Resource, b: Resource) => number;
+}) {
   const { projects, hosts, terminals, nav, data } = useResources();
   const [closed, setClosed] = useState<Record<string, boolean>>({});
   function row(r: Resource, expanded?: boolean) {
@@ -38,7 +40,7 @@ export function ResourceRail({ section, home, query }: { section: "host" | "proj
     const visible = projects.filter(matches);
     return visible.length ? <div className="df-res">{visible.map(r => row(r))}</div> : null;
   }
-  return <div className="df-res">{hosts.map(h => {
+  return <div className="df-res">{hosts.toSorted(compareHosts).map(h => {
     const children = terminals.filter(t => t.hostId === h.id && (matches(h) || matches(t)));
     if (!matches(h) && !children.length) return null;
     const expanded = children.length ? !!query || !closed[h.id] : undefined;

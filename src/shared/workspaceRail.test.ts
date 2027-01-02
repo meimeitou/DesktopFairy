@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentRailPreview, mergeHostRailGroups, railMatches } from "./workspaceRail";
+import { agentRailPreview, hostRailComparator, mergeHostRailGroups, railMatches } from "./workspaceRail";
 import type { SshHost } from "./terminalSettings";
 
 const host = (id: string, name: string): SshHost => ({
@@ -9,6 +9,29 @@ const host = (id: string, name: string): SshHost => ({
   port: 22,
   user: "yin",
   authMethod: "auto",
+});
+
+describe("hostRailComparator", () => {
+  const saved = ["a", "b", "c", "d", "e"].map(id => host(id, id));
+  const rows = [...saved, { id: "local" }];
+
+  it("pins the local machine and preserves configuration order for ties and unused hosts", () => {
+    const compare = hostRailComparator([], saved, [], { "page:host:c": 10, "page:host:d": 10 });
+    expect(rows.toSorted(compare).map(h => h.id)).toEqual(["local", "c", "d", "a", "b", "e"]);
+    expect(saved.map(h => h.id)).toEqual(["a", "b", "c", "d", "e"]);
+  });
+
+  it("uses the newest page, terminal, bound chat or SSH connection for each host", () => {
+    const compare = hostRailComparator([
+      { key: "host:d", kind: "host", hostId: "d", label: "d", meta: "", lastAt: 40, items: [] },
+      { key: "host:c", kind: "host", hostId: "c", label: "c", meta: "", lastAt: 5,
+        items: [{ key: "topic:t", topicId: "t", kind: "ssh", title: "对话" }] },
+    ], saved, [
+      { host: { ...saved[4], id: "temporary" }, connectedAt: 50 },
+      { host: saved[1], connectedAt: 8 },
+    ], { "host:a": 10, "page:host:b": 20, "chat:t": 30, "page:host:d": 2, "host:removed": 90 });
+    expect(rows.toSorted(compare).map(h => h.id)).toEqual(["local", "e", "d", "c", "b", "a"]);
+  });
 });
 
 describe("mergeHostRailGroups", () => {

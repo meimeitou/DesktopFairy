@@ -450,6 +450,7 @@ function ChatWindow() {
         <ResourceDialogs />
         <AppRail
           home={tabsEmpty}
+          visits={workbench.visits}
           onSearch={() => {
             patchWorkspaceNav({ settingsOpen: false });
             if (tabsEmpty) setModal("search");

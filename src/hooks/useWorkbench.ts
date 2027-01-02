@@ -77,9 +77,11 @@ export function useWorkbench(nav: WorkspaceNavState, tabs: WorkspaceTabsState, b
   useEffect(() => {
     const tab = tabs.tabs.find(t => t.id === tabs.activeTabId);
     if (!tab || tabs.closed) { lastVisit.current = ""; return; }
-    const item = tabRecent(tab, nav, browser, settings, tabs.splits);
-    if (!item) return;
-    const identity = [tab.id, item.key, item.title].join("\n");
+    const item = tab.kind === "host"
+      ? { kind: "host" as const, key: "page:" + tab.id, at: Date.now() }
+      : tabRecent(tab, nav, browser, settings, tabs.splits);
+    if (!item) { lastVisit.current = ""; return; }
+    const identity = item.kind === "host" ? tab.id : [tab.id, item.key, item.title].join("\n");
     if (identity === lastVisit.current) return;
     lastVisit.current = identity;
     setHistory(previous => rememberVisit(previous, item));
@@ -209,7 +211,7 @@ export function useWorkbench(nav: WorkspaceNavState, tabs: WorkspaceTabsState, b
 
   return {
     settings, prefs, agent, setSelected, modal, setModal, createOpen, setCreateOpen, notice, notify, reconnect, message, setMessage,
-    busy, recent, searchable, start, restore, updateRecent, openGroup,
+    busy, recent, searchable, visits: history.visits, start, restore, updateRecent, openGroup,
     web: (url?: string) => run(() => openWeb(url)),
     terminal: () => run(() => openTerminal({ kind: "local" })),
   };

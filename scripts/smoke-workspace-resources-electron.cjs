@@ -299,6 +299,24 @@ module.exports = async function smokeResources({ dir, chat, evaluate, click, wai
   console.log('PASS tool scopes across local project, temporary PTY, SSH host, remote project and SSH PTY');
   assert.match(toolOutput(requests[10]), /project/);
   assert.match(toolOutput(requests[10]), /"remote.*true/);
+  // A host page and an already open SSH terminal should both move their host up.
+  await evaluate(`import('/src/shared/settingsStore.ts').then(async m => {
+    m.setSettings(s => ({ ...s, sshHosts: [...s.sshHosts,
+      {id:'beta', name:'Beta', host:'127.0.0.1', user:'beta', port:22, authMethod:'auto'}] }));
+    await m.flushSettingsSave();
+  })`);
+  const expectHosts = order => wait(() => evaluate(`Array.from(document.querySelectorAll('.hRow .rmain .cut'),
+    el => el.textContent).join(',') === ${JSON.stringify(order)}`), 'host order: ' + order);
+  await expectHosts('本机,Alias,Beta');
+  await click('.hRow .rmain[title^="Beta"]');
+  await expectHosts('本机,Beta,Alias');
+  await field('筛选导航','127.0.0.1');
+  await expectHosts('Beta,Alias');
+  await field('筛选导航','');
+  await activate('terminal:'+remote);
+  await expectHosts('本机,Alias,Beta');
+  assert.equal(await session(remote), remoteSession);
+  console.log('PASS local first, recent host pages and SSH terminals, filtered host order');
   await click('.terminal-instance.active [title="终端菜单"]');
   await press("结束会话",".float");
   await press("结束会话",".dialog");

@@ -141,10 +141,12 @@ export function writeHistory(index: HistoryIndex) {
   } catch { /* recents still work in this window */ }
 }
 
-export function rememberVisit(index: HistoryIndex, item: Recent): HistoryIndex {
+export function rememberVisit(index: HistoryIndex, item: Recent | { kind: "host"; key: string; at: number }): HistoryIndex {
   if (item.kind === "pi" || (item.kind === "web" && !item.url)) return index;
   const key = item.key;
   const visits = Object.fromEntries([[key, item.at], ...Object.entries(index.visits).filter(([id]) => id !== key).slice(0, 199)]);
+  // Visiting a host page must not create or unhide an SSH shortcut.
+  if (item.kind === "host") return { ...index, visits };
   let shortcuts = index.shortcuts.filter(i => i.key !== key && (!item.tabId || i.tabId !== item.tabId));
   if (!item.topicId) {
     const entry = item.kind === "ssh" ? { ...item, title: "SSH", detail: "SSH" } : item;

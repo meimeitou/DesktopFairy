@@ -1,5 +1,35 @@
-import type { SshHost } from "./terminalSettings";
+import { resolveSshRecentTarget, type SshHost, type SshRecentEntry } from "./terminalSettings";
 import type { SidebarGroup } from "../components/terminal/terminalSidebarGroups";
+
+export function hostRailComparator(
+  groups: SidebarGroup[],
+  sshHosts: SshHost[],
+  recent: SshRecentEntry[],
+  visits: Record<string, number>,
+) {
+  const activity = new Map<string, number>();
+  function record(id: string, at: number) {
+    if (Number.isFinite(at) && at > (activity.get(id) ?? 0)) activity.set(id, at);
+  }
+  for (const { id } of sshHosts) {
+    record(id, visits[`page:host:${id}`]);
+    record(id, visits[`host:${id}`]);
+  }
+  for (const entry of recent) {
+    const target = resolveSshRecentTarget(entry, sshHosts);
+    if (target.type === "saved") record(target.id, entry.connectedAt);
+  }
+  for (const group of groups) {
+    if (!group.hostId) continue;
+    record(group.hostId, group.lastAt);
+    for (const item of group.items) {
+      if (item.topicId) record(group.hostId, visits[`chat:${item.topicId}`]);
+    }
+  }
+  // Stable sorting keeps the configured order for ties and unused hosts.
+  return (a: { id: string }, b: { id: string }) =>
+    Number(b.id === "local") - Number(a.id === "local") || (activity.get(b.id) ?? 0) - (activity.get(a.id) ?? 0);
+}
 
 export interface HostRailGroup extends SidebarGroup {
   hostId?: string;

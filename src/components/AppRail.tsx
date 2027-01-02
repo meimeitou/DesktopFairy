@@ -44,7 +44,7 @@ import {
   subscribeWorkspaceNav,
 } from "../shared/workspaceNav";
 import { RAIL_WIDTH, RAIL_WIDTH_KEY } from "../shared/sidebarWidth";
-import { agentRailPreview, mergeHostRailGroups, railMatches } from "../shared/workspaceRail";
+import { agentRailPreview, hostRailComparator, mergeHostRailGroups, railMatches } from "../shared/workspaceRail";
 import { connectHostWorkspace, openBoundHostSession } from "../shared/hostWorkspace";
 import TerminalHostPicker from "./terminal/TerminalHostPicker";
 import type { SidebarGroup, SidebarItem } from "./terminal/terminalSidebarGroups";
@@ -75,9 +75,11 @@ export function SidebarToggle() {
 export default function AppRail({
   onSearch,
   home,
+  visits,
 }: {
   onSearch: () => void;
   home?: boolean;
+  visits: Record<string, number>;
 }) {
   const settings = useSettings();
   const nav = useWorkspaceNav();
@@ -95,6 +97,10 @@ export default function AppRail({
   const hosts = useMemo(
     () => mergeHostRailGroups(nav.terminal.groups, settings.sshHosts),
     [nav.terminal.groups, settings.sshHosts],
+  );
+  const compareHosts = useMemo(
+    () => hostRailComparator(nav.terminal.groups, settings.sshHosts, settings.sshRecent, visits),
+    [nav.terminal.groups, settings.sshHosts, settings.sshRecent, visits],
   );
 
   const toggle = (key: string) => {
@@ -382,7 +388,7 @@ export default function AppRail({
               </button>
             </span>
           </header>
-          {(!folded.hosts || searching) && <ResourceRail section="host" query={query} home={home} />}
+          {(!folded.hosts || searching) && <ResourceRail section="host" query={query} home={home} compareHosts={compareHosts} />}
           {(!folded.hosts || searching) && hosts.map(group => ({
             ...group,
             items: group.items.filter(item => group.kind === "quick" || (group.kind === "host" && !group.hostId) ||

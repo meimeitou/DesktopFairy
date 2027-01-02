@@ -1,5 +1,12 @@
 # DesktopFairy 更新日志
 
+## [v0.11.1](https://github.com/meimeitou/DesktopFairy/releases/tag/v0.11.1)
+
+### 左侧主机列表
+
+- 「本机」固定在第一位，已保存的 SSH 主机按最近使用时间排列。打开主机页、切换 SSH 终端或查看绑定对话后，对应主机会排到其他远程主机前面。
+- 重启后保留最近访问记录。搜索结果沿用相同的排序，使用时间相同或尚未使用的主机保持原有顺序。设置页中的主机顺序不变。
+
 ## [v0.11.0](https://github.com/meimeitou/DesktopFairy/releases/tag/v0.11.0)
 
 ### Windows 与 macOS

@@ -84,6 +84,17 @@ describe("workbench", () => {
     expect(item.topicId).toBeUndefined();
   });
 
+  it("persists host page visits without creating or resurfacing an SSH shortcut", () => {
+    let disk = "";
+    vi.stubGlobal("localStorage", { getItem: () => disk, setItem: (_key: string, value: string) => { disk = value; } });
+    const index = { ...readHistory(), hidden: ["host:dev"] };
+    writeHistory(rememberVisit(index, { kind: "host", key: "page:host:dev", at: 42 }));
+    const restored = readHistory();
+    expect(restored.visits["page:host:dev"]).toBe(42);
+    expect(restored.hidden).toEqual(["host:dev"]);
+    expect(restored.shortcuts).toEqual([]);
+  });
+
   it("keeps query strings, SSH addresses and message text out of the stored index", () => {
     let disk = "";
     vi.stubGlobal("localStorage", { getItem: () => disk, setItem: (_key: string, value: string) => { disk = value; } });
